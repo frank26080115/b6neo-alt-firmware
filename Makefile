@@ -1,0 +1,58 @@
+CROSS_COMPILE ?= arm-none-eabi-
+
+CC := $(CROSS_COMPILE)gcc
+OBJCOPY := $(CROSS_COMPILE)objcopy
+
+BUILD_DIR := build
+TARGET := $(BUILD_DIR)/b6neo
+LINKER_SCRIPT := linker/b6neo_app.ld
+HAL_DIR := libs/stm32f1xx-hal-driver
+USB_DEVICE_DIR := libs/stm32-mw-usb-device-2.11.7
+CMSIS_CORE_INC ?= libs/CMSIS/Core/Include
+CMSIS_DEVICE_INC ?= libs/cmsis-device-f1/Include
+
+C_SOURCES := $(wildcard src/*.c src/middle/*.c src/platform/*.c)
+C_SOURCES += $(addprefix $(HAL_DIR)/Src/,stm32f1xx_hal.c stm32f1xx_hal_cortex.c \
+             stm32f1xx_hal_gpio.c stm32f1xx_hal_rcc.c stm32f1xx_hal_rcc_ex.c \
+             stm32f1xx_hal_pcd.c stm32f1xx_hal_pcd_ex.c stm32f1xx_ll_usb.c)
+C_SOURCES += $(addprefix $(USB_DEVICE_DIR)/Core/Src/,usbd_core.c usbd_ctlreq.c usbd_ioreq.c)
+C_SOURCES += $(USB_DEVICE_DIR)/Class/CDC/Src/usbd_cdc.c
+ASM_SOURCES := $(wildcard src/platform/*.s)
+OBJECTS := $(C_SOURCES:%.c=$(BUILD_DIR)/%.o) $(ASM_SOURCES:%.s=$(BUILD_DIR)/%.o)
+OBJECT_DIRS := $(sort $(patsubst %/,%,$(dir $(OBJECTS))))
+
+ARCH_FLAGS := -mcpu=cortex-m3 -mthumb
+CPPFLAGS := -DSTM32F103xE -Iinc -I"$(CMSIS_CORE_INC)" -I"$(CMSIS_DEVICE_INC)" \
+            -I$(HAL_DIR)/Inc -I$(USB_DEVICE_DIR)/Core/Inc -I$(USB_DEVICE_DIR)/Class/CDC/Inc
+CFLAGS := -std=c11 -Os -g3 -Wall -Wextra -ffreestanding -ffunction-sections -fdata-sections
+LDFLAGS := -nostartfiles --specs=nosys.specs -T$(LINKER_SCRIPT)
+LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map
+
+ifeq ($(OS),Windows_NT)
+make_directory = powershell.exe -NoProfile -NonInteractive -Command "[void][IO.Directory]::CreateDirectory('$@')"
+else
+make_directory = mkdir -p "$@"
+endif
+
+.PHONY: all
+.DELETE_ON_ERROR:
+.SECONDEXPANSION:
+
+all: $(TARGET).bin
+
+$(TARGET).bin: $(TARGET).elf
+	$(OBJCOPY) -O binary "$<" "$@"
+
+$(TARGET).elf: $(OBJECTS) $(LINKER_SCRIPT) Makefile
+	$(CC) $(ARCH_FLAGS) $(LDFLAGS) $(OBJECTS) -o "$@"
+
+$(BUILD_DIR)/%.o: %.c Makefile | $$(@D)
+	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
+
+$(BUILD_DIR)/%.o: %.s Makefile | $$(@D)
+	$(CC) $(ARCH_FLAGS) -g -c "$<" -o "$@"
+
+$(OBJECT_DIRS):
+	$(make_directory)
+
+-include $(OBJECTS:.o=.d)

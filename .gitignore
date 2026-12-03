@@ -53,3 +53,12 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+reverse-engineering/
+docs/3rd-party/
+libs/stm32f1xx-hal-driver/.github
+libs/stm32f1xx-hal-driver/_htmlresc
+libs/stm32-mw-usb-device-2.11.7/.github
+libs/stm32-mw-usb-device-2.11.7/_htmlresc
+libs/lvgl-6.1.2/.github
+/build/
