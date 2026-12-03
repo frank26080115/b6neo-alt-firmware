@@ -11,6 +11,12 @@
 
 #include "calibration.h"
 
+#include "charge_mgnt.h"
+#include "middle/adc.h"
+#include "middle/flash_nvm.h"
+#include "middle/pwm.h"
+#include "screens.h"
+
 /* Stock v2.17 decompilation copied here for porting review.
  * Resolve the ADC inputs, output controls, and float comparisons when porting
  * the calibration flow. Both records occupy one erase page, and the stock
@@ -902,6 +908,143 @@ undefined8 refresh_calibration_measurements(undefined4 param_1,undefined4 param_
   }
   *DAT_08024f38 = *calibration_step_ptr_08024ee8;
   return CONCAT44(uVar1,uVar2);
+}
+
+/* 0x0800E948 - Handle screen 9 keys. The GPIO keypad reader generates action 10 for the two-button chord that toggles Debug mode. */
+void handle_calibration_and_output_debug_input(void)
+
+{
+  char *pcVar1;
+  byte *pbVar2;
+
+  pbVar2 = output_debug_selected_control_ptr_0800ea50;
+  pcVar1 = output_debug_mode_ptr_0800ea44;
+  if (*DAT_0800ea3c == '\t') {
+    switch(*DAT_0800ea40) {
+    case 2:
+    case 5:
+      if (*output_debug_mode_ptr_0800ea44 == '\x01') {
+        decrease_output_debug_setting();
+      }
+      break;
+    case 3:
+    case 6:
+      if (*output_debug_mode_ptr_0800ea44 == '\x01') {
+        increase_output_debug_setting();
+      }
+      break;
+    case 4:
+      if (*output_debug_mode_ptr_0800ea44 == '\x01') {
+        if ((*DAT_0800ea48 == '\0') && (*DAT_0800ea4c == '\0')) {
+          *output_debug_selected_control_ptr_0800ea50 = *output_debug_selected_control_ptr_0800ea50 + 1;
+          if (4 < *pbVar2) {
+            *pbVar2 = 0;
+          }
+        }
+        else {
+          *DAT_0800ea48 = '\0';
+          *DAT_0800ea4c = '\0';
+        }
+      }
+      else {
+        *calibration_mode_ptr_0800ea54 = 1;
+        *calibration_status_code_ptr_0800ea58 = 9;
+        *calibration_step_ptr_0800ea5c = 0;
+        stop_charger_output_and_clear_mode();
+      }
+      break;
+    case 7:
+      (**(code **)(DAT_0800ea60 + 0x1c))();
+      *DAT_0800ea3c = '\x01';
+      if (*(char *)(DAT_0800ea60 + 0xb) != '\x01') {
+        *(undefined1 *)(DAT_0800ea60 + 0xb) = 1;
+      }
+      reset_calibration_state_and_stop_output();
+      break;
+    /* Switch Calibrate/Debug. Entering Debug clears PWM and the PB5 enable. */
+    case 10:
+      *output_debug_mode_ptr_0800ea44 = *output_debug_mode_ptr_0800ea44 == '\0';
+      if (*pcVar1 == '\x01') {
+        set_output_pwm_period_profile(0);
+        stop_charger_output_and_clear_mode();
+        *debug_pwm_enabled_flag_ptr_0800ea64 = 0;
+        *debug_relay_enabled_flag_ptr_0800ea68 = 0;
+      }
+    }
+  }
+  return;
+}
+
+/* 0x080132FC - Edit the selected Debug control. Bu writes TIM1 CCR2 and Bo writes TIM1 CCR1. */
+void decrease_output_debug_setting(void)
+
+{
+  switch(*output_debug_selected_control_ptr_080133a0) {
+  case 0:
+    if (10 < *debug_bu_ccr2_value_ptr_080133a4) {
+      *debug_bu_ccr2_value_ptr_080133a4 = *debug_bu_ccr2_value_ptr_080133a4 - 1;
+    }
+    *(uint *)(*output_tim1_handle_ptr_080133a8 + 0x38) = (uint)*debug_bu_ccr2_value_ptr_080133a4;
+    break;
+  case 1:
+    if (10 < *debug_bo_ccr1_value_ptr_080133ac) {
+      *debug_bo_ccr1_value_ptr_080133ac = *debug_bo_ccr1_value_ptr_080133ac - 1;
+    }
+    *(uint *)(*output_tim1_handle_ptr_080133a8 + 0x34) = (uint)*debug_bo_ccr1_value_ptr_080133ac;
+    break;
+  case 2:
+    if (3000 < *debug_voltage_setpoint_mv_ptr_080133b0) {
+      *debug_voltage_setpoint_mv_ptr_080133b0 = *debug_voltage_setpoint_mv_ptr_080133b0 - 500;
+    }
+    seed_output_pwm_from_voltage_ratio(*debug_voltage_setpoint_mv_ptr_080133b0,DAT_080133b4,0);
+    *debug_bu_ccr2_value_ptr_080133a4 = *output_last_seeded_ccr2_ptr_080133b8;
+    *debug_bo_ccr1_value_ptr_080133ac = *output_last_seeded_ccr1_ptr_080133bc;
+    break;
+  case 3:
+    *debug_pwm_enabled_flag_ptr_080133c0 = 0;
+    stop_output_pwm_channels();
+    break;
+  case 4:
+    *debug_relay_enabled_flag_ptr_080133c4 = 0;
+    *gpiob_brr_addr_080133c8 = 0x20;
+  }
+  return;
+}
+
+/* 0x080133CC - Edit the selected Debug control. PWM starts both complementary pairs and Rel enables PB5. */
+void increase_output_debug_setting(void)
+
+{
+  switch(*output_debug_selected_control_ptr_08013488) {
+  case 0:
+    if (*debug_bu_ccr2_value_ptr_0801348c < *DAT_08013490) {
+      *debug_bu_ccr2_value_ptr_0801348c = *debug_bu_ccr2_value_ptr_0801348c + 1;
+    }
+    *(uint *)(*output_tim1_handle_ptr_08013494 + 0x38) = (uint)*debug_bu_ccr2_value_ptr_0801348c;
+    break;
+  case 1:
+    if (*debug_bo_ccr1_value_ptr_08013498 < *DAT_08013490) {
+      *debug_bo_ccr1_value_ptr_08013498 = *debug_bo_ccr1_value_ptr_08013498 + 1;
+    }
+    *(uint *)(*output_tim1_handle_ptr_08013494 + 0x34) = (uint)*debug_bo_ccr1_value_ptr_08013498;
+    break;
+  case 2:
+    if ((*debug_voltage_setpoint_mv_ptr_0801349c < 30000) && (*(ushort *)(DAT_080134a0 + 0x30) < 0x733c)) {
+      *debug_voltage_setpoint_mv_ptr_0801349c = *debug_voltage_setpoint_mv_ptr_0801349c + 500;
+    }
+    seed_output_pwm_from_voltage_ratio(*debug_voltage_setpoint_mv_ptr_0801349c,DAT_080134a0 + 0x54,0);
+    *debug_bu_ccr2_value_ptr_0801348c = *output_last_seeded_ccr2_ptr_080134a4;
+    *debug_bo_ccr1_value_ptr_08013498 = *output_last_seeded_ccr1_ptr_080134a8;
+    break;
+  case 3:
+    *debug_pwm_enabled_flag_ptr_080134ac = 1;
+    start_output_pwm_channels();
+    break;
+  case 4:
+    *debug_relay_enabled_flag_ptr_080134b0 = 1;
+    *gpiob_bsrr_addr_080134b4 = 0x20;
+  }
+  return;
 }
 
 #endif

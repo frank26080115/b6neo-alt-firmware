@@ -106,4 +106,77 @@ void stop_output_pwm_channels(void)
   return;
 }
 
+/* 0x080119E4 - Calculate initial PWM compares from requested output mV and measured input mV. */
+undefined4 seed_output_pwm_from_voltage_ratio(uint param_1,ushort *param_2,undefined4 param_3)
+
+{
+  ushort *puVar1;
+  ushort uVar2;
+  ushort uVar3;
+  ushort uVar4;
+  undefined4 uVar5;
+  undefined4 uVar6;
+  undefined4 uVar7;
+  undefined4 uVar8;
+
+  uVar3 = 0;
+  uVar4 = 0;
+  set_output_pwm_period_profile(param_3);
+  uVar5 = uint32_to_float32(*(undefined2 *)(DAT_08011b4c + 8));
+  uVar6 = uint32_to_float32(*DAT_08011b50);
+  uVar7 = uint32_to_float32(*DAT_08011b54);
+  uVar6 = soft_float32_divide(uVar7,uVar6);
+  soft_float32_multiply(uVar6,uVar5);
+  uVar2 = float32_to_uint32();
+  puVar1 = DAT_08011b58;
+  *DAT_08011b58 = uVar2;
+  if ((int)param_1 < (int)(uint)*puVar1) {
+    uVar5 = 0;
+    uVar6 = uint32_to_float32(param_1);
+    uVar7 = uint32_to_float32(*DAT_08011b50);
+    uVar8 = int32_to_float32((uint)*DAT_08011b50 - (uint)*DAT_08011b54);
+    uVar7 = soft_float32_divide(uVar8,uVar7);
+    uVar7 = soft_float32_reverse_subtract(uVar7,0x3f800000);
+    soft_float32_multiply(uVar7,uVar6);
+    uVar3 = float32_to_uint32();
+    *DAT_08011b58 = uVar3;
+    uVar6 = uint32_to_float32(*DAT_08011b50);
+    uVar7 = uint32_to_float32(*(undefined2 *)(DAT_08011b4c + 8));
+    uVar8 = uint32_to_float32(*DAT_08011b58);
+    uVar7 = soft_float32_divide(uVar8,uVar7);
+    soft_float32_multiply(uVar7,uVar6);
+    uVar3 = float32_to_uint32();
+    if (uVar3 < 0x1e) {
+      uVar3 = 0x1e;
+    }
+    else if (*DAT_08011b54 < uVar3) {
+      uVar3 = *DAT_08011b54;
+    }
+    *param_2 = uVar3;
+  }
+  else {
+    uVar5 = 1;
+    if (((int)(*DAT_08011b58 - 0x32) <= (int)param_1) &&
+       ((int)param_1 <= (int)(*DAT_08011b58 + 0x32))) {
+      param_1 = (uint)(ushort)(*DAT_08011b58 + 100);
+    }
+    uVar6 = uint32_to_float32(*DAT_08011b50);
+    uVar7 = uint32_to_float32(param_1);
+    uVar8 = uint32_to_float32(*DAT_08011b58);
+    uVar7 = soft_float32_divide(uVar8,uVar7);
+    uVar7 = soft_float32_reverse_subtract(uVar7,0x3f800000);
+    soft_float32_multiply(uVar7,uVar6);
+    uVar4 = float32_to_uint32();
+    if (uVar4 < 0x1e) {
+      uVar3 = 0x1e;
+    }
+    else if (*DAT_08011b54 < uVar4) {
+      uVar3 = *DAT_08011b54;
+    }
+    *param_2 = uVar4;
+  }
+  write_output_pwm_compares(uVar5,uVar3,uVar4);
+  return uVar5;
+}
+
 #endif

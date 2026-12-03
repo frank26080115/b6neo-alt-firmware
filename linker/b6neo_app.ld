@@ -1,4 +1,4 @@
-/* STM32F103xE application memory window inferred from the B6neo v2.17 image. */
+/* CKS32F103RET6 application memory window inferred from the B6neo v2.17 image. */
 ENTRY(Reset_Handler)
 
 MEMORY
@@ -6,7 +6,7 @@ MEMORY
     /* Application pages 24-252. See docs/flash-memory-map.md for the reserved pages. */
     FLASH (rx)  : ORIGIN = 0x0800C000, LENGTH = 0x0807E800 - 0x0800C000
 
-    /* Keep the stock initial MSP and leave the upper portion of 64 KiB SRAM unused. */
+    /* Keep the SRAM window bounded by the stock initial MSP. */
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x2000EF58 - 0x20000000
 }
 

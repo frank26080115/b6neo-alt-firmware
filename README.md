@@ -15,14 +15,16 @@ device headers in `libs/cmsis-device-f1/Include`. Supply those headers or set
 The build writes the raw application to `build/b6neo.bin` and produces an ELF
 and map for inspection in the same directory.
 
-The provisional STM32F103xE target places the vector table at `0x0800C000`,
+The teardown identifies the board MCU as a CKS32F103RET6. The build uses the
+STM32F103xE device headers and places the vector table at `0x0800C000`,
 preserves the stock image's initial stack pointer `0x2000EF58`, and reserves
 flash from `0x0807E800` for the stock persistent records. Startup selects the
 internal 8 MHz HSI clock. The CDC bring-up then uses the inferred 8 MHz external
 oscillator to supply the 48 MHz USB clock. It sends `hello world` once a second
 after USB enumeration. The test VID/PID is `1209:0001` for private development.
-The MCU selection, D+ pull-up wiring, bootloader handoff, and updater image
-format still need device validation before flashing.
+The [teardown notes](docs/reverse-engineering-notes.md) track the RS2228
+switch routing and D+ pull-up wiring. USB enumeration, bootloader handoff,
+and the updater image format still need device validation.
 
 The source and header comments under `src` and `inc` describe the proposed
 module boundaries. Charger application features are at the planning stage.

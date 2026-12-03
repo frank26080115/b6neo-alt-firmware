@@ -62,4 +62,18 @@ void HAL_I2C_MspInit(int *i2c_handle)
   return;
 }
 
+void HAL_I2C_MspDeInit(int *i2c_handle)
+
+{
+  int iVar1;
+
+  iVar1 = DAT_08016320;
+  if (*i2c_handle == DAT_0801631c) {
+    *(uint *)(DAT_08016320 + 0x1c) = *(uint *)(DAT_08016320 + 0x1c) & 0xffdfffff;
+    HAL_GPIO_DeInit(DAT_08016324,iVar1 >> 0x16);
+    HAL_GPIO_DeInit(DAT_08016324,0x200);
+  }
+  return;
+}
+
 #endif

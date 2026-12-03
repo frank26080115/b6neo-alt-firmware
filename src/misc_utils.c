@@ -1769,4 +1769,128 @@ void FUN_0802af70(void)
   return;
 }
 
+/* 0x08010528 - Return 0 inside the tolerance, 1 when the first value is higher or 2 when lower. */
+undefined4 compare_with_tolerance(int param_1,int param_2,int param_3)
+
+{
+  undefined4 uVar1;
+
+  if (param_2 + param_3 < param_1) {
+    uVar1 = 1;
+  }
+  else if (param_1 + param_3 < param_2) {
+    uVar1 = 2;
+  }
+  else {
+    uVar1 = 0;
+  }
+  return uVar1;
+}
+
+/* Return a stock heap block to the address-sorted free list and coalesce adjacent blocks. */
+void release_aligned_heap_block(int param_1)
+
+{
+  int *piVar1;
+  int *piVar2;
+  int *piVar3;
+  int *piVar4;
+
+  if (param_1 != 0) {
+    piVar2 = (int *)(param_1 - 4);
+    piVar1 = (int *)*DAT_0802cae4;
+    piVar4 = (int *)0x0;
+    while ((piVar3 = piVar1, piVar3 != (int *)0x0 && (piVar3 <= piVar2))) {
+      piVar4 = piVar3;
+      piVar1 = (int *)piVar3[1];
+    }
+    if (piVar4 == (int *)0x0) {
+      *DAT_0802cae4 = (uint)piVar2;
+    }
+    else if ((int)piVar2 - (int)piVar4 == *piVar4) {
+      *piVar4 = *piVar2 + *piVar4;
+      piVar2 = piVar4;
+    }
+    else {
+      piVar4[1] = (int)piVar2;
+    }
+    if ((piVar3 != (int *)0x0) && ((int)piVar3 - (int)piVar2 == *piVar2)) {
+      *piVar2 = *piVar2 + *piVar3;
+      piVar3 = (int *)piVar3[1];
+    }
+    piVar2[1] = (int)piVar3;
+  }
+  return;
+}
+
+uint * allocate_aligned_heap_block(int byte_count)
+
+{
+  int *piVar1;
+  uint *puVar2;
+  uint uVar3;
+  uint *puVar4;
+  uint uVar5;
+  int *piVar6;
+  uint uVar7;
+
+  piVar1 = DAT_0803f58c;
+  uVar3 = byte_count + 0xbU & 0xfffffff8;
+  do {
+    puVar4 = DAT_0803f590;
+    while (puVar2 = (uint *)*puVar4, puVar2 != (uint *)0x0) {
+      uVar5 = *puVar2;
+      if (uVar3 <= uVar5) {
+        if (uVar3 < uVar5) {
+          piVar6 = (int *)((int)puVar2 + uVar3);
+          uVar7 = puVar2[1];
+          *piVar6 = uVar5 - uVar3;
+          piVar6[1] = uVar7;
+        }
+        else {
+          piVar6 = (int *)puVar2[1];
+        }
+        *puVar4 = (uint)piVar6;
+        *puVar2 = uVar3;
+        puVar2 = puVar2 + 1;
+        goto LAB_0803f568;
+      }
+      puVar4 = puVar2 + 1;
+    }
+    puVar2 = (uint *)0x0;
+LAB_0803f568:
+    puVar4 = DAT_0803f594;
+    if (puVar2 != (uint *)0x0) {
+      return puVar2;
+    }
+    if (*piVar1 != 0) {
+      return (uint *)0x0;
+    }
+    *DAT_0803f590 = (uint)DAT_0803f594;
+    *puVar4 = DAT_0803f598 - (int)puVar4 & 0xfffffff8;
+    puVar4[1] = 0;
+    *piVar1 = 1;
+  } while( true );
+}
+
+/* Sort unsigned 16-bit values in descending order for the ADC filter. */
+void sort_u16_descending(int param_1,int param_2)
+
+{
+  undefined2 uVar1;
+  uint uVar2;
+  uint uVar3;
+
+  for (uVar3 = 0; (int)uVar3 < param_2 + -1; uVar3 = uVar3 + 1 & 0xffff) {
+    for (uVar2 = 0; (int)uVar2 < (int)((param_2 + -1) - uVar3); uVar2 = uVar2 + 1 & 0xffff) {
+      if (*(ushort *)(param_1 + uVar2 * 2) < *(ushort *)(param_1 + (uVar2 + 1) * 2)) {
+        uVar1 = *(undefined2 *)(param_1 + uVar2 * 2);
+        *(undefined2 *)(param_1 + uVar2 * 2) = *(undefined2 *)(param_1 + (uVar2 + 1) * 2);
+        *(undefined2 *)(param_1 + (uVar2 + 1) * 2) = uVar1;
+      }
+    }
+  }
+  return;
+}
+
 #endif

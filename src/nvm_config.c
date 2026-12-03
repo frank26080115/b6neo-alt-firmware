@@ -112,7 +112,7 @@ void save_pending_settings(void)
         *DAT_08021c88 = '\x01';
       }
     }
-    FUN_0800d118();
+    lcd_apply_saved_backlight_brightness();
     iVar1 = DAT_08021c90;
     *(undefined2 *)(DAT_08021c90 + 0x78) = *(undefined2 *)(DAT_08021c90 + 0x48);
     *(undefined2 *)(iVar1 + 0x3a) = *(undefined2 *)(iVar1 + 0x48);

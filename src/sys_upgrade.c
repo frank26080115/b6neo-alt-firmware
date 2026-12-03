@@ -10,6 +10,10 @@
 
 #include "sys_upgrade.h"
 
+#include "b6neo_globals.h"
+#include "charge_mgnt.h"
+#include "middle/flash_nvm.h"
+
 /* Stock v2.17 decompilation copied here for porting review.
  * Both routines address the same identity page. The stock upgrade writer passes
  * 20 halfwords from a 20-byte buffer. The stock confirmation callback requests

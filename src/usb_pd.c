@@ -10,7 +10,9 @@
 #include "b6neo_types.h"
 
 /*
- * Stock v2.17 decompilation for porting review. The controller IC is unidentified.
+ * Stock v2.17 decompilation for porting review. The teardown suggests a
+ * Southchip SC2021A. The register behavior below comes from the stock image.
+ * See docs/reverse-engineering-notes.md.
  *
  * Read 33 bytes from register 0x00 at I2C address 0x21 (HAL address 0x42).
  * Both writes and the read use 8-bit register addresses and a 1000 ms timeout.

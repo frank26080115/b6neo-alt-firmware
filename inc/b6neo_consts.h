@@ -7,4 +7,6 @@
  * Keep board-specific values in b6neo_hardware.h and module-local constants in their implementation files.
  */
 
+#define B6NEO_MAX_BALANCE_CELLS 6u
+
 #endif /* B6NEO_CONSTS_H */

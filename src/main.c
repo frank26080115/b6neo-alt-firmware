@@ -9,9 +9,18 @@
 
 #include "main.h"
 
+#include "b6neo_globals.h"
+#include "charge_mgnt.h"
+#include "init.h"
+#include "middle/i2c.h"
+#include "middle/lcd.h"
 #include "middle/usb_cdc.h"
+#include "nvm_config.h"
 #include "platform/system_clock.h"
+#include "screens.h"
 #include "stm32f1xx_hal.h"
+#include "ui_handle.h"
+#include "usb_pd.h"
 
 int main(void)
 {
@@ -52,49 +61,49 @@ undefined4 lv_keypad_read_callback(undefined4 param_1,undefined4 param_2)
 {
   poll_keypad_action_and_beep();
   switch(*literal_active_screen_id_ptr) {
-  case 1:
+  case B6NEO_SCREEN_MAIN_CHARGER:
     handle_main_charger_screen_input(*DAT_0802c71c,2);
     break;
-  case 2:
+  case B6NEO_SCREEN_CELL_MONITOR:
     handle_cell_monitor_input(*DAT_0802c71c,2);
     break;
-  case 3:
+  case B6NEO_SCREEN_CHARGE_SETTING:
     handle_charge_setting_keypad(param_2);
     break;
-  case 4:
+  case B6NEO_SCREEN_SYSTEM_SETTING:
     handle_system_settings_menu_input(param_2);
     break;
-  case 5:
+  case B6NEO_SCREEN_SYSTEM_SETTINGS:
     handle_preference_menu_input(param_2);
     break;
-  case 6:
+  case B6NEO_SCREEN_SYSTEM_INFO:
     handle_system_info_input(param_2);
     break;
-  case 7:
+  case B6NEO_SCREEN_TASK_PARAMETERS:
     handle_task_parameters_input(param_2);
     break;
-  case 8:
+  case B6NEO_SCREEN_FACTORY_SETTINGS:
     handle_factory_settings_input(param_2);
     break;
-  case 9:
+  case B6NEO_SCREEN_CALIBRATE:
     handle_calibration_and_output_debug_input(param_2);
     break;
-  case 10:
+  case B6NEO_SCREEN_VOLTAGE_CALIBRATION:
     handle_voltage_calibration_keys(param_2);
     break;
-  case 0xb:
+  case B6NEO_SCREEN_DC_POWER:
     handle_dc_power_menu_input(param_2);
     break;
-  case 0xc:
+  case B6NEO_SCREEN_BATTERY_METER:
     handle_battery_meter_input(param_2);
     break;
-  case 0xd:
-    handle_system_upgrade_input(param_2);
+  case B6NEO_SCREEN_SYSTEM_UPGRADE:
+    handle_system_upgrade_input();
     break;
-  case 0xe:
+  case B6NEO_SCREEN_REGULATORY:
     handle_regulatory_input(param_2);
     break;
-  case 0xf:
+  case B6NEO_SCREEN_DC_INPUT_SOURCE:
     handle_dc_input_source_menu_input(param_2);
   }
   return 0;
@@ -190,6 +199,85 @@ void service_active_task_one_second_checks(void)
     }
   }
   return;
+}
+
+/* 0x08017BDC - Direct call from SysTick_Handler at 0x08026412. */
+void charger_systick_callback(void)
+
+{
+  service_charger_systick();
+  return;
+}
+
+/* Stock handler also calls the charger service on each HAL tick. */
+/* 0x0802640C - Recovered from Thumb disassembly. The SysTick vector at
+ * 0x0800C03C contains 0x0802640D (bit zero selects Thumb state).
+ * HAL_InitTick configures a nominal 1 ms hardware period in this image.
+ * Direct calls at 0x0802640E and 0x08026412, in execution order.
+ */
+void SysTick_Handler(void)
+
+{
+  HAL_IncTick();
+  charger_systick_callback();
+  return;
+}
+
+void firmware_main(void)
+
+{
+  /* Switch the Cortex-M exception table to the application at 0x0800C000. */
+  *literal_scb_vtor_address = literal_firmware_vector_table_base;
+  HAL_Init();
+  SystemClock_Config();
+  board_init_gpio();
+  board_init_dma_irq();
+  board_init_adc1();
+  board_init_tim2_buzzer_pwm();
+  board_init_tim3();
+  board_init_tim1();
+  board_init_tim4();
+  board_init_i2c1();
+  board_init_adc2();
+  initialize_application();
+  firmware_main_loop();
+  do {
+                    // WARNING: Do nothing block with infinite loop
+  } while( true );
+}
+
+void firmware_main_loop(void)
+
+{
+  undefined1 uVar1;
+  char cVar2;
+  int iVar3;
+  undefined4 uVar4;
+
+  HAL_GPIO_WritePin(DAT_0803f4e8,0x8000,1); /* 0x0803F488 sets PA15 high. Check its routing to the RS2228. */
+  do {
+    iVar3 = elapsed_hal_ticks(*DAT_0803f4ec);
+    if (299 < iVar3) {
+      if (*usb_pd_setup_result_ptr_0803f4f0 == '\0') {
+        uVar1 = poll_usb_pd_input_status();
+        *usb_pd_poll_result_ptr_0803f4f4 = uVar1;
+      }
+      else {
+        HAL_I2C_DeInit(DAT_0803f4f8);
+        reinitialize_usb_pd_i2c();
+        cVar2 = configure_usb_pd_input_controller();
+        *usb_pd_setup_result_ptr_0803f4f0 = cVar2;
+      }
+      uVar4 = HAL_GetTick();
+      *DAT_0803f4ec = uVar4;
+    }
+    service_pending_settings();
+    lcd_service_backlight(DAT_0803f4fc);
+    HAL_IWDG_Refresh(DAT_0803f500);
+    /* Run due LVGL callbacks in the foreground. Their clock is fed by SysTick. */
+    lv_task_handler();
+    (**(code **)(DAT_0803f504 + 0x2c))();
+  } while( true );
 }
 
 #endif

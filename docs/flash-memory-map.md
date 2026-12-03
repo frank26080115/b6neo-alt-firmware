@@ -1,10 +1,12 @@
 # B6neo flash memory map
 
-The provisional STM32F103xE target has 512 KiB of main flash at
+The CKS32F103RET6 identified in the [teardown](reverse-engineering-notes.md)
+has 512 KiB of main flash at
 `[0x08000000, 0x08080000)` with 2 KiB (`0x800`-byte) erase pages. Page numbers
 are zero-based and all end addresses below are exclusive. The v2.17 app uses
-the same page stride and upper bound. The MCU marking and the contents of the
-reserved pages still need confirmation from a device. [ST PM0075, table 4](https://www.st.com/resource/en/programming_manual/pm0075-stm32f10xxx-flash-memory-programming-stmicroelectronics.pdf#page=8)
+the same page stride and upper bound. The contents of the reserved pages
+still need confirmation from a device.
+[CKS family datasheet](https://datasheet.lcsc.com/lcsc/2209301801_CKS-CKS32F103RCT6_C5185727.pdf)
 
 ## Erase-page layout
 

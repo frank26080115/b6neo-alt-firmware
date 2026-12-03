@@ -386,7 +386,9 @@ void HAL_PCD_MspDeInit(PCD_HandleTypeDef *pcd)
 
 void HAL_PCDEx_SetConnectionState(PCD_HandleTypeDef *pcd, uint8_t connected)
 {
-    /* Provisional board wiring assumes an external D+ pull-up. */
+    /* This detach pulse assumes an external D+ pull-up and a path from PA12 to the connector.
+     * The RS2228 route, switch controls and pull-up location need tracing.
+     * See docs/reverse-engineering-notes.md. */
     GPIO_InitTypeDef dp = {
         .Pin = B6NEO_USB_DP_PIN,
         .Mode = connected ? GPIO_MODE_INPUT : GPIO_MODE_OUTPUT_OD,
@@ -504,6 +506,104 @@ void HAL_PCD_SuspendCallback(int param_1)
     *scb_scr_addr_08017160 = *scb_scr_addr_08017160 | 6;
   }
   return;
+}
+
+/* Stock status values. The active CDC adapter uses the current middleware enum. */
+undefined4 usb_map_hal_to_device_status(int param_1)
+
+{
+  undefined4 uVar1;
+
+  if (param_1 == 0) {
+    uVar1 = 0;
+  }
+  else if (param_1 == 1) {
+    uVar1 = 2;
+  }
+  else if (param_1 == 2) {
+    uVar1 = 1;
+  }
+  else if (param_1 == 3) {
+    uVar1 = 2;
+  }
+  else {
+    uVar1 = 2;
+  }
+  return uVar1;
+}
+
+undefined4 USBD_LL_ClearStallEP(int param_1,undefined4 param_2)
+
+{
+  undefined4 uVar1;
+
+  uVar1 = HAL_PCD_EP_ClrStall(*(undefined4 *)(param_1 + 0x2c0),param_2);
+  uVar1 = usb_map_hal_to_device_status(uVar1);
+  return uVar1;
+}
+
+undefined1 USBD_LL_IsStallEP(int param_1,uint param_2)
+
+{
+  undefined1 uVar1;
+
+  if ((param_2 & 0x80) == 0x80) {
+    uVar1 = *(undefined1 *)(*(int *)(param_1 + 0x2c0) + (param_2 & 0x7f) * 0x28 + 0x2a);
+  }
+  else {
+    uVar1 = *(undefined1 *)(*(int *)(param_1 + 0x2c0) + (param_2 & 0x7f) * 0x28 + 0x16a);
+  }
+  return uVar1;
+}
+
+undefined4 USBD_LL_OpenEP(int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+
+{
+  undefined4 uVar1;
+
+  uVar1 = HAL_PCD_EP_Open(*(undefined4 *)(param_1 + 0x2c0),param_2,param_4,param_3);
+  uVar1 = usb_map_hal_to_device_status(uVar1);
+  return uVar1;
+}
+
+undefined4 USBD_LL_PrepareReceive(int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+
+{
+  undefined4 uVar1;
+
+  uVar1 = HAL_PCD_EP_Receive(*(undefined4 *)(param_1 + 0x2c0),param_2,param_3,param_4);
+  uVar1 = usb_map_hal_to_device_status(uVar1);
+  return uVar1;
+}
+
+undefined4 USBD_LL_SetUSBAddress(int param_1,undefined4 param_2)
+
+{
+  undefined4 uVar1;
+
+  uVar1 = HAL_PCD_SetAddress(*(undefined4 *)(param_1 + 0x2c0),param_2);
+  uVar1 = usb_map_hal_to_device_status(uVar1);
+  return uVar1;
+}
+
+undefined4 USBD_LL_StallEP(int param_1,undefined4 param_2)
+
+{
+  undefined4 uVar1;
+
+  uVar1 = HAL_PCD_EP_SetStall(*(undefined4 *)(param_1 + 0x2c0),param_2);
+  uVar1 = usb_map_hal_to_device_status(uVar1);
+  return uVar1;
+}
+
+undefined4 USBD_LL_Transmit(int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+
+{
+  undefined4 uVar1;
+
+  uVar1 = HAL_PCD_EP_Transmit(*(undefined4 *)(param_1 + 0x2c0),param_2,param_3,param_4);
+  uVar1 = usb_map_hal_to_device_status(uVar1);
+  return uVar1;
 }
 
 #endif

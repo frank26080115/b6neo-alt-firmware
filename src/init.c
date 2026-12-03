@@ -9,7 +9,17 @@
  */
 
 #include "init.h"
+
 #include "b6neo_hardware.h"
+#include "calibration.h"
+#include "middle/adc.h"
+#include "middle/lcd.h"
+#include "middle/lv_extras.h"
+#include "middle/pwm.h"
+#include "misc_io.h"
+#include "nvm_config.h"
+#include "screens.h"
+#include "usb_pd.h"
 
 /* Stock v2.17 routines retained for porting review. */
 #if 0
@@ -32,7 +42,7 @@ void initialize_application(void)
   DAT_0801878c[3] = 199;
   *(undefined4 *)(*DAT_0801878c + 0x34) = 0;
   HAL_TIM_Base_Start_IT(DAT_08018790);
-  FUN_08025f68();
+  initialize_input_sense_state_links();
   load_calibration_table(0xe);
   load_and_validate_settings();
   uVar1 = configure_usb_pd_input_controller();
@@ -772,6 +782,32 @@ void set_balance_discharge_mask(uint cell_mask)
   else {
     B6NEO_BALANCE_CELL_6_PORT->BSRR = B6NEO_BALANCE_CELL_6_PIN;
   }
+  return;
+}
+
+void fatal_error_handler(void)
+
+{
+  disableIRQinterrupts();
+  do {
+                    // WARNING: Do nothing block with infinite loop
+  } while( true );
+}
+
+/* Wire the stock input status record to its sensed voltage and settings. */
+void initialize_input_sense_state_links(void)
+
+{
+  int iVar1;
+  int iVar2;
+
+  iVar2 = DAT_08025f8c;
+  *(int *)(DAT_08025f8c + 8) = DAT_08025f88;
+  iVar1 = DAT_08025f88;
+  *(int *)(DAT_08025f88 + -4) = iVar2 + 4;
+  *(int *)(iVar1 + 8) = iVar2 + 0xc;
+  *(int *)(iVar1 + 0xc) = iVar2 + 0xe;
+  *DAT_08025f94 = DAT_08025f90;
   return;
 }
 

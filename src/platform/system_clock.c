@@ -78,3 +78,61 @@ bool system_clock_configure_usb(void)
            HAL_RCC_ClockConfig(&clocks, FLASH_LATENCY_2) == HAL_OK &&
            HAL_RCCEx_PeriphCLKConfig(&peripherals) == HAL_OK;
 }
+
+/* Stock v2.17 routines retained for porting review. */
+#if 0
+
+void SystemClock_Config(void)
+
+{
+  int iVar1;
+  undefined4 local_58 [2];
+  undefined4 local_50;
+  undefined4 local_44;
+  undefined4 local_40;
+  undefined4 local_3c;
+  undefined4 local_38;
+  undefined4 local_34;
+  undefined4 local_30;
+  undefined4 local_2c;
+  undefined4 local_28;
+  undefined4 local_24;
+  undefined4 local_1c;
+  undefined4 local_10;
+  undefined4 local_c;
+  undefined4 local_8;
+
+  zero_memory_bytes(&local_2c,0x28);
+  zero_memory_bytes(&local_40,0x14);
+  zero_memory_bytes(local_58,0x18);
+  local_2c = 1;
+  local_28 = 0x10000;
+  local_24 = 0;
+  local_1c = 1;
+  local_10 = 2;
+  local_c = 0x10000;
+  local_8 = 0x1c0000;
+  iVar1 = HAL_RCC_OscConfig(&local_2c);
+  if (iVar1 != 0) {
+    fatal_error_handler();
+  }
+  local_40 = 0xf;
+  local_3c = 2;
+  local_38 = 0;
+  local_34 = 0x400;
+  local_30 = 0;
+  iVar1 = HAL_RCC_ClockConfig(&local_40,2);
+  if (iVar1 != 0) {
+    fatal_error_handler();
+  }
+  local_58[0] = 0x12;
+  local_50 = 0x8000;
+  local_44 = 0;
+  iVar1 = HAL_RCCEx_PeriphCLKConfig(local_58);
+  if (iVar1 != 0) {
+    fatal_error_handler();
+  }
+  return;
+}
+
+#endif

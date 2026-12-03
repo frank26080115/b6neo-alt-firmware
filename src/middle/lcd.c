@@ -84,7 +84,7 @@ void lcd_set_write_window(undefined4 x_start,undefined4 y_start,undefined4 x_end
 }
 
 /* Service LCD backlight startup and input-power transitions. */
-void FUN_0801dfb0(char *param_1)
+void lcd_service_backlight(char *param_1)
 
 {
   uint uVar1;
@@ -95,17 +95,17 @@ void FUN_0801dfb0(char *param_1)
       (((*(ushort *)(DAT_0801e044 + 8) < 0x1d4c && (*(char *)(DAT_0801e048 + 0x4a) != '\0')) &&
        (1 < *(byte *)(DAT_0801e048 + 2))))))) {
     HAL_TIM_PWM_Start(DAT_0801e04c,0);
-    FUN_0800d118();
+    lcd_apply_saved_backlight_brightness();
     *param_1 = '\x01';
   }
   if (((*(ushort *)(DAT_0801e044 + 8) < 0x1d4c) && (*DAT_0801e050 == '\x01')) &&
      (*param_1 == '\x01')) {
-    FUN_0800d0d0(0);
+    lcd_set_backlight_duty_percent(0);
     *param_1 = '\x02';
     *DAT_0801e054 = 0x14;
   }
   else if ((8000 < *(ushort *)(DAT_0801e044 + 8)) && (*param_1 == '\x02')) {
-    FUN_0800d118();
+    lcd_apply_saved_backlight_brightness();
     *param_1 = '\x01';
     *DAT_0801e054 = 0x14;
   }
@@ -113,23 +113,23 @@ void FUN_0801dfb0(char *param_1)
 }
 
 /* Apply the saved LCD brightness level. */
-void FUN_0800d118(void)
+void lcd_apply_saved_backlight_brightness(void)
 
 {
   if (*(char *)(DAT_0800d148 + 0x18) == '\0') {
-    FUN_0800d0d0(0x14);
+    lcd_set_backlight_duty_percent(0x14);
   }
   else if (*(char *)(DAT_0800d148 + 0x18) == '\x01') {
-    FUN_0800d0d0(0x32);
+    lcd_set_backlight_duty_percent(0x32);
   }
   else if (*(char *)(DAT_0800d148 + 0x18) == '\x02') {
-    FUN_0800d0d0(0x5a);
+    lcd_set_backlight_duty_percent(0x5a);
   }
   return;
 }
 
 /* Set LCD backlight brightness through TIM4 CCR1. */
-void FUN_0800d0d0(undefined4 param_1)
+void lcd_set_backlight_duty_percent(undefined4 param_1)
 
 {
   ushort uVar1;

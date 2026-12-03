@@ -4,7 +4,7 @@ We have done some disassembly and decompilation into C code. We have annotated i
 
 The software that connects to the device to perform firmware update has been decompiled via dotpeek and resides in `reverse-engineering\chargemaster_e\Charger_Master_E`, we will need this later to implement the firmware binary upload.
 
-The microcontroller is likely a STM32F103, as it fits the hardware register usage we see, has a USB device port, and has 512 kb of flash memory.
+The teardown identifies the microcontroller as a CKS32F103RET6 with 512 KiB of flash. We use the STM32F103xE device headers with the ST HAL. See the [reverse-engineering notes](docs/reverse-engineering-notes.md) for the MCU, USB-PD controller, and USB data switch evidence.
 
 We believe the base address is 0x0800C000 for the application, and there is a bootloader that runs on every reset. `write_system_upgrade_request_record` writes a magic word to flash so that on reset, the bootloader stays in bootloader mode. Also, pressing both the up and down button while booting will also activate the bootloader.
 
@@ -22,7 +22,7 @@ This is a battery charger, so this shouldn't be difficult. We could just build e
 
 There is a copy of STM32CubeIDE at `C:\ST\STM32CubeIDE_1.14.1\STM32CubeIDE`, not sure if this is useful, but the plugins directory has a bunch of compiler tools
 
-The device is pretty sealed up, no screws to open the case. We are guessing at all the hardware.
+The teardown identifies several parts. Board wiring still needs tracing where the firmware only establishes which MCU pins are used.
 
 Additional Features Wanted:
 
@@ -45,3 +45,4 @@ Strategy:
  * Implement USB CDC, a command line, and do a flash dump. We want some visibility into the bootloader code and also we want a copy of the calibration table.
  * Keep renaming functions and variables, inline mathematics as we go
  * Stuff in the disassembly/decompilation often have a name with a hex address attached, when we don't need that address, remove it from the name
+ * For testing purposes, check if `lcd_write_pixel_buffer` is always writing the entire screen, we want a cache of the frame buffer so we can read it out via USB. Then implement button press commands via USB. Then we can use Python to do device testing.

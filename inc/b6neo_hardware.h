@@ -2,12 +2,13 @@
 #define B6NEO_HARDWARE_H
 
 /*
- * SkyRC B6neo board mappings recovered from the v2.17 image.
+ * SkyRC B6neo board mappings recovered from the v2.17 image. The teardown
+ * identifies the MCU as CKS32F103RET6. See docs/reverse-engineering-notes.md.
  *
  * The GPIO ports, pin masks, ADC channels, and timers use STM32F1 CMSIS/HAL
  * names. Include the appropriate driver headers where those names are used.
- * STM32F103xE pin functions follow ST DS5792 and RM0008. Board wiring and
- * revision differences still need confirmation on hardware.
+ * The STM32F103xE compatibility definitions come from the ST headers.
+ * Board wiring and revision differences still need confirmation on hardware.
  */
 
 /*
@@ -27,7 +28,7 @@
  * alternate function initially. board_init_fan_gpio (FUN_0802321c) changes
  * PB7 back to a GPIO output held low. update_temperature_and_fan_control
  * drives the fan via DAT_08013bb8.
- * set_buzzer_tone uses TIM2 CCR1. FUN_0800d0d0 and FUN_0801dfb0 use TIM4 CCR1
+ * set_buzzer_tone uses TIM2 CCR1. lcd_set_backlight_duty_percent and lcd_service_backlight use TIM4 CCR1
  * via DAT_0800d110 and DAT_0801e04c.
  */
 #define B6NEO_FAN_PORT                   GPIOB
@@ -68,7 +69,8 @@
 #define B6NEO_LCD_HEIGHT_PIXELS          128u
 
 /*
- * USB-PD controller bus. HAL_I2C_MspInit selects I2C1 remap and alternate
+ * USB-PD controller bus. The teardown suggests Southchip SC2021A.
+ * HAL_I2C_MspInit selects I2C1 remap and alternate
  * function open-drain on DAT_080163c4. board_init_i2c1 and
  * reinitialize_usb_pd_i2c (FUN_08023274) set 100 kHz.
  * usb_pd_i2c_shifted_address_ptr_08014674 stores 0x42 for HAL.
@@ -134,7 +136,7 @@
 #define B6NEO_BALANCE_DISCHARGE_STATE    GPIO_PIN_SET
 
 /*
- * Cell voltage mux. FUN_08023144 writes select bit 0 to PC2 and bit 1 to PC3
+ * Cell voltage mux. select_cell_voltage_mux_channel writes select bit 0 to PC2 and bit 1 to PC3
  * via DAT_08023188. The scan table at 0x0804065C (DAT_08025734) routes
  * cells 3 through 6 to ADC1 IN2 with the select values below.
  */
@@ -147,7 +149,7 @@
 #define B6NEO_CELL_6_MUX_SELECT          1u
 
 /*
- * ADC1 reprograms regular rank 1 in FUN_080256a4 using the stock scan table
+ * ADC1 reprograms regular rank 1 in configure_and_start_next_adc_sample using the stock scan table
  * at 0x0804065C. The decoded slots below index DAT_080214ec. They differ
  * from the scan index because some channels are sampled multiple times.
  * HAL_ADC_MspInit binds DMA1 channel 1 (DAT_08014cdc) to ADC1.
@@ -202,9 +204,10 @@
 
 /*
  * Other MCU connections. TIM3 runs the board's periodic service without a
- * pin output (board_init_tim3 and FUN_080186b8). PA11/PA12 are the MCU's USB
- * data pins. Stock board_init_gpio drives both high at startup. The physical
- * USB wiring and pull-up control remain unverified.
+ * pin output (board_init_tim3 and HAL_TIM_PeriodElapsedCallback). PA11/PA12 are the MCU's USB
+ * data pins. Stock board_init_gpio drives both high at startup. The RS2228
+ * observed in the teardown can switch a USB pair. Its connections to this
+ * pair and the connector, control wiring, and D+ pull-up location need tracing.
  */
 #define B6NEO_BOARD_SERVICE_TIMER        TIM3
 #define B6NEO_USB_DM_PORT                GPIOA
@@ -223,7 +226,8 @@
 
 /*
  * PA15 has an unresolved circuit function. board_init_gpio drives it low.
- * firmware_main_loop then sets it high (DAT_0803f4e8).
+ * firmware_main_loop then sets it high (DAT_0803f4e8). This makes it a
+ * candidate to trace to the RS2228 control pins.
  */
 #define B6NEO_AUX_OUTPUT_PA15_PORT       GPIOA
 #define B6NEO_AUX_OUTPUT_PA15_PIN        GPIO_PIN_15
