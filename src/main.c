@@ -1,13 +1,8 @@
 /*
  * Firmware entry point and top-level application loop.
  *
- * Plan to hand off board bring-up to init.c, then
- * schedule control, input and display updates, and USB
- * service work. Define when each service runs so UI and
- * diagnostics cannot stall the charger control loop.
- *
- * The initial bring-up sends a periodic greeting over USB
- * CDC.
+ * Bring up the board, then run charger, display and USB
+ * console services.
  */
 
 #include "main.h"
@@ -21,7 +16,6 @@
 #include "middle/i2c.h"
 #include "middle/lcd.h"
 #include "middle/lv_extras.h"
-#include "middle/usb_cdc.h"
 #include "misc_io.h"
 #include "misc_utils.h"
 #include "nvm_config.h"
@@ -29,6 +23,7 @@
 #include "screens.h"
 #include "stm32f1xx_hal.h"
 #include "ui_handle.h"
+#include "usb_cli.h"
 #include "usb_pd.h"
 
 /* Stock RW fields. The foreground loop and charger services share these. */
@@ -49,33 +44,35 @@ static void firmware_main_loop(void);
 
 int main(void)
 {
-    static const char greeting[]           = "hello world\r\n";
-    const uint32_t    greeting_interval_ms = 1000U;
-
-    if (HAL_Init() == HAL_OK && system_clock_configure_usb() && usb_cdc_init())
+    if (HAL_Init() != HAL_OK)
     {
-        uint32_t last_greeting_ms = HAL_GetTick() - greeting_interval_ms;
-        for (;;)
-        {
-            uint32_t now_ms = HAL_GetTick();
-            if (now_ms - last_greeting_ms >= greeting_interval_ms &&
-                usb_cdc_write(greeting, sizeof(greeting) - 1U) == sizeof(greeting) - 1U)
-            {
-                last_greeting_ms = now_ms;
-            }
-            __WFI();
-        }
+        fatal_error_handler();
     }
 
-    for (;;)
-    {
-        __WFI();
-    }
+    initialize_stock_hal_msp();
+    SystemClock_Config();
+    board_init_gpio();
+    board_init_dma_irq();
+    board_init_adc1();
+    board_init_tim2_buzzer_pwm();
+    board_init_tim3();
+    board_init_tim1();
+    board_init_tim4();
+    board_init_i2c1();
+    board_init_adc2();
+    initialize_application();
+    usb_cli_init();
+    firmware_main_loop();
+    return 0;
 }
 
 void SysTick_Handler(void)
 {
     HAL_IncTick();
+    if (board_application_ready != 0U)
+    {
+        service_charger_systick();
+    }
 }
 
 /* Stock v2.17 routine retained for porting review. */
@@ -230,55 +227,6 @@ void service_active_task_one_second_checks(void)
     return;
 }
 
-/* 0x08017BDC - Direct call from SysTick_Handler at 0x08026412. */
-void charger_systick_callback(void)
-
-{
-    service_charger_systick();
-    return;
-}
-
-/* Stock handler also calls the charger service on each HAL tick. */
-/* 0x0802640C - Recovered from Thumb disassembly. The SysTick vector at
- * 0x0800C03C contains 0x0802640D (bit zero
- * selects Thumb state).
- * HAL_InitTick configures a nominal 1 ms hardware period in this image.
- * Direct calls at
- * 0x0802640E and 0x08026412, in execution order.
- */
-void stock_systick_handler(void)
-
-{
-    HAL_IncTick();
-    charger_systick_callback();
-    return;
-}
-
-void firmware_main(void)
-
-{
-    /* Switch the Cortex-M exception table to the application at 0x0800C000. */
-    SCB->VTOR = 0x0800C000u;
-    HAL_Init();
-    initialize_stock_hal_msp();
-    SystemClock_Config();
-    board_init_gpio();
-    board_init_dma_irq();
-    board_init_adc1();
-    board_init_tim2_buzzer_pwm();
-    board_init_tim3();
-    board_init_tim1();
-    board_init_tim4();
-    board_init_i2c1();
-    board_init_adc2();
-    initialize_application();
-    firmware_main_loop();
-    do
-    {
-        // WARNING: Do nothing block with infinite loop
-    } while (true);
-}
-
 static void firmware_main_loop(void)
 {
     /* Stock startup asserts PA15 before the first USB-PD poll. */
@@ -309,5 +257,6 @@ static void firmware_main_loop(void)
         /* Run due LVGL callbacks in the foreground. Their clock is fed by SysTick. */
         lv_task_handler();
         service_screen_manager();
+        usb_cli_service();
     }
 }

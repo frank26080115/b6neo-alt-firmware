@@ -118,11 +118,11 @@ bool              is_stop_confirmation_open(void);
 void              dismiss_stop_confirmation_dialog(void);
 void              set_dashboard_battery_widgets_hidden(bool hidden);
 void              refresh_system_settings_menu_highlight(void);
-void refresh_main_charger_readouts(void);
-void refresh_charge_setting_menu_highlight(void);
-void refresh_charge_setting_row_opacity(void);
-void refresh_preference_menu_highlight(void);
-void refresh_dc_input_source_menu_highlight(void);
+void              refresh_main_charger_readouts(void);
+void              refresh_charge_setting_menu_highlight(void);
+void              refresh_charge_setting_row_opacity(void);
+void              refresh_preference_menu_highlight(void);
+void              refresh_dc_input_source_menu_highlight(void);
 const char*       localized_minute_unit(uint8_t language_index);
 
 void              initialize_and_register_screens(void);

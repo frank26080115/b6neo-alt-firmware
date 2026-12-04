@@ -28,7 +28,7 @@ OBJECT_DIRS := $(sort $(patsubst %/,%,$(dir $(OBJECTS))))
 
 ARCH_FLAGS := -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DSTM32F103xE -DLV_CONF_INCLUDE_SIMPLE -Iinc -I$(LVGL_DIR) -I"$(CMSIS_CORE_INC)" -I"$(CMSIS_DEVICE_INC)" \
-            -I$(HAL_DIR)/Inc -I$(USB_DEVICE_DIR)/Core/Inc -I$(USB_DEVICE_DIR)/Class/CDC/Inc
+            -I$(HAL_DIR)/Inc -I$(USB_DEVICE_DIR)/Core/Inc -I$(USB_DEVICE_DIR)/Class/CDC/Inc -Ilibs/embedded_cli
 CFLAGS := -std=c11 -Os -g3 -Wall -Wextra -ffreestanding -ffunction-sections -fdata-sections
 LDFLAGS := -nostartfiles --specs=nosys.specs -T$(LINKER_SCRIPT)
 LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map

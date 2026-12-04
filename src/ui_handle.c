@@ -176,8 +176,12 @@ static const char* const task_limit_disabled_labels[] = {
     "Выкл",
 };
 
-static void leave_dc_power_screen(void);
-static void leave_dc_input_source_screen(void);
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
+
+static void    leave_dc_power_screen(void);
+static void    leave_dc_input_source_screen(void);
 static uint8_t preference_language_index(void);
 static void    close_task_parameter_roller(lv_obj_t* roller, task_parameters_row_t row);
 static void    close_preference_roller(lv_obj_t* roller);
@@ -1536,7 +1540,7 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
     lv_obj_t* selected_row;
 
     /* The keypad sends event 0 to the list. Forward LV_EVENT_REFRESH
-   * to the selected button to activate its row.
+     * to the selected button to activate its row.
      */
     if (event_target == system_setting_widgets.list)
     {

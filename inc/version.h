@@ -1,8 +1,6 @@
 #ifndef B6NEO_VERSION_H
 #define B6NEO_VERSION_H
 
-/*
- * Firmware release label for the UI and diagnostics.
- */
+extern const char firmware_version[];
 
-#endif /* B6NEO_VERSION_H */
+#endif

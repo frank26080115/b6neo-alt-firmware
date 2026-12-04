@@ -21,11 +21,32 @@ STM32F103xE device headers and places the vector table at `0x0800C000`,
 preserves the stock image's initial stack pointer `0x2000EF58`, and reserves
 flash from `0x0807E800` for the stock persistent records. Startup selects the
 internal 8 MHz HSI clock. The CDC bring-up then uses the inferred 8 MHz external
-oscillator to supply the 48 MHz USB clock. It sends `hello world` once a second
-after USB enumeration. The test VID/PID is `1209:0001` for private development.
+oscillator to supply the 48 MHz USB clock. The application CDC console sends
+`.` every three seconds until a command is submitted. Its development VID/PID
+is `1209:0001`.
 The [teardown notes](docs/reverse-engineering-notes.md) track the RS2228
-switch routing and D+ pull-up wiring. USB enumeration, bootloader handoff,
-and the updater image format still need device validation.
+switch routing and D+ pull-up wiring. USB enumeration and bootloader handoff
+still need device validation.
+
+## Flash
+
+Install the Python HID dependency with `python -m pip install hidapi`.
+To check a binary without opening USB, run
+`python tools/flash.py --check build/b6neo.bin`.
+
+Connect one B6neo in System Upgrade mode, reached by holding Up and Down
+during power-up, then run:
+
+```powershell
+python tools/flash.py build/b6neo.bin
+```
+
+The script checks for B6neo model code `100198`, sends the raw application over
+the stock bootloader's USB HID interface, and requests a reboot after the
+bootloader accepts the image checksum. It limits the image to
+`0x0800C000` through `0x0807E7FF`. The bootloader controls the physical erase
+range, and that range still needs verification on hardware. See the
+[flash memory map](docs/flash-memory-map.md) for the reserved pages.
 
 The source and header comments under `src` and `inc` describe the proposed
 module boundaries. Charger application features are at the planning stage.

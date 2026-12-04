@@ -23,6 +23,25 @@ The 347,404-byte stock v2.17 update image occupies
 table. It provides no device contents for the bootloader or persistence
 pages. The rest of the linkable application window is unverified on hardware.
 
+## Factory application splash
+
+The factory application from the SWD dump contains the “Charge in Style,
+Mighty!” splash. Its 160 × 128 pixels are stored as 40,960 bytes of
+little-endian RGB565 at `[0x0804E814, 0x08058814)`. The draw routine at
+`0x08021A58` loads the LVGL image descriptor. These addresses apply to the
+factory dump.
+
+| Boundary page | Start | End | Contents |
+| --- | --- | --- | --- |
+| First | `0x0804E800` | `0x0804E814` | 20 bytes of other application data before the pixels. |
+| Last | `0x08058800` | `0x08058814` | Final 20 bytes of pixels. |
+| Last | `0x08058814` | `0x08058820` | 12-byte LVGL image descriptor. |
+| Last | `0x08058820` | `0x08059000` | Other application data, including RGB565 color values, flash pointers, and localized menu strings. |
+
+A same-size bitmap replacement can reuse the descriptor. Preserve the
+20 non-image bytes on the first page and all 2,028 non-image bytes on the
+last page when erasing and rewriting those pages.
+
 ## Stock records
 
 | Page | Record start | Logical bytes | Evidence from v2.17 |

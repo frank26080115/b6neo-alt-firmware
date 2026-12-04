@@ -15,6 +15,9 @@
  * on hardware.
  */
 
+/* Board version displayed by the stock System Info screen. */
+#define B6NEO_HARDWARE_VERSION "1.00"
+
 /*
  * Buttons are active-low inputs with pull-ups. See scan_debounced_keypad_action,
  * keypad_gpioa_base_080191e0,

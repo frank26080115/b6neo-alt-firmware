@@ -21,7 +21,7 @@ typedef struct
     int32_t older_error;
 } incremental_pid_state_t;
 
-int compute_incremental_pid_step(incremental_pid_state_t* state);
+int     compute_incremental_pid_step(incremental_pid_state_t* state);
 int32_t elapsed_hal_ticks(uint32_t start_ms);
 
 #endif /* B6NEO_MISC_UTILS_H */

@@ -2,8 +2,10 @@
  * Board ADC acquisition on top of the STM32 HAL.
  *
  * Own board channel selection, sampling or DMA coordination,
+ *
  * and delivery of coherent raw readings with
  * status. Use b6neo_hardware.h for channel mappings. Keep calibrated
+ *
  * engineering units and charger policy in
  * their application modules.
  */
@@ -38,8 +40,10 @@ uint32_t                 adc1_scaled_results[ADC1_RESULT_COUNT];
 _Alignas(uint32_t) uint16_t adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
 
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
- * mux and ADC selection, and output
- * current is sampled three times per scan. */
+ * mux and ADC selection, and
+ * output
+
+ * * current is sampled three times per scan. */
 static const adc_scan_entry_t adc1_scan_schedule[ADC1_SCAN_ENTRY_COUNT] = {
     {.mux_select = 0, .adc_channel = 3, .result_slot = 0},
     {.mux_select = 0, .adc_channel = 1, .result_slot = 1},
@@ -68,7 +72,8 @@ static void select_cell_voltage_mux_channel(uint8_t mux_position);
 static void sort_u16_descending(uint16_t* samples, uint16_t sample_count);
 
 /* 0x0800CB48 - Disable both ADCs, calibrate ADC1 twice, start ADC1 DMA,
- * then calibrate ADC2 twice. The caller starts
+ * then calibrate ADC2 twice. The caller
+ * starts
  * ADC2 separately. */
 void calibrate_adcs_and_start_adc1_dma(void)
 {

@@ -12,7 +12,7 @@
 typedef int16_t lv_coord_t;
 
 /* The board uses the CPU renderer and the bundled Roboto fonts. */
-#define LV_USE_GPU 0
+#define LV_USE_GPU        0
 #define LV_FONT_ROBOTO_12 1
 #define LV_FONT_ROBOTO_16 1
 #define LV_FONT_ROBOTO_22 1

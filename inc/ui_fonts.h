@@ -3,15 +3,17 @@
 
 #include "lvgl.h"
 
-/* Use fonts linked by the LVGL configuration. */
+/* Supplement the menu and small Roboto faces with stock UI symbols. */
 #if LV_FONT_ROBOTO_12
-#define B6NEO_SMALL_FONT (&lv_font_roboto_12)
+extern const lv_font_t b6neo_small_font;
+#define B6NEO_SMALL_FONT (&b6neo_small_font)
 #else
 #define B6NEO_SMALL_FONT (LV_FONT_DEFAULT)
 #endif
 
 #if LV_FONT_ROBOTO_16
-#define B6NEO_MENU_FONT (&lv_font_roboto_16)
+extern const lv_font_t b6neo_menu_font;
+#define B6NEO_MENU_FONT (&b6neo_menu_font)
 #else
 #define B6NEO_MENU_FONT (LV_FONT_DEFAULT)
 #endif

@@ -63,6 +63,22 @@ static uint16_t confirmed_upgrade_button_index = 0;
 
 void write_system_upgrade_request_record(void);
 
+/* Match the stock display by replacing the last byte with the additive checksum. */
+void format_b6neo_product_identity(char text[B6NEO_PRODUCT_ID_HEX_LENGTH + 1])
+{
+    static const char hex_digits[] = "0123456789abcdef";
+    uint8_t           checksum     = 0;
+
+    for (unsigned index = 0; index < B6NEO_MODEL_IDENTITY_BYTES; ++index)
+    {
+        const uint8_t byte = index == B6NEO_MODEL_IDENTITY_BYTES - 1 ? (uint8_t)-checksum : b6neo_model_identity[index];
+        text[index * 2]    = hex_digits[byte >> 4];
+        text[index * 2 + 1] = hex_digits[byte & 0x0Fu];
+        checksum += byte;
+    }
+    text[B6NEO_PRODUCT_ID_HEX_LENGTH] = '\0';
+}
+
 /* Stock v2.17 decompilation copied here for porting review.
  * Both routines address the same identity page. The stock
  * upgrade writer passes

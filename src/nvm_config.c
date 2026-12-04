@@ -17,7 +17,6 @@
 #include "calibration.h"
 #include "middle/flash_nvm.h"
 #include "middle/lcd.h"
-#include "sys_upgrade.h"
 
 #define STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS   0x0807F000u
 #define STOCK_SECONDARY_SETTINGS_FLASH_ADDRESS 0x0807F200u
@@ -223,10 +222,9 @@ static bool secondary_settings_match_flash(void);
 
 /* Stock v2.17 decompilation copied here for porting review.
  * The settings records share an erase page. In the stock
- * flow,
- * save_pending_settings handles a factory reset that also restores the active
- * calibration, and
- * load_and_validate_settings can trigger an identity write.
+ * flow, save_pending_settings handles a factory reset that also restores the
+ * active calibration. Loading settings
+ * leaves the identity page untouched.
  */
 
 void load_and_validate_settings(void)
@@ -279,7 +277,6 @@ void load_and_validate_settings(void)
         mirrored_secondary_settings_bytes[1] = 0;
     }
     primary->fields.task.active_mode = BATTERY_TASK_INACTIVE;
-    initialize_flash_identity_record();
 }
 
 void service_pending_settings(void)

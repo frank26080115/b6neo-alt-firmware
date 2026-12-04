@@ -133,6 +133,9 @@ struct EmbeddedCli {
      */
     void (*onCommand)(EmbeddedCli *cli, CliCommand *command);
 
+    /* Local extension: called before dispatching any nonempty command. */
+    void (*onCommandSubmitted)(EmbeddedCli *cli);
+
     /**
      * Can be used for any application context
      */
@@ -1213,6 +1216,9 @@ static void parseCommand(EmbeddedCli *cli) {
 
     if (cmdName == NULL)
         return;
+
+    if (cli->onCommandSubmitted != NULL)
+        cli->onCommandSubmitted(cli);
 
     // try to find command in bindings
     for (int i = 0; i < impl->bindingsCount; ++i) {

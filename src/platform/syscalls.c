@@ -1,3 +1,5 @@
+/* Newlib heap allocation within the application RAM window. */
+
 #include <errno.h>
 #include <stdint.h>
 #include <sys/unistd.h>
@@ -9,8 +11,8 @@ extern uint8_t __stack_limit;
 void* _sbrk(ptrdiff_t increment)
 {
     static uint8_t* heap_end = &__heap_start;
-    const uintptr_t start = (uintptr_t)&__heap_start;
-    const uintptr_t limit = (uintptr_t)&__stack_limit;
+    const uintptr_t start    = (uintptr_t)&__heap_start;
+    const uintptr_t limit    = (uintptr_t)&__stack_limit;
     const uintptr_t previous = (uintptr_t)heap_end;
 
     if ((increment >= 0 && (uintptr_t)increment > limit - previous) ||

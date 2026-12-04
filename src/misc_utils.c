@@ -5,17 +5,18 @@
 #include "stm32f1xx_hal.h"
 
 /* 0x0803F8C4 - Calculate a bounded fixed-point PID increment from target-minus-measured error and its two previous
+ *
  * samples. */
 int compute_incremental_pid_step(incremental_pid_state_t* state)
 {
-    int32_t error              = state->target - state->measured;
-    int32_t error_change       = error - state->previous_error;
-    int32_t error_acceleration = error - 2 * state->previous_error + state->older_error;
-    state->current_error       = error;
-    int32_t scaled_increment   = state->proportional_gain * error_change + state->integral_gain * error +
-                                 state->derivative_gain * error_acceleration;
-    int increment = (int16_t)(scaled_increment >> 10);
-    const int32_t limit = state->increment_limit;
+    int32_t error                  = state->target - state->measured;
+    int32_t error_change           = error - state->previous_error;
+    int32_t error_acceleration     = error - 2 * state->previous_error + state->older_error;
+    state->current_error           = error;
+    int32_t       scaled_increment = state->proportional_gain * error_change + state->integral_gain * error +
+                                     state->derivative_gain * error_acceleration;
+    int           increment        = (int16_t)(scaled_increment >> 10);
+    const int32_t limit            = state->increment_limit;
     /* The stock controller narrows the increment and any selected bound to 16 bits. */
     if (increment < -limit)
     {
@@ -36,7 +37,8 @@ int32_t elapsed_hal_ticks(uint32_t start_ms)
 
     /* Stock compares signed tick values and adds INT32_MAX when the current
    * value sorts before the saved value.
-     * The result remains signed. */
+
+     * * The result remains signed. */
     const uint32_t elapsed_ms = now_ms - start_ms;
     if ((int32_t)now_ms < (int32_t)start_ms)
     {
