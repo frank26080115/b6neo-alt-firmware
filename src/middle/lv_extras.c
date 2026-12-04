@@ -7,27 +7,37 @@
 
 #include "middle/lv_extras.h"
 
-/* Stock v2.17 routines retained for porting review. */
-#if 0
+#include "b6neo_hardware.h"
+#include "main.h"
+#include "middle/lcd.h"
 
-void lv_port_indev_init(int param_1)
+enum { LCD_DRAW_BUFFER_ROWS = 10 };
+
+/* The stock display uses one 1,600-pixel buffer (0x2000B31C) and
+ * a separate LVGL descriptor (0x2000B300). LVGL owns buffer reuse. */
+static lv_color_t lcd_draw_pixels[B6NEO_LCD_WIDTH_PIXELS * LCD_DRAW_BUFFER_ROWS];
+static lv_disp_buf_t lcd_draw_buffer;
+static lv_indev_t *keypad_device; /* Stock 0x20001AD8. */
+static lv_group_t *keypad_group;  /* Stock 0x20001AD4. */
+
+/* Stock v2.17 routines retained for porting review. */
+
+void lv_port_indev_init(lv_indev_t *additional_keypad)
 
 {
   int iVar1;
-  undefined4 uVar2;
-  undefined1 local_2c [4];
-  undefined4 local_28;
+  lv_indev_drv_t keypad_driver;
   undefined4 local_10;
   undefined4 local_c;
 
-  lv_indev_drv_init(local_2c);
-  local_2c[0] = 2;
-  local_28 = literal_lvgl_keypad_read_thumb_ptr;
-  uVar2 = lv_indev_drv_register(local_2c);
-  *DAT_0803edb0 = uVar2;
-  uVar2 = lv_group_create();
-  *DAT_0803edb4 = uVar2;
-  lv_group_set_editing(*DAT_0803edb4,0);
+  lv_indev_drv_init(&keypad_driver);
+  keypad_driver.type = LV_INDEV_TYPE_KEYPAD;
+  keypad_driver.read_cb = lv_keypad_read_callback;
+  keypad_device = lv_indev_drv_register(&keypad_driver);
+  keypad_group = lv_group_create();
+  /* Keep the stock focus-style setup below for comparison with LVGL's
+   * group style callbacks. */
+  lv_group_set_editing(keypad_group,0);
   lv_style_copy(DAT_0803edbc,DAT_0803edb8);
   local_c = *DAT_0803edc0;
   *(undefined2 *)(DAT_0803edbc + 2) = (undefined2)local_c;
@@ -38,63 +48,58 @@ void lv_port_indev_init(int param_1)
   *(undefined1 *)(iVar1 + 0xf) = 0x80;
   *(undefined1 *)(iVar1 + 0xe) = 0xf;
   *(undefined1 *)(iVar1 + 8) = 0x7f;
-  lv_group_set_style_modifiers(*DAT_0803edb4,iVar1);
-  lv_indev_set_group(*DAT_0803edb0,*DAT_0803edb4);
-  if (param_1 != 0) {
-    lv_indev_set_group(param_1,*DAT_0803edb4);
+  lv_group_set_style_modifiers(keypad_group,iVar1);
+  lv_indev_set_group(keypad_device,keypad_group);
+  if (additional_keypad != NULL) {
+    lv_indev_set_group(additional_keypad,keypad_group);
   }
   return;
 }
 
 void lv_port_disp_init(void)
-
 {
-  undefined2 local_24;
-  undefined2 local_22;
-  undefined4 local_20;
-  undefined4 local_18;
+  lv_disp_drv_t lcd_driver;
 
   lv_port_disp_hardware_init_stub();
-  lv_disp_buf_init(literal_lvgl_display_buffer_descriptor,literal_lvgl_display_pixel_buffer,0,0x640);
-  lv_disp_drv_init(&local_24);
-  local_24 = 0xa0;
-  local_22 = 0x80;
-  local_18 = literal_lvgl_lcd_flush_thumb_ptr;
-  local_20 = literal_lvgl_display_buffer_descriptor;
-  lv_disp_drv_register(&local_24);
-  return;
+  lv_disp_buf_init(&lcd_draw_buffer, lcd_draw_pixels, NULL,
+                   B6NEO_LCD_WIDTH_PIXELS * LCD_DRAW_BUFFER_ROWS);
+  lv_disp_drv_init(&lcd_driver);
+  lcd_driver.hor_res = B6NEO_LCD_WIDTH_PIXELS;
+  lcd_driver.ver_res = B6NEO_LCD_HEIGHT_PIXELS;
+  lcd_driver.buffer = &lcd_draw_buffer;
+  lcd_driver.flush_cb = lcd_lvgl_flush;
+  lv_disp_drv_register(&lcd_driver);
 }
 
 /* 0x0803B848 - Inset the clip along each enabled border side by the current style border width. */
-void lv_obj_inset_area_by_border(lv_obj_t *param_1,short *param_2)
-
+void lv_obj_inset_area_by_border(const lv_obj_t *object, lv_area_t *clip)
 {
-  int iVar1;
+  const lv_style_t *style = lv_obj_get_style(object);
+  const lv_border_part_t edges = style->body.border.part;
+  const lv_coord_t width = style->body.border.width;
 
-  iVar1 = lv_obj_get_style(param_1);
-  if ((*(byte *)(iVar1 + 0xe) & 4) != 0) {
-    *param_2 = *(short *)(iVar1 + 0xc) + *param_2;
+  if (edges & LV_BORDER_LEFT) {
+    clip->x1 += width;
   }
-  if ((*(byte *)(iVar1 + 0xe) & 8) != 0) {
-    param_2[2] = param_2[2] - *(short *)(iVar1 + 0xc);
+  if (edges & LV_BORDER_RIGHT) {
+    clip->x2 -= width;
   }
-  if ((*(byte *)(iVar1 + 0xe) & 2) != 0) {
-    param_2[1] = *(short *)(iVar1 + 0xc) + param_2[1];
+  if (edges & LV_BORDER_TOP) {
+    clip->y1 += width;
   }
-  if ((*(byte *)(iVar1 + 0xe) & 1) != 0) {
-    param_2[3] = param_2[3] - *(short *)(iVar1 + 0xc);
+  if (edges & LV_BORDER_BOTTOM) {
+    clip->y2 -= width;
   }
-  return;
 }
 
 /* Apply LVGL recoloring to the options label in the roller extension. */
 void lv_roller_set_options_recolor(lv_obj_t *param_1,undefined4 param_2)
 
 {
-  int iVar1;
-  
-  iVar1 = lv_obj_get_ext_attr(param_1);
-  lv_label_set_recolor((lv_obj_t *)(*(undefined4 *)(iVar1 + 0x30)),param_2);
+  const uint8_t *roller_extension = lv_obj_get_ext_attr(param_1);
+  /* The stock roller extension stores the options label at +0x30. */
+  lv_obj_t *options_label = *(lv_obj_t *const *)(roller_extension + 0x30);
+  lv_label_set_recolor(options_label, param_2);
   return;
 }
 
@@ -124,5 +129,3 @@ longlong initialize_menu_roller_styles(undefined4 param_1,undefined2 param_2,und
   *(undefined2 *)(DAT_08022fb0 + 0x20) = 0;
   return (ulonglong)uVar2 << 0x20;
 }
-
-#endif

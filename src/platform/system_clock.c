@@ -80,12 +80,11 @@ bool system_clock_configure_usb(void)
 }
 
 /* Stock v2.17 routines retained for porting review. */
-#if 0
 
 void SystemClock_Config(void)
 
 {
-  int iVar1;
+  HAL_StatusTypeDef clock_status;
   undefined4 local_58 [2];
   undefined4 local_50;
   undefined4 local_44;
@@ -112,8 +111,8 @@ void SystemClock_Config(void)
   local_10 = 2;
   local_c = 0x10000;
   local_8 = 0x1c0000;
-  iVar1 = HAL_RCC_OscConfig(&local_2c);
-  if (iVar1 != 0) {
+  clock_status = HAL_RCC_OscConfig(&local_2c);
+  if (clock_status != HAL_OK) {
     fatal_error_handler();
   }
   local_40 = 0xf;
@@ -121,18 +120,16 @@ void SystemClock_Config(void)
   local_38 = 0;
   local_34 = 0x400;
   local_30 = 0;
-  iVar1 = HAL_RCC_ClockConfig(&local_40,2);
-  if (iVar1 != 0) {
+  clock_status = HAL_RCC_ClockConfig(&local_40,2);
+  if (clock_status != HAL_OK) {
     fatal_error_handler();
   }
   local_58[0] = 0x12;
   local_50 = 0x8000;
   local_44 = 0;
-  iVar1 = HAL_RCCEx_PeriphCLKConfig(local_58);
-  if (iVar1 != 0) {
+  clock_status = HAL_RCCEx_PeriphCLKConfig(local_58);
+  if (clock_status != HAL_OK) {
     fatal_error_handler();
   }
   return;
 }
-
-#endif

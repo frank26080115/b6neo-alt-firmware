@@ -7,7 +7,52 @@
  */
 
 #include "usb_pd.h"
-#include "b6neo_types.h"
+
+#include <stddef.h>
+
+#include "b6neo_hardware.h"
+#include "middle/i2c.h"
+#include "stm32f1xx_hal.h"
+
+enum {
+  USB_PD_FIRST_STATUS_REGISTER = 0x00,
+  USB_PD_CONTROL_REGISTER = 0x20,
+  USB_PD_STATUS_READ_LENGTH = USB_PD_CONTROL_REGISTER + 1,
+  USB_PD_HAL_ADDRESS = B6NEO_USB_PD_I2C_ADDRESS_7BIT << 1,
+  USB_PD_I2C_TIMEOUT_MS = 1000,
+  USB_PD_INPUT_STATUS_BIT = 0x01,
+  DC_INPUT_STARTUP_SAMPLE_COUNT = 20,
+  DC_INPUT_STARTUP_DELAY_MS = 2000,
+  DC_INPUT_MAXIMUM_MV = 28000,
+  DC_INPUT_LOW_MARGIN_MV = 2000,
+  DC_INPUT_OUT_OF_RANGE_LIMIT = 10,
+  DC_INPUT_OUT_OF_RANGE_RELOAD = 5,
+};
+
+/* Zero-initialized stock SRAM at 0x20003F5A. */
+usb_pd_input_status_t usb_pd_input_status;
+
+/* The foreground and startup latch the low result byte at 0x20000180/81. */
+uint8_t usb_pd_setup_result;
+uint8_t usb_pd_poll_result;
+uint8_t usb_pd_source_active; /* Stock RAM 0x20002B2B. */
+
+/* Stock SRAM at 0x20003F38. Setup and polling share the control byte. */
+static uint8_t pd_register_cache[USB_PD_STATUS_READ_LENGTH];
+static uint8_t dc_input_startup_samples_remaining = DC_INPUT_STARTUP_SAMPLE_COUNT; /* 0x20000170 */
+static uint8_t dc_input_out_of_range_count; /* 0x20000183 */
+
+_Static_assert(offsetof(usb_pd_input_status_t, scaled_reg_01) == 0x02, "stock PD scaled samples offset");
+_Static_assert(offsetof(usb_pd_input_status_t, status_reg_10) == 0x1D, "stock PD status offset");
+_Static_assert(offsetof(usb_pd_input_status_t, contract_voltage_mv) == 0x20, "stock PD voltage offset");
+_Static_assert(offsetof(usb_pd_input_status_t, contract_current_ma) == 0x22, "stock PD current offset");
+_Static_assert(offsetof(usb_pd_input_status_t, packed_regs_1c_1d) == 0x32, "stock PD packed status offset");
+_Static_assert(offsetof(usb_pd_input_status_t, control_reg_20) == 0x36, "stock PD control offset");
+
+void restart_dc_input_startup_window(void)
+{
+  dc_input_startup_samples_remaining = DC_INPUT_STARTUP_SAMPLE_COUNT;
+}
 
 /*
  * Stock v2.17 decompilation for porting review. The teardown suggests a
@@ -26,161 +71,153 @@
  * the decoded status alone. The 100-tick power and protection service updates
  * source state using both status bytes and the measured input voltage.
  *
- * The Thumb code returns the HAL result in r0 for both I2C routines. Ghidra's
- * undefined8 and CONCAT44 expressions are kept below as part of the snapshot.
+ * Both I2C routines return the HAL result in r0. The stock callers store its
+ * low byte and leave the unrelated r1 value alone.
  */
-#if 0
 
 /* Exact setup payload at stock address 0x08040904. */
-static const uint8_t usb_pd_setup_bytes_08018f48[12] =
+static const uint8_t usb_pd_setup_bytes[12] =
 {
     0x7F, 0x3C, 0x3C, 0x3C, 0x3C, 0x3C, 0xC8, 0x32, 0x64, 0xC8, 0x32, 0x64
 };
 
 /* 0x08018ED0 - Write the USB-C input controller setup block and control byte. */
-undefined8 configure_usb_pd_input_controller(void)
+HAL_StatusTypeDef configure_usb_pd_input_controller(void)
 
 {
-  int raw_status;
-  int i2c_result;
-  int write_data_addr;
+  const uint8_t *write_data = usb_pd_setup_bytes;
+  HAL_StatusTypeDef i2c_result = HAL_I2C_Mem_Write(
+      &usb_pd_i2c_handle, USB_PD_HAL_ADDRESS, USB_PD_FIRST_STATUS_REGISTER,
+      I2C_MEMADD_SIZE_8BIT, (uint8_t *)write_data, sizeof(usb_pd_setup_bytes),
+      USB_PD_I2C_TIMEOUT_MS);
 
-  write_data_addr = usb_pd_setup_bytes_08018f48;
-  i2c_result = HAL_I2C_Mem_Write(DAT_08018f54,*usb_pd_i2c_shifted_address_ptr_08018f50,*usb_pd_status_start_register_ptr_08018f4c,1,usb_pd_setup_bytes_08018f48,0xc,1000);
-  raw_status = usb_pd_status_read_buffer_ptr_08018f58;
-  if (i2c_result == 0) {
-    *(byte *)(usb_pd_status_read_buffer_ptr_08018f58 + 0x20) = *(byte *)(usb_pd_status_read_buffer_ptr_08018f58 + 0x20) | 1;
-    *(byte *)(raw_status + 0x20) = *(byte *)(raw_status + 0x20) & 0xf7;
-    *(byte *)(raw_status + 0x20) = *(byte *)(raw_status + 0x20) | 0x80;
-    write_data_addr = usb_pd_status_read_buffer_ptr_08018f58 + 0x20;
-    i2c_result = HAL_I2C_Mem_Write(DAT_08018f54,*usb_pd_i2c_shifted_address_ptr_08018f50,0x20,1,write_data_addr,1,1000);
+  if (i2c_result == HAL_OK) {
+    pd_register_cache[USB_PD_CONTROL_REGISTER] |= 0x01u;
+    pd_register_cache[USB_PD_CONTROL_REGISTER] &= 0xF7u;
+    pd_register_cache[USB_PD_CONTROL_REGISTER] |= 0x80u;
+    write_data = &pd_register_cache[USB_PD_CONTROL_REGISTER];
+    i2c_result = HAL_I2C_Mem_Write(
+        &usb_pd_i2c_handle, USB_PD_HAL_ADDRESS, USB_PD_CONTROL_REGISTER,
+        I2C_MEMADD_SIZE_8BIT, (uint8_t *)write_data, 1, USB_PD_I2C_TIMEOUT_MS);
   }
-  return CONCAT44(write_data_addr,i2c_result);
+  return i2c_result;
 }
 
 /* 0x080144E8 - Poll 33 bytes at register 0x00, I2C target 0x21.
  * The controller part is unresolved. The contract voltage and current
  * are confirmed by their use in the display and output power budget. */
-undefined8 poll_usb_pd_input_status(void)
+HAL_StatusTypeDef poll_usb_pd_input_status(void)
 
 {
-  undefined1 *decoded_bytes;
-  int i2c_result;
-  undefined1 *raw_status;
-  usb_pd_input_status_t *status;
+  uint8_t *raw_status = pd_register_cache;
+  usb_pd_input_status_t *status = &usb_pd_input_status;
+  HAL_StatusTypeDef i2c_result = HAL_I2C_Mem_Read(
+      &usb_pd_i2c_handle, USB_PD_HAL_ADDRESS, USB_PD_FIRST_STATUS_REGISTER,
+      I2C_MEMADD_SIZE_8BIT, raw_status, USB_PD_STATUS_READ_LENGTH, USB_PD_I2C_TIMEOUT_MS);
 
-  raw_status = usb_pd_status_read_buffer_ptr_0801466c;
-  status = usb_pd_decoded_status_ptr_0801467c;
-  decoded_bytes = (byte *)status;
-  i2c_result = HAL_I2C_Mem_Read(DAT_08014678,*usb_pd_i2c_shifted_address_ptr_08014674,
-                               *usb_pd_status_start_register_ptr_08014670,1,raw_status,*usb_pd_status_read_length_ptr_08014668,1000);
-  if (i2c_result == 0) {
-    *decoded_bytes = *raw_status;
-    *(ushort *)(decoded_bytes + 2) = (ushort)(byte)raw_status[1] * 0x32;
-    *(ushort *)(decoded_bytes + 4) = (ushort)(byte)raw_status[2] * 0x32;
-    *(ushort *)(decoded_bytes + 6) = (ushort)(byte)raw_status[3] * 0x32;
-    *(ushort *)(decoded_bytes + 8) = (ushort)(byte)raw_status[4] * 0x32;
-    *(ushort *)(decoded_bytes + 10) = (ushort)(byte)raw_status[5] * 0x32;
-    *(ushort *)(decoded_bytes + 0xc) = (ushort)(byte)raw_status[6] * 100;
-    *(ushort *)(decoded_bytes + 0xe) = (ushort)(byte)raw_status[7] * 100;
-    *(ushort *)(decoded_bytes + 0x10) = (ushort)(byte)raw_status[8] * 0x32;
-    *(ushort *)(decoded_bytes + 0x12) = (ushort)(byte)raw_status[9] * 100;
-    *(ushort *)(decoded_bytes + 0x14) = (ushort)(byte)raw_status[10] * 100;
-    *(ushort *)(decoded_bytes + 0x16) = (ushort)(byte)raw_status[0xb] * 0x32;
-    *(ushort *)(decoded_bytes + 0x18) = (ushort)(byte)raw_status[0xc] * 100;
-    decoded_bytes[0x1a] = raw_status[0xd];
-    decoded_bytes[0x1c] = raw_status[0xf];
+  if (i2c_result == HAL_OK) {
+    status->status_reg_00 = raw_status[0x00];
+    status->scaled_reg_01 = (uint16_t)(raw_status[0x01] * 50u);
+    status->scaled_reg_02 = (uint16_t)(raw_status[0x02] * 50u);
+    status->scaled_reg_03 = (uint16_t)(raw_status[0x03] * 50u);
+    status->scaled_reg_04 = (uint16_t)(raw_status[0x04] * 50u);
+    status->scaled_reg_05 = (uint16_t)(raw_status[0x05] * 50u);
+    status->scaled_reg_06 = (uint16_t)(raw_status[0x06] * 100u);
+    status->scaled_reg_07 = (uint16_t)(raw_status[0x07] * 100u);
+    status->scaled_reg_08 = (uint16_t)(raw_status[0x08] * 50u);
+    status->scaled_reg_09 = (uint16_t)(raw_status[0x09] * 100u);
+    status->scaled_reg_0a = (uint16_t)(raw_status[0x0a] * 100u);
+    status->scaled_reg_0b = (uint16_t)(raw_status[0x0b] * 50u);
+    status->scaled_reg_0c = (uint16_t)(raw_status[0x0c] * 100u);
+    status->status_reg_0d = raw_status[0x0d];
+    status->status_reg_0f = raw_status[0x0f];
     status->status_reg_10 = raw_status[0x10];
     status->status_reg_11 = raw_status[0x11];
     /* A zero report leaves the last decoded value in place. */
-    if (raw_status[USB_PD_STATUS_VOLTAGE_REG] != '\0') {
-      status->contract_voltage_mv = (ushort)(byte)raw_status[USB_PD_STATUS_VOLTAGE_REG] * 100;
+    if (raw_status[USB_PD_STATUS_VOLTAGE_REG] != 0) {
+      status->contract_voltage_mv = (uint16_t)(raw_status[USB_PD_STATUS_VOLTAGE_REG] * 100u);
     }
-    if (raw_status[USB_PD_STATUS_CURRENT_REG] != '\0') {
-      status->contract_current_ma = (ushort)(byte)raw_status[USB_PD_STATUS_CURRENT_REG] * 50;
+    if (raw_status[USB_PD_STATUS_CURRENT_REG] != 0) {
+      status->contract_current_ma = (uint16_t)(raw_status[USB_PD_STATUS_CURRENT_REG] * 50u);
     }
-    *(ushort *)(decoded_bytes + 0x24) = (ushort)(byte)raw_status[0x15] * 100;
-    *(ushort *)(decoded_bytes + 0x26) = (ushort)(byte)raw_status[0x16] * 100;
-    *(ushort *)(decoded_bytes + 0x28) = (ushort)(byte)raw_status[0x17] * 0x32;
-    *(ushort *)(decoded_bytes + 0x2a) = (ushort)(byte)raw_status[0x18] * 100;
-    *(ushort *)(decoded_bytes + 0x2c) = (ushort)(byte)raw_status[0x19] * 0x32;
-    *(ushort *)(decoded_bytes + 0x2e) = (ushort)(byte)raw_status[0x1a] * 0x32;
-    decoded_bytes[0x30] = raw_status[0x1b];
-    *(ushort *)(decoded_bytes + 0x32) =
-         (ushort)(byte)raw_status[0x1c] | (ushort)(byte)raw_status[0x1d] << 2;
-    decoded_bytes[0x34] = raw_status[0x1e];
-    decoded_bytes[0x35] = raw_status[0x1f];
-    decoded_bytes[0x36] = raw_status[0x20];
+    status->scaled_reg_15 = (uint16_t)(raw_status[0x15] * 100u);
+    status->scaled_reg_16 = (uint16_t)(raw_status[0x16] * 100u);
+    status->scaled_reg_17 = (uint16_t)(raw_status[0x17] * 50u);
+    status->scaled_reg_18 = (uint16_t)(raw_status[0x18] * 100u);
+    status->scaled_reg_19 = (uint16_t)(raw_status[0x19] * 50u);
+    status->scaled_reg_1a = (uint16_t)(raw_status[0x1a] * 50u);
+    status->status_reg_1b = raw_status[0x1b];
+    status->packed_regs_1c_1d = (uint16_t)(raw_status[0x1C] | (raw_status[0x1D] << 2));
+    status->status_reg_1e = raw_status[0x1e];
+    status->status_reg_1f = raw_status[0x1f];
+    status->control_reg_20 = raw_status[0x20];
   }
-  return CONCAT44(raw_status,i2c_result);
+  return i2c_result;
 }
 
-/* 0x08018CA4 - Use cached USB-PD status and measured input voltage to update source and input faults. */
-void refresh_input_source_and_voltage_status(char *param_1,int param_2)
-
+/* 0x08018CA4 - Update the input path and debounce the DC input limits.
+ * The stock holdoff only advances while the main supply is above 8 V. */
+void refresh_input_source_and_voltage_status(volatile charger_input_status_t *input,
+                                             secondary_settings_record_t *settings)
 {
-  byte bVar1;
-  usb_pd_input_status_t *status;
-  byte *pbVar3;
-  uint uVar4;
+  if (usb_pd_reports_input_ready()) {
+    usb_pd_source_active = 1;
+    STOCK_PRIMARY_SETTINGS.fields.pd_input_active = 1;
+    settings->fields.input_source_status = INPUT_SOURCE_USB_PD;
+    HAL_GPIO_WritePin(B6NEO_INPUT_PATH_CONTROL_PORT, B6NEO_INPUT_PATH_CONTROL_PIN, GPIO_PIN_SET);
+  }
+  else if (settings->fields.input_source_status != INPUT_SOURCE_USB_PD &&
+           HAL_GetTick() > DC_INPUT_STARTUP_DELAY_MS && dc_input_startup_samples_remaining == 0) {
+    settings->fields.input_source_status = INPUT_SOURCE_DC_OR_UNDETECTED;
 
-  if (((usb_pd_decoded_status_ptr_08018dbc->status_reg_10 & 1) == 0) || ((usb_pd_decoded_status_ptr_08018dbc->status_reg_11 & 1) == 0)) {
-    if ((*(short *)(DAT_08018dc8 + 0x1a) != 2) &&
-       ((uVar4 = HAL_GetTick(), 2000 < uVar4 && (*DAT_08018dd0 == '\0')))) {
-      *(undefined2 *)(DAT_08018dc8 + 0x1a) = 0;
-      pbVar3 = DAT_08018dd4;
-      if ((*(ushort *)(param_1 + 8) < 0x6d61) &&
-         (*(uint *)(param_2 + 0x14) <= (uint)*(ushort *)(param_1 + 8))) {
-        if (*DAT_08018dd4 == 0) {
-          if ((*param_1 == '\x02') || (*param_1 == '\x01')) {
-            *param_1 = '\0';
-          }
-        }
-        else {
-          *DAT_08018dd4 = *DAT_08018dd4 - 1;
+    if (input->input_voltage_mv <= DC_INPUT_MAXIMUM_MV &&
+        input->input_voltage_mv >= settings->fields.input_cutoff_mv) {
+      if (dc_input_out_of_range_count == 0) {
+        /* A valid reading clears the generic DC faults after the debounce winds down. */
+        if (input->fault_code == CHARGER_FAULT_DC_INPUT_TOO_HIGH ||
+            input->fault_code == CHARGER_FAULT_DC_INPUT_TOO_LOW) {
+          input->fault_code = CHARGER_FAULT_NONE;
         }
       }
       else {
-        bVar1 = *DAT_08018dd4;
-        *DAT_08018dd4 = bVar1 + 1;
-        if (10 < (byte)(bVar1 + 1)) {
-          *pbVar3 = 5;
-          if (*(ushort *)(param_1 + 8) < 0x6d61) {
-            if ((uint)*(ushort *)(param_1 + 8) < *(uint *)(param_2 + 0x14)) {
-              *param_1 = '\x17';
-            }
-            else if (((uint)*(ushort *)(param_1 + 8) < *(int *)(param_2 + 0x14) - 2000U) &&
-                    (*DAT_08018dc4 == '\x01')) {
-              *param_1 = '\x01';
-            }
-          }
-          else {
-            *param_1 = '\x18';
-          }
+        --dc_input_out_of_range_count;
+      }
+    }
+    else {
+      ++dc_input_out_of_range_count;
+      if (dc_input_out_of_range_count > DC_INPUT_OUT_OF_RANGE_LIMIT) {
+        dc_input_out_of_range_count = DC_INPUT_OUT_OF_RANGE_RELOAD;
+        if (input->input_voltage_mv > DC_INPUT_MAXIMUM_MV) {
+          input->fault_code = CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE;
+        }
+        else if (input->input_voltage_mv < settings->fields.input_cutoff_mv) {
+          input->fault_code = CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE;
+        }
+        /* Keep the separate active-task check and its unsigned margin. */
+        else if (input->input_voltage_mv < settings->fields.input_cutoff_mv - (uint32_t)DC_INPUT_LOW_MARGIN_MV &&
+                 STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 1) {
+          input->fault_code = CHARGER_FAULT_DC_INPUT_TOO_LOW;
         }
       }
     }
   }
-  else {
-    *DAT_08018dc0 = 1;
-    DAT_08018dc4[0x7c] = '\x01';
-    *(undefined2 *)(DAT_08018dc8 + 0x1a) = 2;
-    HAL_GPIO_WritePin(DAT_08018dcc,0x10,1);
+
+  if (input->input_voltage_mv > B6NEO_INPUT_PRESENT_THRESHOLD_MV && dc_input_startup_samples_remaining != 0) {
+    --dc_input_startup_samples_remaining;
   }
-  if ((8000 < *(ushort *)(DAT_08018dd8 + 8)) && (*DAT_08018dd0 != '\0')) {
-    *DAT_08018dd0 = *DAT_08018dd0 + -1;
+  if (input->input_voltage_mv < B6NEO_INPUT_ABSENT_THRESHOLD_MV) {
+    usb_pd_input_status.status_reg_10 = 0;
+    usb_pd_input_status.status_reg_11 = 0;
+    usb_pd_input_status.contract_voltage_mv = 0;
+    usb_pd_input_status.contract_current_ma = 0;
+    settings->fields.input_source_status = INPUT_SOURCE_DC_OR_UNDETECTED;
+    STOCK_PRIMARY_SETTINGS.fields.pd_input_active = 0;
+    usb_pd_source_active = 0;
   }
-  status = usb_pd_decoded_status_ptr_08018dbc;
-  if (*(ushort *)(DAT_08018dd8 + 8) < 0x1d4c) {
-    usb_pd_decoded_status_ptr_08018dbc->status_reg_10 = 0;
-    status->status_reg_11 = 0;
-    status->contract_voltage_mv = 0;
-    status->contract_current_ma = 0;
-    *(undefined2 *)(DAT_08018dc8 + 0x1a) = 0;
-    DAT_08018dc4[0x7c] = '\0';
-    *DAT_08018dc0 = 0;
-  }
-  return;
 }
 
-#endif
+bool usb_pd_reports_input_ready(void)
+{
+  return (usb_pd_input_status.status_reg_10 & USB_PD_INPUT_STATUS_BIT) != 0 &&
+         (usb_pd_input_status.status_reg_11 & USB_PD_INPUT_STATUS_BIT) != 0;
+}

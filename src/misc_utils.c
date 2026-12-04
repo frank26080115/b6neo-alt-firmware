@@ -8,22 +8,58 @@
 
 #include "misc_utils.h"
 
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "stm32f1xx_hal.h"
+
+/* A free block stores its total size and the link to the next free block.
+ * An allocated block keeps only the size word before its user payload. */
+typedef struct aligned_heap_block
+{
+  uint32_t block_bytes;
+  struct aligned_heap_block *next_free;
+} aligned_heap_block_t;
+
+enum
+{
+  ALIGNED_HEAP_BLOCK_HEADER = 4,
+  ALIGNED_HEAP_ALIGNMENT = 8,
+  /* Stock heap range 0x2000E55C..0x2000E758, rounded down by the allocator. */
+  ALIGNED_HEAP_BYTES = 0x1F8,
+};
+
+_Static_assert(offsetof(aligned_heap_block_t, next_free) == ALIGNED_HEAP_BLOCK_HEADER, "stock heap header");
+
+/* Stock allocator begins its first header at an address 4 modulo 8. */
+_Alignas(ALIGNED_HEAP_ALIGNMENT) static uint8_t aligned_heap_storage[ALIGNED_HEAP_BLOCK_HEADER + ALIGNED_HEAP_BYTES];
+static aligned_heap_block_t *aligned_heap_free_head; /* Stock 0x20002DD4. */
+static bool aligned_heap_initialized;              /* Stock 0x20002DD8. */
+
+typedef void (*format_byte_sink_t)(uint8_t byte, void *context);
+typedef void (*bounded_format_byte_sink_t)(uint8_t byte, int destination, uint32_t offset, uint32_t capacity);
+
+static void append_formatted_byte(uint8_t byte, void *context);
+static void discard_formatted_byte(uint8_t byte, int destination, uint32_t offset, uint32_t capacity);
+int vformat_with_output_callback(byte *format, uint *argument_words, void *context, format_byte_sink_t emit_byte);
+
 /* Stock v2.17 routines retained for porting review. */
-#if 0
 
 /* 0x0803F8C4 - Calculate a bounded fixed-point PID increment from target-minus-measured error and its two previous samples. */
-undefined4 compute_incremental_pid_step(int *param_1)
-
+int compute_incremental_pid_step(incremental_pid_state_t *state)
 {
-  undefined4 uVar1;
-
-  param_1[6] = param_1[1] - param_1[2];
-  uVar1 = clamp_signed_range((int)(short)(param_1[5] * (param_1[6] + param_1[7] * -2 + param_1[8]) +
-                                    param_1[4] * param_1[6] + (param_1[6] - param_1[7]) * param_1[3]
-                                   >> 10),-*param_1,*param_1);
-  param_1[8] = param_1[7];
-  param_1[7] = param_1[6];
-  return uVar1;
+  int32_t error = state->target - state->measured;
+  int32_t error_change = error - state->previous_error;
+  int32_t error_acceleration = error - 2 * state->previous_error + state->older_error;
+  state->current_error = error;
+  int32_t scaled_increment = state->proportional_gain * error_change
+                           + state->integral_gain * error
+                           + state->derivative_gain * error_acceleration;
+  int increment = clamp_signed_range((int16_t)(scaled_increment >> 10),
+                                     -state->increment_limit, state->increment_limit);
+  state->older_error = state->previous_error;
+  state->previous_error = error;
+  return increment;
 }
 
 /* 0x0803F91C - Clamp to signed bounds. A selected bound is sign-extended from 16 bits. */
@@ -39,80 +75,77 @@ int clamp_signed_range(int value,int lower_bound,int upper_bound)
   return value;
 }
 
-uint format_bounded_output(code *param_1,int param_2,uint param_3,byte *param_4,uint *param_5)
+/* Count every emitted byte so callers can detect truncation. The cursor
+ * consumes flags, width, precision, and length before dispatching each conversion. */
+uint format_bounded_output(bounded_format_byte_sink_t emit_byte,int destination,uint capacity,byte *format,uint *argument_words)
 
 {
   byte bVar1;
-  byte *pbVar2;
+  byte *conversion_cursor;
   int iVar3;
   int *piVar4;
   uint uVar5;
   undefined4 *puVar6;
   uint uVar7;
   char *pcVar8;
-  uint uVar9;
+  uint format_flags;
   undefined4 uVar10;
-  uint uVar11;
-  uint uVar12;
-  uint uVar13;
+  uint field_width;
+  uint precision;
+  uint output_length;
   char *pcVar14;
   int iVar15;
   bool bVar16;
   bool bVar17;
-  byte *local_28;
+  byte *format_cursor;
 
-  uVar13 = 0;
-  local_28 = param_4;
-  if (param_2 == 0) {
-    param_1 = DAT_0802bdc4;
+  output_length = 0;
+  format_cursor = format;
+  if (destination == 0) {
+    emit_byte = discard_formatted_byte;
   }
 LAB_0802bd9a:
   while( true ) {
-    if (*local_28 == 0) {
-      if (uVar13 < param_3) {
-        uVar7 = uVar13;
-      }
-      else {
-        uVar7 = param_3 - 1;
-      }
-      (*param_1)(0,param_2,uVar7,param_3);
-      return uVar13;
+    if (*format_cursor == 0) {
+      uint32_t terminator_offset = output_length < capacity ? output_length : capacity - 1;
+      (*emit_byte)(0,destination,terminator_offset,capacity);
+      return output_length;
     }
-    if (*local_28 == 0x25) break;
-    (*param_1)(*local_28,param_2,uVar13,param_3);
-    local_28 = local_28 + 1;
-    uVar13 = uVar13 + 1;
+    if (*format_cursor == 0x25) break;
+    (*emit_byte)(*format_cursor,destination,output_length,capacity);
+    format_cursor = format_cursor + 1;
+    output_length = output_length + 1;
   }
-  local_28 = local_28 + 1;
-  uVar7 = 0;
+  format_cursor = format_cursor + 1;
+  uint32_t conversion_flags = 0;
   do {
-    bVar1 = *local_28;
+    bVar1 = *format_cursor;
     if (bVar1 == 0x2b) {
-      uVar7 = uVar7 | 4;
-      local_28 = local_28 + 1;
+      conversion_flags = conversion_flags | 4;
+      format_cursor = format_cursor + 1;
       bVar16 = true;
     }
     else if (bVar1 < 0x2c) {
       if (bVar1 == 0x20) {
-        uVar7 = uVar7 | 8;
-        local_28 = local_28 + 1;
+        conversion_flags = conversion_flags | 8;
+        format_cursor = format_cursor + 1;
         bVar16 = true;
       }
       else {
         if (bVar1 != 0x23) goto LAB_0802b7cc;
-        uVar7 = uVar7 | 0x10;
-        local_28 = local_28 + 1;
+        conversion_flags = conversion_flags | 0x10;
+        format_cursor = format_cursor + 1;
         bVar16 = true;
       }
     }
     else if (bVar1 == 0x2d) {
-      uVar7 = uVar7 | 2;
-      local_28 = local_28 + 1;
+      conversion_flags = conversion_flags | 2;
+      format_cursor = format_cursor + 1;
       bVar16 = true;
     }
     else if (bVar1 == 0x30) {
-      uVar7 = uVar7 | 1;
-      local_28 = local_28 + 1;
+      conversion_flags = conversion_flags | 1;
+      format_cursor = format_cursor + 1;
       bVar16 = true;
     }
     else {
@@ -120,92 +153,92 @@ LAB_0802b7cc:
       bVar16 = false;
     }
   } while (bVar16);
-  uVar11 = 0;
-  iVar3 = ascii_is_digit(*local_28);
+  field_width = 0;
+  iVar3 = ascii_is_digit(*format_cursor);
   if (iVar3 == 0) {
-    if (*local_28 == 0x2a) {
-      uVar11 = *param_5;
-      param_5 = param_5 + 1;
-      if ((int)uVar11 < 0) {
-        uVar7 = uVar7 | 2;
-        uVar11 = -uVar11;
+    if (*format_cursor == 0x2a) {
+      field_width = *argument_words;
+      argument_words = argument_words + 1;
+      if ((int)field_width < 0) {
+        conversion_flags = conversion_flags | 2;
+        field_width = -field_width;
       }
-      local_28 = local_28 + 1;
+      format_cursor = format_cursor + 1;
     }
   }
   else {
-    uVar11 = parse_ascii_decimal(&local_28);
+    field_width = parse_ascii_decimal(&format_cursor);
   }
-  uVar12 = 0;
-  if (*local_28 == 0x2e) {
-    uVar7 = uVar7 | 0x400;
-    local_28 = local_28 + 1;
-    iVar3 = ascii_is_digit(*local_28);
+  precision = 0;
+  if (*format_cursor == 0x2e) {
+    conversion_flags = conversion_flags | 0x400;
+    format_cursor = format_cursor + 1;
+    iVar3 = ascii_is_digit(*format_cursor);
     if (iVar3 == 0) {
-      if (*local_28 == 0x2a) {
-        uVar12 = *param_5;
-        param_5 = param_5 + 1;
-        if ((int)uVar12 < 1) {
-          uVar12 = 0;
+      if (*format_cursor == 0x2a) {
+        precision = *argument_words;
+        argument_words = argument_words + 1;
+        if ((int)precision < 1) {
+          precision = 0;
         }
-        local_28 = local_28 + 1;
+        format_cursor = format_cursor + 1;
       }
     }
     else {
-      uVar12 = parse_ascii_decimal(&local_28);
+      precision = parse_ascii_decimal(&format_cursor);
     }
   }
-  bVar1 = *local_28;
+  bVar1 = *format_cursor;
   if (bVar1 == 0x6c) {
-    uVar9 = uVar7 | 0x100;
-    pbVar2 = local_28 + 1;
-    if (local_28[1] == 0x6c) {
-      uVar9 = uVar7 | 0x300;
-      pbVar2 = local_28 + 2;
+    format_flags = conversion_flags | 0x100;
+    conversion_cursor = format_cursor + 1;
+    if (format_cursor[1] == 0x6c) {
+      format_flags = conversion_flags | 0x300;
+      conversion_cursor = format_cursor + 2;
     }
   }
   else {
-    uVar9 = uVar7;
-    pbVar2 = local_28;
+    format_flags = conversion_flags;
+    conversion_cursor = format_cursor;
     if (bVar1 < 0x6d) {
       if (bVar1 == 0x68) {
-        uVar9 = uVar7 | 0x80;
-        pbVar2 = local_28 + 1;
-        if (local_28[1] == 0x68) {
-          uVar9 = uVar7 | 0xc0;
-          pbVar2 = local_28 + 2;
+        format_flags = conversion_flags | 0x80;
+        conversion_cursor = format_cursor + 1;
+        if (format_cursor[1] == 0x68) {
+          format_flags = conversion_flags | 0xc0;
+          conversion_cursor = format_cursor + 2;
         }
       }
       else if (bVar1 == 0x6a) {
-        uVar9 = uVar7 | 0x200;
-        pbVar2 = local_28 + 1;
+        format_flags = conversion_flags | 0x200;
+        conversion_cursor = format_cursor + 1;
       }
     }
     else if (bVar1 == 0x74) {
-      uVar9 = uVar7 | 0x100;
-      pbVar2 = local_28 + 1;
+      format_flags = conversion_flags | 0x100;
+      conversion_cursor = format_cursor + 1;
     }
     else if (bVar1 == 0x7a) {
-      uVar9 = uVar7 | 0x100;
-      pbVar2 = local_28 + 1;
+      format_flags = conversion_flags | 0x100;
+      conversion_cursor = format_cursor + 1;
     }
   }
-  local_28 = pbVar2;
-  bVar1 = *local_28;
+  format_cursor = conversion_cursor;
+  bVar1 = *format_cursor;
   if (bVar1 != 0x65) {
     if (0x65 < bVar1) {
       if (bVar1 != 0x70) {
         if (bVar1 < 0x71) {
           if (bVar1 == 0x66) {
 LAB_0802bb8a:
-            if (*local_28 == 0x46) {
-              uVar9 = uVar9 | 0x20;
+            if (*format_cursor == 0x46) {
+              format_flags = format_flags | 0x20;
             }
-            puVar6 = (undefined4 *)((uint)((int)param_5 + 7) & 0xfffffff8);
-            uVar13 = FUN_0802a9d0(param_1,param_2,uVar13,param_3,*puVar6,puVar6[1],uVar12,uVar11,
-                                  uVar9);
-            local_28 = local_28 + 1;
-            param_5 = puVar6 + 2;
+            puVar6 = (undefined4 *)((uint)((int)argument_words + 7) & 0xfffffff8);
+            output_length = FUN_0802a9d0(emit_byte,destination,output_length,capacity,*puVar6,puVar6[1],precision,field_width,
+                                  format_flags);
+            format_cursor = format_cursor + 1;
+            argument_words = puVar6 + 2;
             goto LAB_0802bd9a;
           }
           if (bVar1 == 0x67) goto LAB_0802bbd0;
@@ -216,48 +249,48 @@ LAB_0802bb8a:
         }
         else {
           if (bVar1 == 0x73) {
-            pcVar14 = (char *)*param_5;
-            if (uVar12 == 0) {
+            pcVar14 = (char *)*argument_words;
+            if (precision == 0) {
               uVar7 = 0xffffffff;
             }
             else {
-              uVar7 = uVar12;
+              uVar7 = precision;
             }
             pcVar8 = pcVar14;
             while ((*pcVar8 != '\0' && (bVar16 = uVar7 != 0, uVar7 = uVar7 - 1, bVar16))) {
               pcVar8 = pcVar8 + 1;
             }
             uVar7 = (int)pcVar8 - (int)pcVar14;
-            if ((uVar9 & 0x400) != 0) {
-              if (uVar7 < uVar12) {
+            if ((format_flags & 0x400) != 0) {
+              if (uVar7 < precision) {
               }
               else {
-                uVar7 = uVar12;
+                uVar7 = precision;
               }
             }
             uVar5 = uVar7;
-            if ((uVar9 & 2) == 0) {
-              while (uVar5 = uVar7 + 1, uVar7 < uVar11) {
-                (*param_1)(0x20,param_2,uVar13,param_3);
-                uVar13 = uVar13 + 1;
+            if ((format_flags & 2) == 0) {
+              while (uVar5 = uVar7 + 1, uVar7 < field_width) {
+                (*emit_byte)(0x20,destination,output_length,capacity);
+                output_length = output_length + 1;
                 uVar7 = uVar5;
               }
             }
             while ((*pcVar14 != '\0' &&
-                   (((uVar9 & 0x400) == 0 || (bVar16 = uVar12 != 0, uVar12 = uVar12 - 1, bVar16)))))
+                   (((format_flags & 0x400) == 0 || (bVar16 = precision != 0, precision = precision - 1, bVar16)))))
             {
-              (*param_1)(*pcVar14,param_2,uVar13,param_3);
-              uVar13 = uVar13 + 1;
+              (*emit_byte)(*pcVar14,destination,output_length,capacity);
+              output_length = output_length + 1;
               pcVar14 = pcVar14 + 1;
             }
-            if ((uVar9 & 2) != 0) {
-              for (; uVar5 < uVar11; uVar5 = uVar5 + 1) {
-                (*param_1)(0x20,param_2,uVar13,param_3);
-                uVar13 = uVar13 + 1;
+            if ((format_flags & 2) != 0) {
+              for (; uVar5 < field_width; uVar5 = uVar5 + 1) {
+                (*emit_byte)(0x20,destination,output_length,capacity);
+                output_length = output_length + 1;
               }
             }
-            local_28 = local_28 + 1;
-            param_5 = param_5 + 1;
+            format_cursor = format_cursor + 1;
+            argument_words = argument_words + 1;
             goto LAB_0802bd9a;
           }
           if (bVar1 != 0x75) {
@@ -267,63 +300,63 @@ joined_r0x0802b932:
           }
         }
 LAB_0802b942:
-        if ((*local_28 == 0x78) || (*local_28 == 0x58)) {
+        if ((*format_cursor == 0x78) || (*format_cursor == 0x58)) {
           uVar10 = 0x10;
         }
-        else if (*local_28 == 0x6f) {
+        else if (*format_cursor == 0x6f) {
           uVar10 = 8;
         }
-        else if (*local_28 == 0x62) {
+        else if (*format_cursor == 0x62) {
           uVar10 = 2;
         }
         else {
           uVar10 = 10;
-          uVar9 = uVar9 & 0xffffffef;
+          format_flags = format_flags & 0xffffffef;
         }
-        if (*local_28 == 0x58) {
-          uVar9 = uVar9 | 0x20;
+        if (*format_cursor == 0x58) {
+          format_flags = format_flags | 0x20;
         }
-        if ((*local_28 != 0x69) && (*local_28 != 100)) {
-          uVar9 = uVar9 & 0xfffffff3;
+        if ((*format_cursor != 0x69) && (*format_cursor != 100)) {
+          format_flags = format_flags & 0xfffffff3;
         }
-        if ((uVar9 & 0x400) != 0) {
-          uVar9 = uVar9 & 0xfffffffe;
+        if ((format_flags & 0x400) != 0) {
+          format_flags = format_flags & 0xfffffffe;
         }
-        if ((*local_28 == 0x69) || (*local_28 == 100)) {
-          if ((uVar9 & 0x200) == 0) {
-            if ((uVar9 & 0x100) == 0) {
-              if ((uVar9 & 0x40) == 0) {
-                if ((uVar9 & 0x80) == 0) {
-                  uVar7 = *param_5;
+        if ((*format_cursor == 0x69) || (*format_cursor == 100)) {
+          if ((format_flags & 0x200) == 0) {
+            if ((format_flags & 0x100) == 0) {
+              if ((format_flags & 0x40) == 0) {
+                if ((format_flags & 0x80) == 0) {
+                  uVar7 = *argument_words;
                 }
                 else {
-                  uVar7 = (uint)(short)(ushort)*param_5;
+                  uVar7 = (uint)(short)(ushort)*argument_words;
                 }
               }
               else {
-                uVar7 = (uint)(byte)*param_5;
+                uVar7 = (uint)(byte)*argument_words;
               }
-              param_5 = param_5 + 1;
+              argument_words = argument_words + 1;
               uVar5 = uVar7 >> 0x1f;
               if ((int)uVar7 < 1) {
                 uVar7 = -uVar7;
               }
-              uVar13 = format_integer_u32(param_1,param_2,uVar13,param_3,uVar7,uVar5,uVar10,uVar12,uVar11,
-                                    uVar9);
+              output_length = format_integer_u32(emit_byte,destination,output_length,capacity,uVar7,uVar5,uVar10,precision,field_width,
+                                    format_flags);
             }
             else {
-              uVar7 = *param_5;
+              uVar7 = *argument_words;
               uVar5 = uVar7 >> 0x1f;
               if ((int)uVar7 < 1) {
                 uVar7 = -uVar7;
               }
-              uVar13 = format_integer_u32(param_1,param_2,uVar13,param_3,uVar7,uVar5,uVar10,uVar12,uVar11,
-                                    uVar9);
-              param_5 = param_5 + 1;
+              output_length = format_integer_u32(emit_byte,destination,output_length,capacity,uVar7,uVar5,uVar10,precision,field_width,
+                                    format_flags);
+              argument_words = argument_words + 1;
             }
           }
           else {
-            piVar4 = (int *)((uint)((int)param_5 + 7) & 0xfffffff8);
+            piVar4 = (int *)((uint)((int)argument_words + 7) & 0xfffffff8);
             iVar3 = *piVar4;
             iVar15 = piVar4[1];
             bVar16 = iVar15 < 0;
@@ -333,46 +366,46 @@ LAB_0802b942:
               iVar3 = -iVar3;
               iVar15 = -(uint)bVar17 - iVar15;
             }
-            uVar13 = format_integer_u64(param_1,param_2,uVar13,param_3,iVar3,iVar15,bVar16);
-            param_5 = (uint *)(piVar4 + 2);
+            output_length = format_integer_u64(emit_byte,destination,output_length,capacity,iVar3,iVar15,bVar16);
+            argument_words = (uint *)(piVar4 + 2);
           }
         }
-        else if ((uVar9 & 0x200) == 0) {
-          if ((uVar9 & 0x100) == 0) {
-            if ((uVar9 & 0x40) == 0) {
-              if ((uVar9 & 0x80) == 0) {
-                uVar7 = *param_5;
+        else if ((format_flags & 0x200) == 0) {
+          if ((format_flags & 0x100) == 0) {
+            if ((format_flags & 0x40) == 0) {
+              if ((format_flags & 0x80) == 0) {
+                uVar7 = *argument_words;
               }
               else {
-                uVar7 = (uint)(ushort)*param_5;
+                uVar7 = (uint)(ushort)*argument_words;
               }
             }
             else {
-              uVar7 = (uint)(byte)*param_5;
+              uVar7 = (uint)(byte)*argument_words;
             }
-            param_5 = param_5 + 1;
-            uVar13 = format_integer_u32(param_1,param_2,uVar13,param_3,uVar7,0,uVar10,uVar12,uVar11,uVar9)
+            argument_words = argument_words + 1;
+            output_length = format_integer_u32(emit_byte,destination,output_length,capacity,uVar7,0,uVar10,precision,field_width,format_flags)
             ;
           }
           else {
-            uVar7 = *param_5;
-            param_5 = param_5 + 1;
-            uVar13 = format_integer_u32(param_1,param_2,uVar13,param_3,uVar7,0,uVar10,uVar12,uVar11,uVar9)
+            uVar7 = *argument_words;
+            argument_words = argument_words + 1;
+            output_length = format_integer_u32(emit_byte,destination,output_length,capacity,uVar7,0,uVar10,precision,field_width,format_flags)
             ;
           }
         }
         else {
-          puVar6 = (undefined4 *)((uint)((int)param_5 + 7) & 0xfffffff8);
-          param_5 = puVar6 + 2;
-          uVar13 = format_integer_u64(param_1,param_2,uVar13,param_3,*puVar6,puVar6[1],0);
+          puVar6 = (undefined4 *)((uint)((int)argument_words + 7) & 0xfffffff8);
+          argument_words = puVar6 + 2;
+          output_length = format_integer_u64(emit_byte,destination,output_length,capacity,*puVar6,puVar6[1],0);
         }
-        local_28 = local_28 + 1;
+        format_cursor = format_cursor + 1;
         goto LAB_0802bd9a;
       }
-      uVar7 = *param_5;
-      param_5 = param_5 + 1;
-      uVar13 = format_integer_u32(param_1,param_2,uVar13,param_3,uVar7,0,0x10,uVar12,8,uVar9 | 0x21);
-      local_28 = local_28 + 1;
+      uVar7 = *argument_words;
+      argument_words = argument_words + 1;
+      output_length = format_integer_u32(emit_byte,destination,output_length,capacity,uVar7,0,0x10,precision,8,format_flags | 0x21);
+      format_cursor = format_cursor + 1;
       goto LAB_0802bd9a;
     }
     if (bVar1 == 0x58) goto LAB_0802b942;
@@ -383,34 +416,34 @@ LAB_0802b942:
         goto joined_r0x0802b932;
       }
       uVar7 = 1;
-      uVar12 = uVar7;
-      uVar5 = uVar13;
-      if ((uVar9 & 2) == 0) {
+      precision = uVar7;
+      uVar5 = output_length;
+      if ((format_flags & 2) == 0) {
         while( true ) {
-          uVar7 = uVar12 + 1;
-          uVar5 = uVar13;
-          if (uVar11 <= uVar12) break;
-          (*param_1)(0x20,param_2,uVar13,param_3);
-          uVar12 = uVar7;
-          uVar13 = uVar13 + 1;
+          uVar7 = precision + 1;
+          uVar5 = output_length;
+          if (field_width <= precision) break;
+          (*emit_byte)(0x20,destination,output_length,capacity);
+          precision = uVar7;
+          output_length = output_length + 1;
         }
       }
-      uVar13 = uVar5 + 1;
-      (*param_1)((byte)*param_5,param_2,uVar5,param_3);
-      if ((uVar9 & 2) != 0) {
-        for (; uVar7 < uVar11; uVar7 = uVar7 + 1) {
-          (*param_1)(0x20,param_2,uVar13,param_3);
-          uVar13 = uVar13 + 1;
+      output_length = uVar5 + 1;
+      (*emit_byte)((byte)*argument_words,destination,uVar5,capacity);
+      if ((format_flags & 2) != 0) {
+        for (; uVar7 < field_width; uVar7 = uVar7 + 1) {
+          (*emit_byte)(0x20,destination,output_length,capacity);
+          output_length = output_length + 1;
         }
       }
-      local_28 = local_28 + 1;
-      param_5 = param_5 + 1;
+      format_cursor = format_cursor + 1;
+      argument_words = argument_words + 1;
       goto LAB_0802bd9a;
     }
     if (bVar1 == 0x25) {
-      (*param_1)(0x25,param_2,uVar13,param_3);
-      local_28 = local_28 + 1;
-      uVar13 = uVar13 + 1;
+      (*emit_byte)(0x25,destination,output_length,capacity);
+      format_cursor = format_cursor + 1;
+      output_length = output_length + 1;
       goto LAB_0802bd9a;
     }
     if (bVar1 != 0x45) {
@@ -418,39 +451,37 @@ LAB_0802b942:
       bVar16 = bVar1 == 0x47;
 LAB_0802b8fe:
       if (bVar16) goto LAB_0802bbd0;
-      (*param_1)(*local_28,param_2,uVar13,param_3);
-      local_28 = local_28 + 1;
-      uVar13 = uVar13 + 1;
+      (*emit_byte)(*format_cursor,destination,output_length,capacity);
+      format_cursor = format_cursor + 1;
+      output_length = output_length + 1;
       goto LAB_0802bd9a;
     }
   }
 LAB_0802bbd0:
-  if ((*local_28 == 0x67) || (*local_28 == 0x47)) {
-    uVar9 = uVar9 | 0x800;
+  if ((*format_cursor == 0x67) || (*format_cursor == 0x47)) {
+    format_flags = format_flags | 0x800;
   }
-  if ((*local_28 == 0x45) || (*local_28 == 0x47)) {
-    uVar9 = uVar9 | 0x20;
+  if ((*format_cursor == 0x45) || (*format_cursor == 0x47)) {
+    format_flags = format_flags | 0x20;
   }
-  puVar6 = (undefined4 *)((uint)((int)param_5 + 7) & 0xfffffff8);
-  uVar13 = format_float64_conversion(param_1,param_2,uVar13,param_3,*puVar6,puVar6[1],uVar12,uVar11,uVar9);
-  local_28 = local_28 + 1;
-  param_5 = puVar6 + 2;
+  puVar6 = (undefined4 *)((uint)((int)argument_words + 7) & 0xfffffff8);
+  output_length = format_float64_conversion(emit_byte,destination,output_length,capacity,*puVar6,puVar6[1],precision,field_width,format_flags);
+  format_cursor = format_cursor + 1;
+  argument_words = puVar6 + 2;
   goto LAB_0802bd9a;
 }
 
-int elapsed_hal_ticks(int start_tick)
-
+int32_t elapsed_hal_ticks(uint32_t start_ms)
 {
-  int iVar1;
+  const uint32_t now_ms = HAL_GetTick();
 
-  iVar1 = HAL_GetTick();
-  if (iVar1 < start_tick) {
-    start_tick = 0x7fffffff - start_tick;
+  /* Stock compares signed tick values and adds INT32_MAX when the current
+   * value sorts before the saved value. The result remains signed. */
+  const uint32_t elapsed_ms = now_ms - start_ms;
+  if ((int32_t)now_ms < (int32_t)start_ms) {
+    return (int32_t)(elapsed_ms + INT32_MAX);
   }
-  else {
-    start_tick = -start_tick;
-  }
-  return iVar1 + start_tick;
+  return (int32_t)elapsed_ms;
 }
 
 /* Stock printf wrappers and their formatting helpers. */
@@ -459,21 +490,21 @@ undefined4 sprintf_unbounded(undefined4 param_1,undefined4 param_2,undefined4 pa
 
 {
   undefined4 uVar1;
-  undefined4 uStack_10;
+  uint8_t *destination;
   undefined4 local_c;
   undefined4 uStack_8;
   undefined4 uStack_4;
 
-  uStack_10 = param_1;
+  destination = (uint8_t *)(uintptr_t)param_1;
   local_c = param_2;
   uStack_8 = param_3;
   uStack_4 = param_4;
-  uVar1 = vformat_with_output_callback(param_2,&uStack_8,&uStack_10,append_formatted_byte_ptr_0802a38c);
-  append_formatted_byte(0,&uStack_10);
+  uVar1 = vformat_with_output_callback((byte *)(uintptr_t)param_2, &uStack_8, &destination, append_formatted_byte);
+  append_formatted_byte(0, &destination);
   return uVar1;
 }
 
-int vformat_with_output_callback(byte *param_1,uint *param_2,undefined4 param_3,code *param_4)
+int vformat_with_output_callback(byte *param_1, uint *param_2, void *param_3, format_byte_sink_t param_4)
 
 {
   byte bVar1;
@@ -518,10 +549,7 @@ int vformat_with_output_callback(byte *param_1,uint *param_2,undefined4 param_3,
   char *local_38;
   byte *pbStack_34;
   uint *puStack_30;
-  undefined4 local_2c;
-  code *pcStack_28;
-
-  pcStack_28 = param_4;
+  void *local_2c;
   local_2c = param_3;
   puStack_30 = param_2;
   pbStack_34 = param_1;
@@ -1033,7 +1061,7 @@ LAB_0802b416:
   goto LAB_0802b418;
 }
 
-int format_float64_conversion(code *param_1,undefined4 param_2,int param_3,undefined4 param_4,undefined4 param_5,
+int format_float64_conversion(bounded_format_byte_sink_t param_1,undefined4 param_2,int param_3,undefined4 param_4,undefined4 param_5,
                 uint param_6,int param_7,uint param_8,uint param_9)
 
 {
@@ -1184,7 +1212,7 @@ int format_float64_conversion(code *param_1,undefined4 param_2,int param_3,undef
   return iVar1;
 }
 
-void FUN_0802a9d0(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
+void FUN_0802a9d0(bounded_format_byte_sink_t param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
                  undefined4 param_5,undefined4 param_6,uint param_7,uint param_8,uint param_9)
 
 {
@@ -1205,7 +1233,7 @@ void FUN_0802a9d0(undefined4 param_1,undefined4 param_2,undefined4 param_3,undef
   undefined8 uVar14;
   undefined8 uVar15;
   char local_58 [36];
-  undefined4 local_34;
+  bounded_format_byte_sink_t local_34;
   undefined4 uStack_30;
   undefined4 uStack_2c;
   undefined4 uStack_28;
@@ -1479,7 +1507,7 @@ LAB_0802a9ac:
   return;
 }
 
-void format_integer_sign_and_prefix(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
+void format_integer_sign_and_prefix(bounded_format_byte_sink_t param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
                  int param_5,uint param_6,int param_7,int param_8,uint param_9,uint param_10,
                  uint param_11)
 
@@ -1550,7 +1578,7 @@ void format_integer_sign_and_prefix(undefined4 param_1,undefined4 param_2,undefi
   return;
 }
 
-void format_integer_u32(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
+void format_integer_u32(bounded_format_byte_sink_t param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
                  uint param_5,undefined4 param_6,uint param_7,undefined4 param_8,undefined4 param_9,
                  uint param_10)
 
@@ -1560,7 +1588,7 @@ void format_integer_u32(undefined4 param_1,undefined4 param_2,undefined4 param_3
   uint uVar3;
   uint uVar4;
   char local_54 [32];
-  undefined4 uStack_34;
+  bounded_format_byte_sink_t uStack_34;
   undefined4 local_30;
   undefined4 uStack_2c;
   undefined4 uStack_28;
@@ -1600,7 +1628,7 @@ void format_integer_u32(undefined4 param_1,undefined4 param_2,undefined4 param_3
   return;
 }
 
-void format_integer_u64(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
+void format_integer_u64(bounded_format_byte_sink_t param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
                  int param_5,int param_6,undefined4 param_7,undefined4 param_8,undefined4 param_9,
                  undefined4 param_10,undefined4 param_11,undefined4 param_12,uint param_13)
 
@@ -1612,7 +1640,7 @@ void format_integer_u64(undefined4 param_1,undefined4 param_2,undefined4 param_3
   uint uVar4;
   longlong lVar5;
   char local_54 [32];
-  undefined4 local_34;
+  bounded_format_byte_sink_t local_34;
   undefined4 uStack_30;
   undefined4 uStack_2c;
   undefined4 uStack_28;
@@ -1654,38 +1682,33 @@ void format_integer_u64(undefined4 param_1,undefined4 param_2,undefined4 param_3
   return;
 }
 
-int emit_reversed_digits_with_padding(code *param_1,undefined4 param_2,int param_3,undefined4 param_4,int param_5,
+int emit_reversed_digits_with_padding(bounded_format_byte_sink_t param_1,undefined4 param_2,int param_3,undefined4 param_4,int param_5,
                 uint param_6,uint param_7,uint param_8)
 
 {
   int iVar1;
   uint uVar2;
-  code *pcVar3;
-  int iVar4;
-
   iVar1 = param_3;
-  pcVar3 = param_1;
-  iVar4 = param_3;
   if (((param_8 & 2) == 0) && ((param_8 & 1) == 0)) {
     for (uVar2 = param_6; uVar2 < param_7; uVar2 = uVar2 + 1) {
-      (*param_1)(0x20,param_2,iVar1,param_4,pcVar3,param_2,iVar4);
+      (*param_1)(0x20,param_2,iVar1,param_4);
       iVar1 = iVar1 + 1;
     }
   }
   while (param_6 != 0) {
     param_6 = param_6 - 1;
-    (*param_1)(*(undefined1 *)(param_5 + param_6),param_2,iVar1,param_4,pcVar3,param_2,iVar4);
+    (*param_1)(*(undefined1 *)(param_5 + param_6),param_2,iVar1,param_4);
     iVar1 = iVar1 + 1;
   }
   if ((param_8 & 2) != 0) {
     for (; (uint)(iVar1 - param_3) < param_7; iVar1 = iVar1 + 1) {
-      (*param_1)(0x20,param_2,iVar1,param_4,pcVar3,param_2,iVar4);
+      (*param_1)(0x20,param_2,iVar1,param_4);
     }
   }
   return iVar1;
 }
 
-int format_pad_leading_field(int param_1,int param_2,undefined4 param_3,code *param_4)
+int format_pad_leading_field(int param_1, int param_2, void *param_3, format_byte_sink_t param_4)
 
 {
   int iVar1;
@@ -1707,7 +1730,7 @@ int format_pad_leading_field(int param_1,int param_2,undefined4 param_3,code *pa
   return iVar1;
 }
 
-int format_pad_trailing_spaces(int param_1,int param_2,undefined4 param_3,code *param_4)
+int format_pad_trailing_spaces(int param_1, int param_2, void *param_3, format_byte_sink_t param_4)
 
 {
   int iVar1;
@@ -1752,21 +1775,20 @@ undefined4 ascii_is_digit(int character)
   return uVar1;
 }
 
-void append_formatted_byte(undefined1 param_1,undefined4 *param_2)
-
+static void append_formatted_byte(uint8_t byte, void *context)
 {
-  undefined1 *puVar1;
-
-  puVar1 = (undefined1 *)*param_2;
-  *param_2 = puVar1 + 1;
-  *puVar1 = param_1;
-  return;
+  uint8_t **cursor = context;
+  **cursor = byte;
+  ++*cursor;
 }
 
-void FUN_0802af70(void)
-
+/* 0x0802AF70 - Keep counting when the formatter has no output destination. */
+static void discard_formatted_byte(uint8_t byte, int destination, uint32_t offset, uint32_t capacity)
 {
-  return;
+  (void)byte;
+  (void)destination;
+  (void)offset;
+  (void)capacity;
 }
 
 /* 0x08010528 - Return 0 inside the tolerance, 1 when the first value is higher or 2 when lower. */
@@ -1788,109 +1810,77 @@ undefined4 compare_with_tolerance(int param_1,int param_2,int param_3)
 }
 
 /* Return a stock heap block to the address-sorted free list and coalesce adjacent blocks. */
-void release_aligned_heap_block(int param_1)
-
+void release_aligned_heap_block(int block_address)
 {
-  int *piVar1;
-  int *piVar2;
-  int *piVar3;
-  int *piVar4;
-
-  if (param_1 != 0) {
-    piVar2 = (int *)(param_1 - 4);
-    piVar1 = (int *)*DAT_0802cae4;
-    piVar4 = (int *)0x0;
-    while ((piVar3 = piVar1, piVar3 != (int *)0x0 && (piVar3 <= piVar2))) {
-      piVar4 = piVar3;
-      piVar1 = (int *)piVar3[1];
-    }
-    if (piVar4 == (int *)0x0) {
-      *DAT_0802cae4 = (uint)piVar2;
-    }
-    else if ((int)piVar2 - (int)piVar4 == *piVar4) {
-      *piVar4 = *piVar2 + *piVar4;
-      piVar2 = piVar4;
-    }
-    else {
-      piVar4[1] = (int)piVar2;
-    }
-    if ((piVar3 != (int *)0x0) && ((int)piVar3 - (int)piVar2 == *piVar2)) {
-      *piVar2 = *piVar2 + *piVar3;
-      piVar3 = (int *)piVar3[1];
-    }
-    piVar2[1] = (int)piVar3;
+  if (block_address == 0) {
+    return;
   }
-  return;
+
+  aligned_heap_block_t *released = (aligned_heap_block_t *)((uintptr_t)block_address - ALIGNED_HEAP_BLOCK_HEADER);
+  aligned_heap_block_t *previous = NULL;
+  aligned_heap_block_t *following = aligned_heap_free_head;
+  while (following != NULL && (uintptr_t)following <= (uintptr_t)released) {
+    previous = following;
+    following = following->next_free;
+  }
+
+  if (previous == NULL) {
+    aligned_heap_free_head = released;
+  }
+  else if ((uintptr_t)released - (uintptr_t)previous == previous->block_bytes) {
+    previous->block_bytes += released->block_bytes;
+    released = previous;
+  }
+  else {
+    previous->next_free = released;
+  }
+  if (following != NULL && (uintptr_t)following - (uintptr_t)released == released->block_bytes) {
+    released->block_bytes += following->block_bytes;
+    following = following->next_free;
+  }
+  released->next_free = following;
 }
 
-uint * allocate_aligned_heap_block(int byte_count)
-
+uint32_t *allocate_aligned_heap_block(int byte_count)
 {
-  int *piVar1;
-  uint *puVar2;
-  uint uVar3;
-  uint *puVar4;
-  uint uVar5;
-  int *piVar6;
-  uint uVar7;
-
-  piVar1 = DAT_0803f58c;
-  uVar3 = byte_count + 0xbU & 0xfffffff8;
-  do {
-    puVar4 = DAT_0803f590;
-    while (puVar2 = (uint *)*puVar4, puVar2 != (uint *)0x0) {
-      uVar5 = *puVar2;
-      if (uVar3 <= uVar5) {
-        if (uVar3 < uVar5) {
-          piVar6 = (int *)((int)puVar2 + uVar3);
-          uVar7 = puVar2[1];
-          *piVar6 = uVar5 - uVar3;
-          piVar6[1] = uVar7;
-        }
-        else {
-          piVar6 = (int *)puVar2[1];
-        }
-        *puVar4 = (uint)piVar6;
-        *puVar2 = uVar3;
-        puVar2 = puVar2 + 1;
-        goto LAB_0803f568;
+  uint32_t required_bytes = ((uint32_t)byte_count + ALIGNED_HEAP_BLOCK_HEADER + ALIGNED_HEAP_ALIGNMENT - 1)
+                            & ~(uint32_t)(ALIGNED_HEAP_ALIGNMENT - 1);
+  /* The stock allocator sets up its initial free block on the first request. */
+  if (!aligned_heap_initialized) {
+    aligned_heap_free_head = (aligned_heap_block_t *)(aligned_heap_storage + ALIGNED_HEAP_BLOCK_HEADER);
+    aligned_heap_free_head->block_bytes = ALIGNED_HEAP_BYTES;
+    aligned_heap_free_head->next_free = NULL;
+    aligned_heap_initialized = true;
+  }
+  aligned_heap_block_t **free_link = &aligned_heap_free_head;
+  while (*free_link != NULL) {
+    aligned_heap_block_t *available = *free_link;
+    if (required_bytes <= available->block_bytes) {
+      aligned_heap_block_t *remaining_free = available->next_free;
+      if (required_bytes < available->block_bytes) {
+        remaining_free = (aligned_heap_block_t *)((uintptr_t)available + required_bytes);
+        remaining_free->block_bytes = available->block_bytes - required_bytes;
+        remaining_free->next_free = available->next_free;
       }
-      puVar4 = puVar2 + 1;
+      *free_link = remaining_free;
+      available->block_bytes = required_bytes;
+      return (uint32_t *)((uintptr_t)available + ALIGNED_HEAP_BLOCK_HEADER);
     }
-    puVar2 = (uint *)0x0;
-LAB_0803f568:
-    puVar4 = DAT_0803f594;
-    if (puVar2 != (uint *)0x0) {
-      return puVar2;
-    }
-    if (*piVar1 != 0) {
-      return (uint *)0x0;
-    }
-    *DAT_0803f590 = (uint)DAT_0803f594;
-    *puVar4 = DAT_0803f598 - (int)puVar4 & 0xfffffff8;
-    puVar4[1] = 0;
-    *piVar1 = 1;
-  } while( true );
+    free_link = &available->next_free;
+  }
+  return NULL;
 }
 
 /* Sort unsigned 16-bit values in descending order for the ADC filter. */
-void sort_u16_descending(int param_1,int param_2)
-
+void sort_u16_descending(uint16_t *samples, uint16_t sample_count)
 {
-  undefined2 uVar1;
-  uint uVar2;
-  uint uVar3;
-
-  for (uVar3 = 0; (int)uVar3 < param_2 + -1; uVar3 = uVar3 + 1 & 0xffff) {
-    for (uVar2 = 0; (int)uVar2 < (int)((param_2 + -1) - uVar3); uVar2 = uVar2 + 1 & 0xffff) {
-      if (*(ushort *)(param_1 + uVar2 * 2) < *(ushort *)(param_1 + (uVar2 + 1) * 2)) {
-        uVar1 = *(undefined2 *)(param_1 + uVar2 * 2);
-        *(undefined2 *)(param_1 + uVar2 * 2) = *(undefined2 *)(param_1 + (uVar2 + 1) * 2);
-        *(undefined2 *)(param_1 + (uVar2 + 1) * 2) = uVar1;
+  for (uint16_t unsorted_count = sample_count; unsorted_count > 1; --unsorted_count) {
+    for (uint16_t index = 0; index + 1 < unsorted_count; ++index) {
+      if (samples[index] < samples[index + 1]) {
+        uint16_t smaller_sample = samples[index];
+        samples[index] = samples[index + 1];
+        samples[index + 1] = smaller_sample;
       }
     }
   }
-  return;
 }
-
-#endif

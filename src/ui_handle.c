@@ -5,369 +5,552 @@
 
 #include "ui_handle.h"
 
+#include <stddef.h>
+
+#include "calibration.h"
 #include "charge_mgnt.h"
 #include "lv_utils.h"
 #include "nvm_config.h"
 #include "screens.h"
+#include "main.h"
+#include "misc_io.h"
+
+typedef enum
+{
+    TASK_PARAMETERS_EDITOR_NONE = 0,
+    TASK_PARAMETERS_EDITOR_SAFETY_TIMER = 1,
+    TASK_PARAMETERS_EDITOR_CAPACITY = 2,
+    TASK_PARAMETERS_EDITOR_TRICKLE_CHARGE = 3,
+    TASK_PARAMETERS_EDITOR_HOLDING_VOLTAGE = 4,
+} task_parameters_editor_t;
+
+typedef enum
+{
+    CHARGE_SETTING_EDITOR_NONE = 0,
+    CHARGE_SETTING_EDITOR_BATTERY_TYPE = 1,
+    CHARGE_SETTING_EDITOR_CELL_COUNT = 2,
+    CHARGE_SETTING_EDITOR_TASK_MODE = 3,
+    CHARGE_SETTING_EDITOR_CONDITION = 4,
+    CHARGE_SETTING_EDITOR_CYCLE_COUNT = 5,
+    CHARGE_SETTING_EDITOR_CHARGE_CURRENT = 6,
+    CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT = 7,
+    CHARGE_SETTING_EDITOR_CYCLE_DELAY = 8,
+    CHARGE_SETTING_EDITOR_TEMPERATURE_CUTOFF = 9,
+    CHARGE_SETTING_EDITOR_START_FAULT = 10,
+} charge_setting_editor_t;
+
+typedef enum
+{
+    PREFERENCE_EDITOR_NONE = 0,
+    PREFERENCE_EDITOR_LANGUAGE = 1,
+    PREFERENCE_EDITOR_BRIGHTNESS = 4,
+    PREFERENCE_EDITOR_BUZZER_VOLUME = 5,
+    PREFERENCE_EDITOR_COMPLETION_SIGNAL = 6,
+    PREFERENCE_EDITOR_STARTUP_WARNING = 7,
+} preference_editor_t;
+
+typedef enum
+{
+    DC_POWER_EDITOR_NONE = 0,
+    DC_POWER_EDITOR_VOLTAGE = 1,
+    DC_POWER_EDITOR_CURRENT = 2,
+    DC_POWER_EDITOR_OUTPUT_VALIDATION = 10,
+} dc_power_editor_t;
+
+enum
+{
+    SAFETY_TIMER_HOLD_STEP_MINUTES = 10,
+    SAFETY_TIMER_MAX_MINUTES = 720,
+    CAPACITY_HOLD_STEP_MAH = 1000,
+    CAPACITY_MAX_MAH = 50000,
+    CAPACITY_ROLLER_STEP_MAH = 100,
+    CHARGE_SETTING_CURRENT_HOLD_STEP_MA = 500,
+    CHARGE_SETTING_CURRENT_ROLLER_STEP_MA = 100,
+    CHARGE_SETTING_CURRENT_HOLD_MAX_MA = 10000,
+    CHARGE_SETTING_DISCHARGE_COMMIT_MAX_MA = 2000,
+    CHARGE_SETTING_MIN_TEMPERATURE_CUTOFF_C = 40,
+    CHARGE_SETTING_EVENT_ID_LIMIT = 0x13,
+    SYSTEM_SETTING_REPEAT_PRESS_ON_HOLD_ID = 10,
+};
+
+typedef struct
+{
+    lv_obj_t *previous_selection;
+    uint8_t selection_seeded;
+} charge_setting_navigation_t;
+
+typedef const char *const task_mode_label_row_t[5];
+
+_Static_assert(offsetof(task_parameters_menu_t, value_labels) == 0x04, "task parameters first value label");
+_Static_assert(offsetof(task_parameters_menu_t, key_target) == 0x14, "task parameters key target");
+_Static_assert(offsetof(task_parameters_menu_t, editor_id) == 0x18, "task parameters editor ID");
+_Static_assert(offsetof(task_parameters_menu_t, previous_selection) == 0x24, "task parameters selection history");
+_Static_assert(offsetof(task_parameters_menu_t, navigation_seeded) == 0x28, "task parameters selection latch");
+_Static_assert(offsetof(charge_setting_widgets_t, key_target) == 0x28, "charge settings key target");
+_Static_assert(offsetof(charge_setting_widgets_t, editor_id) == 0x30, "charge settings editor ID");
+_Static_assert(offsetof(charge_setting_widgets_t, cutoff_warning) == 0x34, "charge settings warning widget");
+_Static_assert(offsetof(preference_widgets_t, key_target) == 0x1C, "Preference key target offset");
+_Static_assert(offsetof(preference_widgets_t, selection_seeded) == 0x28, "Preference selection latch offset");
+_Static_assert(offsetof(dc_power_widgets_t, key_target) == 0x14, "DC Power key target offset");
+_Static_assert(offsetof(dc_power_widgets_t, editor_id) == 0x20, "DC Power editor offset");
+_Static_assert(offsetof(dc_power_widgets_t, previous_selection) == 0x3C, "DC Power selection offset");
+_Static_assert(offsetof(dc_input_widgets_t, key_target) == 0x10, "DC Input Source key target offset");
+_Static_assert(offsetof(dc_input_widgets_t, profile_list) == 0x28, "DC Input Source profile list offset");
+_Static_assert(offsetof(dc_input_widgets_t, previous_selection) == 0x2C, "DC Input Source selection offset");
+_Static_assert(offsetof(system_setting_widgets_t, enter_key_row_gate) == 0x11, "System Setting enter gate offset");
+
+task_parameters_menu_t *const stock_task_parameters_menu = (task_parameters_menu_t *)(uintptr_t)0x20002C54u;
+lv_obj_t **const stock_task_parameters_rows = (lv_obj_t **)(uintptr_t)0x2000D31Cu;
+
+/* Screen builders and key handlers share the stock widget slots. */
+charge_setting_widgets_t *const stock_charge_setting_widgets = (charge_setting_widgets_t *)(uintptr_t)0x20002B90u;
+lv_obj_t **const stock_charge_setting_rows = (lv_obj_t **)(uintptr_t)0x2000CB78u;
+/* Only this handler uses the stock selection slots at 0x20002C30 and 0x20002C34. */
+static charge_setting_navigation_t charge_setting_navigation;
+
+/* Stock widget slots, populated by the screen builders. */
+preference_widgets_t *const stock_preference_widgets = (preference_widgets_t *)(uintptr_t)0x20002C84u;
+lv_obj_t **const stock_preference_rows = (lv_obj_t **)(uintptr_t)0x2000D3B8u;
+dc_power_widgets_t *const stock_dc_power_widgets = (dc_power_widgets_t *)(uintptr_t)0x20002CB4u;
+lv_obj_t **const stock_dc_power_rows = (lv_obj_t **)(uintptr_t)0x2000D510u;
+dc_input_widgets_t *const stock_dc_input_widgets = (dc_input_widgets_t *)(uintptr_t)0x20002DA4u;
+lv_obj_t **const stock_dc_input_rows = (lv_obj_t **)(uintptr_t)0x2000E3C8u;
+
+system_setting_widgets_t *const stock_system_setting_widgets = (system_setting_widgets_t *)(uintptr_t)0x20002C3Cu;
+lv_obj_t **const stock_system_setting_rows = (lv_obj_t **)(uintptr_t)0x2000D218u;
+
+/* Stock profile button handles and the localized Adapter, Battery and PSA100 labels. */
+lv_obj_t **const stock_dc_input_profile_buttons = (lv_obj_t **)(uintptr_t)0x2000E3D8u;
+const char *const (*const stock_dc_input_profile_labels)[3] =
+    (const char *const (*)[3])(uintptr_t)0x20002A48u;
+
+static uint8_t *const dashboard_rebuild_requested = (uint8_t *)(uintptr_t)0x20002B3Cu;
+/* Stock consults this byte before handling Cell Monitor keys. Its writer has yet to be identified. */
+static const uint8_t *const cell_monitor_key_input_inhibit = (const uint8_t *)(uintptr_t)0x20002B80u;
+/* The dashboard dismisses this secondary overlay on a key. Its producer has yet to be identified. */
+static lv_obj_t **const dashboard_secondary_overlay = (lv_obj_t **)(uintptr_t)0x20002D94u;
+
+/* Stock confirmation and original Reset button slots used by the Factory Settings page. */
+static lv_obj_t **const stock_factory_back_button = (lv_obj_t **)(uintptr_t)0x2000D7D0u;
+static lv_obj_t **const stock_factory_content = (lv_obj_t **)(uintptr_t)0x20002D2Cu;
+static const char *const *const stock_factory_reset_questions = (const char *const *)(uintptr_t)0x20002748u;
+static const uintptr_t stock_factory_confirmation_style_base = 0x2000D7DCu;
+static lv_obj_t **const stock_factory_confirmation_box = (lv_obj_t **)(uintptr_t)0x2000D8CCu;
+static lv_obj_t **const stock_factory_reset_button = (lv_obj_t **)(uintptr_t)0x2000D7CCu;
+static lv_obj_t **const stock_factory_key_target = (lv_obj_t **)(uintptr_t)0x20002D30u;
+static uint16_t *const stock_factory_confirmation_choice = (uint16_t *)(uintptr_t)0x20002D36u;
+
+/* Stock 0x20002B40 holds the task-mode label table for the active language.
+ * Each chemistry row has five pointer slots. */
+static task_mode_label_row_t *const *const stock_task_mode_label_table =
+    (task_mode_label_row_t *const *)(uintptr_t)0x20002B40u;
+
+/* Stock nominal voltages in battery_chemistry_t order, ROM 0x08058180. */
+static const uint16_t nominal_cell_voltage_mv[] = {
+  3700, 3600, 3300, 3800, 1200, 1200, 2400,
+};
+
+/* Stock 0x0805818E. Nickel values are negative delta-peak magnitudes in mV. */
+static const uint16_t charge_condition_presets_mv[BATTERY_CHEMISTRY_LEAD_ACID + 1][46] = {
+  [BATTERY_CHEMISTRY_LIPO] = {4150, 4160, 4170, 4180, 4190, 4200, 4210, 4220,
+                            4230, 4240, 4250},
+  [BATTERY_CHEMISTRY_LI_ION] = {4050, 4060, 4070, 4080, 4090, 4100, 4110, 4120,
+                              4130, 4140, 4150, 4160, 4170, 4180, 4190, 4200,
+                              4210, 4220, 4230, 4240, 4250},
+  [BATTERY_CHEMISTRY_LIFE] = {3580, 3590, 3600, 3610, 3620, 3630, 3640, 3650,
+                            3660, 3670, 3680, 3690, 3700},
+  [BATTERY_CHEMISTRY_LIHV] = {4250, 4260, 4270, 4280, 4290, 4300, 4310, 4320,
+                            4330, 4340, 4350, 4360, 4370, 4380, 4390, 4400,
+                            4410, 4420, 4430, 4440, 4450, 4460, 4470, 4480,
+                            4490, 4500},
+  [BATTERY_CHEMISTRY_NIMH] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
+  [BATTERY_CHEMISTRY_NICD] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
+  [BATTERY_CHEMISTRY_LEAD_ACID] = {2300, 2310, 2320, 2330, 2340, 2350, 2360, 2370,
+                                 2380, 2390, 2400, 2410, 2420, 2430, 2440, 2450,
+                                 2460, 2470, 2480, 2490, 2500, 2510, 2520, 2530,
+                                 2540, 2550, 2560, 2570, 2580, 2590, 2600, 2610,
+                                 2620, 2630, 2640, 2650, 2660, 2670, 2680, 2690,
+                                 2700, 2710, 2720, 2730, 2740, 2750},
+};
+
+/* Stock 0x08058412. Charge conditions use the separate table above. */
+static const uint16_t discharge_condition_presets_mv[BATTERY_CHEMISTRY_LEAD_ACID + 1][5] = {
+  [BATTERY_CHEMISTRY_LIPO] = {3000, 3100, 3200, 3300, 3400},
+  [BATTERY_CHEMISTRY_LI_ION] = {2900, 3000, 3100, 3200, 3300},
+  [BATTERY_CHEMISTRY_LIFE] = {2600, 2700, 2800, 2900, 3000},
+  [BATTERY_CHEMISTRY_LIHV] = {3100, 3200, 3300, 3400, 3500},
+  [BATTERY_CHEMISTRY_NIMH] = {600, 700, 800, 900, 1000},
+  [BATTERY_CHEMISTRY_NICD] = {600, 700, 800, 900, 1000},
+  [BATTERY_CHEMISTRY_LEAD_ACID] = {1800, 1900, 2000},
+};
+
+/* Stock localized value labels from 0x20002898. */
+const char *const preference_level_labels[][4] = {
+  {"OFF ", "Low ", "Middle ", "High "},
+  {"关 ", "低 ", "中 ", "高 "},
+  {"OFF ", "ロー ", "ミドル ", "ハイ "},
+  {"OFF ", "schwach ", "mittel ", "hoch "},
+  {"OFF ", "Faible ", "Moyen ", "Haut "},
+  {"Выкл ", "Низкий ", "Средний ", "Высокий "},
+};
+
+/* Stock localized value labels from 0x20002550. */
+const char *const completion_signal_labels[][2] = {
+  {"Once ", "Repeat "},
+  {"一次 ", "重复 "},
+  {"一カイ ", "リピート "},
+  {"Einmal ", "Wiederhol."},
+  {"Une fois ", "Répéter "},
+  {"Один раз ", "Повторить "},
+};
+
+/* Stock localized value labels from 0x20002868. */
+const char *const on_off_labels[][2] = {
+  {"OFF ", "ON "},
+  {"关 ", "开 "},
+  {"OFF ", "ON "},
+  {"OFF ", "ON "},
+  {"OFF ", "ON "},
+  {"Выкл ", "Вкл "},
+};
+
+/* Stock DC input popup selection byte at 0x20002DBC. */
+uint8_t dc_input_editor;
+
+/* Stock localized disabled labels at 0x20002504. */
+static const char *const task_limit_disabled_labels[] = {
+  "OFF ", "关闭 ", "オフ", "AUS ", "Fermé", "Выкл",
+};
+
+static uint8_t preference_language_index(void);
+static void close_task_parameter_roller(lv_obj_t *roller, task_parameters_row_t row);
+static void close_preference_roller(lv_obj_t *roller);
+static void close_dc_power_editor(lv_obj_t *editor);
+static void close_dc_input_roller(lv_obj_t *roller);
 
 /* Stock v2.17 routines retained for porting review. */
-#if 0
 
-/* 0x08026C68 - Dispatch keypad actions for the Task Parameters screen. */
+/* 0x08026C68 - Navigate the task limits or step the active editor. */
 void handle_task_parameters_input(void)
-
 {
-  int iVar1;
-  int iVar2;
-  undefined4 in_r3;
-  undefined4 local_18;
-  
-  local_18 = in_r3;
-  iVar1 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_08026e80));
-  iVar2 = DAT_08026ea8;
-  if ((*DAT_08026e84 == '\a') && (*DAT_08026e88 != '\0')) {
-    switch(*DAT_08026e88) {
-    case '\x02':
-      local_18 = 0x12;
-      (**(code **)(*DAT_08026e80 + 0x1c))(*DAT_08026e80,0x11,&local_18);
-      if (((DAT_08026e8c[4] == iVar1) && (DAT_08026e8c[4] == *DAT_08026e90)) &&
-         (*DAT_08026e80 == *DAT_08026e94)) {
-        lv_list_set_btn_selected((lv_obj_t *)(*DAT_08026e94),*DAT_08026e8c);
-      }
-      break;
-    case '\x03':
-      local_18 = 0x11;
-      (**(code **)(*DAT_08026e80 + 0x1c))(*DAT_08026e80,0x11,&local_18);
-      if (*DAT_08026e98 == '\0') {
-        *DAT_08026e90 = iVar1;
-        *DAT_08026e98 = '\x01';
-      }
-      if (((*DAT_08026e8c == iVar1) && (*DAT_08026e8c == *DAT_08026e90)) &&
-         (*DAT_08026e80 == *DAT_08026e94)) {
-        lv_list_set_btn_selected((lv_obj_t *)(*DAT_08026e94),DAT_08026e8c[4]);
-      }
-      break;
-    case '\x04':
-      local_18 = 10;
-      lv_event_send(*DAT_08026e80,0);
-      *DAT_08026e98 = '\0';
-      break;
-    case '\x05':
-      if ((*(ushort *)(DAT_08026ea8 + 0xe) < 50000) && (*DAT_08026e9c == '\x02')) {
-        *(short *)(DAT_08026ea8 + 0xe) = *(short *)(DAT_08026ea8 + 0xe) + 1000;
-        lv_roller_set_selected((lv_obj_t *)(*DAT_08026e80),*(ushort *)(iVar2 + 0xe) / 100,0);
-      }
-      else if ((*(ushort *)(DAT_08026ea8 + 0x10) < 0x2d0) && (*DAT_08026e9c == '\x01')) {
-        *(short *)(DAT_08026ea8 + 0x10) = *(short *)(DAT_08026ea8 + 0x10) + 10;
-        lv_roller_set_selected((lv_obj_t *)(*DAT_08026e80),*(undefined2 *)(iVar2 + 0x10),0);
-      }
-      *keypad_hold_rearm_request_ptr_08026eac = 1;
-      break;
-    case '\x06':
-      if ((*(short *)(DAT_08026ea8 + 0xe) == 0) || (*DAT_08026e9c != '\x02')) {
-        if ((*(short *)(DAT_08026ea8 + 0x10) != 0) && (*DAT_08026e9c == '\x01')) {
-          if (*(ushort *)(DAT_08026ea8 + 0x10) < 0xb) {
-            *(undefined2 *)(DAT_08026ea8 + 0x10) = 0;
-          }
-          else {
-            *(short *)(DAT_08026ea8 + 0x10) = *(short *)(DAT_08026ea8 + 0x10) + -10;
-          }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_08026e80),*(undefined2 *)(DAT_08026ea8 + 0x10),0);
-        }
-      }
-      else {
-        if (*(ushort *)(DAT_08026ea8 + 0xe) < 0x3e9) {
-          *(undefined2 *)(DAT_08026ea8 + 0xe) = 0;
-        }
-        else {
-          *(short *)(DAT_08026ea8 + 0xe) = *(short *)(DAT_08026ea8 + 0xe) + -1000;
-        }
-        lv_roller_set_selected((lv_obj_t *)(*DAT_08026e80),*(ushort *)(DAT_08026ea8 + 0xe) / 100,0);
-      }
-      *keypad_hold_rearm_request_ptr_08026eac = 1;
-      break;
-    case '\a':
-      if (*DAT_08026e9c == '\0') {
-        (**(code **)(DAT_08026ea0 + 0x1c))();
-        *DAT_08026e84 = '\x04';
-        *DAT_08026ea4 = 1;
-      }
-    }
-    if ((*DAT_08026e88 == '\x03') || (*DAT_08026e88 == '\x02')) {
-      realign_end_of_charge_value_labels(*DAT_08026eb0);
-    }
-    iVar2 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_08026e94));
-    *DAT_08026e90 = iVar2;
+  task_parameters_menu_t *const menu = stock_task_parameters_menu;
+  secondary_settings_record_t *const settings = &STOCK_SECONDARY_SETTINGS;
+  lv_obj_t *const first_row = stock_task_parameters_rows[TASK_PARAMETERS_ROW_SAFETY_TIMER];
+  lv_obj_t *const back_row = stock_task_parameters_rows[TASK_PARAMETERS_ROW_BACK];
+  uint8_t control_key;
+
+  if (active_screen_id != B6NEO_SCREEN_TASK_PARAMETERS || keypad_action == B6NEO_KEY_NONE) {
+    return;
   }
-  return;
+  lv_obj_t *selected_row = menu->key_target == menu->list ? lv_list_get_btn_selected(menu->list) : NULL;
+
+  switch (keypad_action) {
+  case B6NEO_KEY_PC14_TAP:
+    control_key = LV_KEY_DOWN;
+    lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+    if (selected_row == back_row && menu->previous_selection == back_row && menu->key_target == menu->list) {
+      lv_list_set_btn_selected(menu->list, first_row);
+    }
+    break;
+  case B6NEO_KEY_PA10_TAP:
+    control_key = LV_KEY_UP;
+    lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+    if (menu->navigation_seeded == 0) {
+      menu->previous_selection = selected_row;
+      menu->navigation_seeded = 1;
+    }
+    if (selected_row == first_row && menu->previous_selection == first_row && menu->key_target == menu->list) {
+      lv_list_set_btn_selected(menu->list, back_row);
+    }
+    break;
+  case B6NEO_KEY_PC15_TAP:
+    lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
+    menu->navigation_seeded = 0;
+    break;
+  case B6NEO_KEY_PC14_HOLD:
+    if (menu->editor_id == TASK_PARAMETERS_EDITOR_CAPACITY &&
+        settings->fields.capacity_limit_mah < CAPACITY_MAX_MAH) {
+      settings->fields.capacity_limit_mah += CAPACITY_HOLD_STEP_MAH;
+      lv_roller_set_selected(menu->key_target, settings->fields.capacity_limit_mah / CAPACITY_ROLLER_STEP_MAH, LV_ANIM_OFF);
+    }
+    else if (menu->editor_id == TASK_PARAMETERS_EDITOR_SAFETY_TIMER &&
+             settings->fields.safety_timer_minutes < SAFETY_TIMER_MAX_MINUTES) {
+      settings->fields.safety_timer_minutes += SAFETY_TIMER_HOLD_STEP_MINUTES;
+      lv_roller_set_selected(menu->key_target, settings->fields.safety_timer_minutes, LV_ANIM_OFF);
+    }
+    keypad_hold_rearm_request = 1;
+    break;
+  case B6NEO_KEY_PA10_HOLD:
+    if (menu->editor_id == TASK_PARAMETERS_EDITOR_CAPACITY && settings->fields.capacity_limit_mah != 0) {
+      uint16_t capacity_mah = settings->fields.capacity_limit_mah;
+      settings->fields.capacity_limit_mah = capacity_mah <= CAPACITY_HOLD_STEP_MAH ? 0 : capacity_mah - CAPACITY_HOLD_STEP_MAH;
+      lv_roller_set_selected(menu->key_target, settings->fields.capacity_limit_mah / CAPACITY_ROLLER_STEP_MAH, LV_ANIM_OFF);
+    }
+    else if (menu->editor_id == TASK_PARAMETERS_EDITOR_SAFETY_TIMER && settings->fields.safety_timer_minutes != 0) {
+      uint16_t safety_timer_minutes = settings->fields.safety_timer_minutes;
+      settings->fields.safety_timer_minutes = safety_timer_minutes <= SAFETY_TIMER_HOLD_STEP_MINUTES ?
+          0 : safety_timer_minutes - SAFETY_TIMER_HOLD_STEP_MINUTES;
+      lv_roller_set_selected(menu->key_target, settings->fields.safety_timer_minutes, LV_ANIM_OFF);
+    }
+    keypad_hold_rearm_request = 1;
+    break;
+  case B6NEO_KEY_PC15_HOLD:
+    if (menu->editor_id == TASK_PARAMETERS_EDITOR_NONE) {
+      pop_screen_and_request_transition();
+      active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+      STOCK_SETTINGS_SAVE_PENDING = 1;
+    }
+    break;
+  default:
+    break;
+  }
+
+  if (keypad_action == B6NEO_KEY_PC14_TAP || keypad_action == B6NEO_KEY_PA10_TAP) {
+    realign_end_of_charge_value_labels();
+  }
+  menu->previous_selection = lv_list_get_btn_selected(menu->list);
 }
 
 /* 0x0802628C - Dispatch keypad actions for screen 4. Wrap selection between the first and last rows. */
-void handle_system_settings_menu_input(undefined4 keypad_data)
+void handle_system_settings_menu_input(const lv_indev_data_t *keypad_data)
 
 {
-  undefined1 *flag_slot;
-  int selected_row;
-  undefined4 in_r3;
-  int incoming_r4; /* Read before assignment in Thumb. The keypad caller
-                      * holds keypad_data in r4 at 0x0802C6B2. */
-  uint row_hint;
-  undefined4 lv_key;
-  
-  lv_key = in_r3;
-  selected_row = lv_list_get_btn_selected((lv_obj_t *)(*system_settings_active_list_slot_080263e4));
-  if ((*active_screen_id_ptr_080263e8 == '\x04') && (*key_action_ptr_080263ec != '\0')) {
-    switch(*key_action_ptr_080263ec) {
-    case '\x02':
-    case '\x05':
-      lv_key = 0x12; /* LV_KEY_DOWN via the list control signal. */
-      (**(code **)(*system_settings_active_list_slot_080263e4 + 0x1c))(*system_settings_active_list_slot_080263e4,0x11,&lv_key);
-      if (((system_settings_row_slots_080263f0[9] == selected_row) && (system_settings_row_slots_080263f0[9] == *system_settings_previous_selection_slot_080263f4)) &&
-         (*system_settings_active_list_slot_080263e4 == *system_settings_list_slot_080263f8)) {
-        lv_list_set_btn_selected((lv_obj_t *)(*system_settings_list_slot_080263f8),*system_settings_row_slots_080263f0);
+  system_setting_widgets_t *const menu = stock_system_setting_widgets;
+  lv_obj_t *selected_row = lv_list_get_btn_selected(menu->key_target);
+  uint8_t control_key;
+
+  if ((active_screen_id == B6NEO_SCREEN_SYSTEM_SETTING) && (keypad_action != B6NEO_KEY_NONE)) {
+    switch (keypad_action) {
+    case B6NEO_KEY_PC14_TAP:
+    case B6NEO_KEY_PC14_HOLD:
+      control_key = LV_KEY_DOWN; /* LV_KEY_DOWN via the list control signal. */
+      lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+      if (((stock_system_setting_rows[SYSTEM_SETTING_ROW_BACK] == selected_row) && (stock_system_setting_rows[SYSTEM_SETTING_ROW_BACK] == menu->previous_selection)) &&
+         (menu->key_target == menu->list)) {
+        lv_list_set_btn_selected(menu->list,stock_system_setting_rows[SYSTEM_SETTING_ROW_DC_INPUT_SOURCE]);
       }
-      row_hint = incoming_r4 + 1U & 0xff;
-      if (9 < row_hint) {
-        row_hint = 0;
-      }
-      refresh_system_settings_menu_highlight(row_hint);
+      refresh_system_settings_menu_highlight();
       break;
-    case '\x03':
-    case '\x06':
-      if (incoming_r4 == 0) {
-        row_hint = 9;
+    case B6NEO_KEY_PA10_TAP:
+    case B6NEO_KEY_PA10_HOLD:
+      control_key = LV_KEY_UP; /* LV_KEY_UP via the list control signal. */
+      lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+      if (menu->selection_seeded == 0) {
+        menu->previous_selection = selected_row;
+        menu->selection_seeded = 1;
+      }
+      if (((stock_system_setting_rows[SYSTEM_SETTING_ROW_DC_INPUT_SOURCE] == selected_row) && (stock_system_setting_rows[SYSTEM_SETTING_ROW_DC_INPUT_SOURCE] == menu->previous_selection)) &&
+         (menu->key_target == menu->list)) {
+        lv_list_set_btn_selected(menu->list,stock_system_setting_rows[SYSTEM_SETTING_ROW_BACK]);
+      }
+      refresh_system_settings_menu_highlight();
+      break;
+    case B6NEO_KEY_PC15_TAP:
+      lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
+      menu->selection_seeded = 0;
+      /* The stock caller still has the keypad data address in r4.
+       * This gate has no identified reader. Keep the original signed comparison. */
+      menu->enter_key_row_gate = (int32_t)(uintptr_t)keypad_data <= 6;
+      break;
+    case B6NEO_KEY_PC15_HOLD:
+      if (menu->last_opened_row == SYSTEM_SETTING_REPEAT_PRESS_ON_HOLD_ID) {
+        lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
       }
       else {
-        row_hint = incoming_r4 - 1U & 0xff;
-      }
-      lv_key = 0x11; /* LV_KEY_UP via the list control signal. */
-      (**(code **)(*system_settings_active_list_slot_080263e4 + 0x1c))(*system_settings_active_list_slot_080263e4,0x11,&lv_key);
-      if (*system_settings_selection_seeded_flag_ptr_080263fc == '\0') {
-        *system_settings_previous_selection_slot_080263f4 = selected_row;
-        *system_settings_selection_seeded_flag_ptr_080263fc = '\x01';
-      }
-      if (((*system_settings_row_slots_080263f0 == selected_row) && (*system_settings_row_slots_080263f0 == *system_settings_previous_selection_slot_080263f4)) &&
-         (*system_settings_active_list_slot_080263e4 == *system_settings_list_slot_080263f8)) {
-        lv_list_set_btn_selected((lv_obj_t *)(*system_settings_list_slot_080263f8),system_settings_row_slots_080263f0[9]);
-      }
-      refresh_system_settings_menu_highlight(row_hint);
-      break;
-    case '\x04':
-      lv_key = 10;
-      lv_event_send(*system_settings_active_list_slot_080263e4,0,0);
-      *system_settings_selection_seeded_flag_ptr_080263fc = '\0';
-      flag_slot = DAT_08026400;
-      *DAT_08026400 = 1;
-      if (6 < incoming_r4) {
-        *flag_slot = 0;
-      }
-      break;
-    case '\a':
-      if (*system_settings_last_opened_row_ptr_08026404 == '\n') {
-        lv_event_send(*system_settings_active_list_slot_080263e4,0,0);
-      }
-      else {
-        (**(code **)(screen_manager_ptr_08026408 + 0x1c))();
-        *active_screen_id_ptr_080263e8 = '\x01';
-        if (*(char *)(screen_manager_ptr_08026408 + 0xb) != '\x01') {
-          *(undefined1 *)(screen_manager_ptr_08026408 + 0xb) = 1;
+        pop_screen_and_request_transition();
+        active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
+        if (get_requested_screen_id() != B6NEO_SCREEN_MAIN_CHARGER) {
+          set_requested_screen_id(B6NEO_SCREEN_MAIN_CHARGER);
         }
       }
+      break;
+    default:
+      break;
     }
-    selected_row = lv_list_get_btn_selected((lv_obj_t *)(*system_settings_list_slot_080263f8));
-    *system_settings_previous_selection_slot_080263f4 = selected_row;
+    selected_row = lv_list_get_btn_selected(menu->list);
+    menu->previous_selection = selected_row;
   }
   return;
 }
 
 /* 0x08025024 - Dispatch keypad actions for the DC Input Source screen. */
-void handle_dc_input_source_menu_input(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+void handle_dc_input_source_menu_input(void)
 
 {
-  int iVar1;
-  int iVar2;
-  int iVar3;
-  undefined4 uVar4;
-  undefined4 local_14;
-  
-  local_14 = param_4;
-  iVar3 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_08025418));
-  iVar2 = DAT_08025590;
-  iVar1 = DAT_08025428;
-  if ((*DAT_0802541c == '\x0f') && (*DAT_08025420 != '\0')) {
-    switch(*DAT_08025420) {
-    case '\x02':
-      if (*DAT_08025424 == '\x01') {
-        if (*(byte *)(DAT_08025428 + 0x21) < *DAT_0802542c) {
-          *(char *)(DAT_08025428 + 0x21) = *(char *)(DAT_08025428 + 0x21) + '\x01';
+  dc_input_widgets_t *const menu = stock_dc_input_widgets;
+  secondary_settings_record_t *const settings = &STOCK_SECONDARY_SETTINGS;
+  lv_obj_t *const selected_row = lv_list_get_btn_selected(menu->list);
+  uint8_t control_key;
+  if ((active_screen_id == B6NEO_SCREEN_DC_INPUT_SOURCE) && (keypad_action != B6NEO_KEY_NONE)) {
+    switch (keypad_action) {
+    case B6NEO_KEY_PC14_TAP:
+      if (dc_input_editor == DC_INPUT_EDITOR_PROFILE) {
+        if (settings->fields.dc_input_profile < highest_selectable_dc_input_profile) {
+          settings->fields.dc_input_profile = settings->fields.dc_input_profile + 1;
         }
-        lv_list_set_btn_selected((lv_obj_t *)(*DAT_08025434),
-                     *(undefined4 *)(DAT_08025430 + (uint)*(byte *)(DAT_08025428 + 0x21) * 4));
+        lv_list_set_btn_selected(menu->profile_list,
+                     stock_dc_input_profile_buttons[settings->fields.dc_input_profile]);
       }
-      else if (*DAT_08025424 == '\x03') {
-        *(int *)(DAT_08025428 + 0x14) = *(int *)(DAT_08025428 + 0x14) + 100;
-        if (24000 < *(uint *)(iVar1 + 0x14)) {
-          *(undefined4 *)(DAT_08025428 + 0x14) = 24000;
+      else if (dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF) {
+        settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv + 100;
+        if (24000 < settings->fields.input_cutoff_mv) {
+          settings->fields.input_cutoff_mv = 24000;
         }
-        iVar1 = DAT_08025428;
-        if ((uint)*(ushort *)(DAT_08025438 + 8) < *(uint *)(DAT_08025428 + 0x14)) {
-          if (*(ushort *)(DAT_08025438 + 8) < 0x2711) {
-            *(undefined4 *)(DAT_08025428 + 0x14) = 10000;
+        if ((uint)stock_charger_input_status->input_voltage_mv < settings->fields.input_cutoff_mv) {
+          if (stock_charger_input_status->input_voltage_mv <= 10000) {
+            settings->fields.input_cutoff_mv = 10000;
           }
           else {
-            *(uint *)(DAT_08025428 + 0x14) = *(ushort *)(DAT_08025438 + 8) / 100;
-            *(int *)(DAT_08025428 + 0x14) = *(int *)(iVar1 + 0x14) * 100;
+            settings->fields.input_cutoff_mv = stock_charger_input_status->input_voltage_mv / 100;
+            settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv * 100;
           }
         }
-        lv_roller_set_selected((lv_obj_t *)(*DAT_0802543c),(*(int *)(DAT_08025428 + 0x14) - 10000U) / 100 & 0xffff,0);
+        lv_roller_set_selected(menu->limit_roller,(settings->fields.input_cutoff_mv - 10000U) / 100 & 0xffff,0);
       }
       else {
-        local_14 = 0x12;
-        (**(code **)(*DAT_08025440 + 0x1c))(*DAT_08025440,0x11,&local_14);
-        if (((DAT_08025444[3] == iVar3) && (DAT_08025444[3] == *DAT_08025448)) &&
-           (*DAT_08025440 == *DAT_08025418)) {
-          lv_list_set_btn_selected((lv_obj_t *)(*DAT_08025418),*DAT_08025444);
+        control_key = LV_KEY_DOWN;
+        lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+        if (((stock_dc_input_rows[3] == selected_row) && (stock_dc_input_rows[3] == menu->previous_selection)) &&
+           (menu->key_target == menu->list)) {
+          lv_list_set_btn_selected(menu->list,stock_dc_input_rows[0]);
         }
         refresh_dc_input_source_menu_highlight();
       }
       break;
-    case '\x03':
-      if (*DAT_08025424 == '\x01') {
-        if (*(char *)(DAT_08025428 + 0x21) != '\0') {
-          *(char *)(DAT_08025428 + 0x21) = *(char *)(DAT_08025428 + 0x21) + -1;
+    case B6NEO_KEY_PA10_TAP:
+      if (dc_input_editor == DC_INPUT_EDITOR_PROFILE) {
+        if (settings->fields.dc_input_profile != DC_INPUT_PROFILE_ADAPTER) {
+          settings->fields.dc_input_profile = settings->fields.dc_input_profile + -1;
         }
-        lv_list_set_btn_selected((lv_obj_t *)(*DAT_08025434),
-                     *(undefined4 *)(DAT_08025430 + (uint)*(byte *)(DAT_08025428 + 0x21) * 4));
+        lv_list_set_btn_selected(menu->profile_list,
+                     stock_dc_input_profile_buttons[settings->fields.dc_input_profile]);
       }
-      else if (*DAT_08025424 == '\x03') {
-        *(int *)(DAT_08025428 + 0x14) = *(int *)(DAT_08025428 + 0x14) + -100;
-        if (*(uint *)(iVar1 + 0x14) < 10000) {
-          *(undefined4 *)(DAT_08025428 + 0x14) = 10000;
+      else if (dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF) {
+        settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv + -100;
+        if (settings->fields.input_cutoff_mv < 10000) {
+          settings->fields.input_cutoff_mv = 10000;
         }
-        lv_roller_set_selected((lv_obj_t *)(*DAT_0802543c),(*(int *)(DAT_08025428 + 0x14) - 10000U) / 100 & 0xffff,0);
+        lv_roller_set_selected(menu->limit_roller,(settings->fields.input_cutoff_mv - 10000U) / 100 & 0xffff,0);
       }
       else {
-        local_14 = 0x11;
-        (**(code **)(*DAT_08025440 + 0x1c))
-                  (*DAT_08025440,0x11,&local_14,*(code **)(*DAT_08025440 + 0x1c),param_3);
-        if (*DAT_0802544c == '\0') {
-          *DAT_08025448 = iVar3;
-          *DAT_0802544c = '\x01';
+        control_key = LV_KEY_UP;
+        lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+        if (menu->selection_seeded == 0) {
+          menu->previous_selection = selected_row;
+          menu->selection_seeded = 1;
         }
-        if (((*DAT_08025444 == iVar3) && (*DAT_08025444 == *DAT_08025448)) &&
-           (*DAT_08025440 == *DAT_08025418)) {
-          lv_list_set_btn_selected((lv_obj_t *)(*DAT_08025418),DAT_08025444[3]);
+        if (((stock_dc_input_rows[0] == selected_row) && (stock_dc_input_rows[0] == menu->previous_selection)) &&
+           (menu->key_target == menu->list)) {
+          lv_list_set_btn_selected(menu->list,stock_dc_input_rows[3]);
         }
         refresh_dc_input_source_menu_highlight();
       }
       break;
-    case '\x04':
-      if (*DAT_08025424 == '\x01') {
-        if (*(char *)(DAT_08025428 + 0x21) == '\0') {
-          *(undefined4 *)(DAT_08025428 + 0x14) = 10000;
-          *(undefined4 *)(iVar1 + 4) = *(undefined4 *)(secondary_settings_defaults_ptr_08025450 + 4);
+    case B6NEO_KEY_PC15_TAP:
+      if (dc_input_editor == DC_INPUT_EDITOR_PROFILE) {
+        if (settings->fields.dc_input_profile == DC_INPUT_PROFILE_ADAPTER) {
+          settings->fields.input_cutoff_mv = 10000;
+          settings->fields.input_power_limit_w = default_secondary_settings.fields.input_power_limit_w;
         }
-        lv_label_set_text_fmt((lv_obj_t *)(*DAT_08025460),&DAT_0802545c,
-                     *(undefined4 *)
-                      (DAT_08025458 + (uint)*(byte *)*DAT_08025454 * 0xc +
-                      (uint)*(byte *)(DAT_08025428 + 0x21) * 4));
-        *DAT_08025440 = *DAT_08025418;
-        lv_obj_del((lv_obj_t *)(*DAT_08025434));
-        *DAT_08025434 = 0;
-        *DAT_08025424 = '\0';
+        lv_label_set_text(menu->profile_label,
+                          stock_dc_input_profile_labels[preference_language_index()][settings->fields.dc_input_profile]);
+        menu->key_target = menu->list;
+        lv_obj_del(menu->profile_list);
+        menu->profile_list = NULL;
+        dc_input_editor = DC_INPUT_EDITOR_CLOSED;
         clear_dc_input_source_screen();
         initialize_dc_input_source_screen();
       }
       else {
-        lv_event_send(*DAT_08025440,0);
+        lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
       }
       break;
-    case '\x05':
-      if (*DAT_08025424 == '\x01') {
-        if (*(byte *)(DAT_08025428 + 0x21) < *DAT_0802542c) {
-          *(char *)(DAT_08025428 + 0x21) = *(char *)(DAT_08025428 + 0x21) + '\x01';
+    case B6NEO_KEY_PC14_HOLD:
+      if (dc_input_editor == DC_INPUT_EDITOR_PROFILE) {
+        if (settings->fields.dc_input_profile < highest_selectable_dc_input_profile) {
+          settings->fields.dc_input_profile = settings->fields.dc_input_profile + 1;
         }
-        lv_list_set_btn_selected((lv_obj_t *)(*DAT_08025434),
-                     *(undefined4 *)(DAT_08025430 + (uint)*(byte *)(DAT_08025428 + 0x21) * 4));
+        lv_list_set_btn_selected(menu->profile_list,
+                     stock_dc_input_profile_buttons[settings->fields.dc_input_profile]);
       }
-      else if (*DAT_08025424 == '\x02') {
-        *(int *)(DAT_08025428 + 4) = *(int *)(DAT_08025428 + 4) + 0x14;
-        if (200 < *(uint *)(iVar1 + 4)) {
-          *(undefined4 *)(iVar1 + 4) = 200;
+      else if (dc_input_editor == DC_INPUT_EDITOR_POWER_LIMIT) {
+        settings->fields.input_power_limit_w = settings->fields.input_power_limit_w + 0x14;
+        if (200 < settings->fields.input_power_limit_w) {
+          settings->fields.input_power_limit_w = 200;
         }
-        lv_roller_set_selected((lv_obj_t *)(*DAT_0802543c),(*(int *)(DAT_08025428 + 4) - 100U) / 5 & 0xffff,0);
+        lv_roller_set_selected(menu->limit_roller,(settings->fields.input_power_limit_w - 100U) / 5 & 0xffff,0);
       }
-      else if (*DAT_08025424 == '\x03') {
-        *(int *)(DAT_08025428 + 0x14) = *(int *)(DAT_08025428 + 0x14) + 500;
-        if (24000 < *(uint *)(iVar1 + 0x14)) {
-          *(undefined4 *)(DAT_08025428 + 0x14) = 24000;
+      else if (dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF) {
+        settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv + 500;
+        if (24000 < settings->fields.input_cutoff_mv) {
+          settings->fields.input_cutoff_mv = 24000;
         }
-        iVar1 = DAT_08025428;
-        if ((uint)*(ushort *)(DAT_08025438 + 8) < *(uint *)(DAT_08025428 + 0x14)) {
-          if (*(ushort *)(DAT_08025438 + 8) < 0x2711) {
-            *(undefined4 *)(DAT_08025428 + 0x14) = 10000;
+        if ((uint)stock_charger_input_status->input_voltage_mv < settings->fields.input_cutoff_mv) {
+          if (stock_charger_input_status->input_voltage_mv <= 10000) {
+            settings->fields.input_cutoff_mv = 10000;
           }
           else {
-            *(uint *)(DAT_08025428 + 0x14) = *(ushort *)(DAT_08025438 + 8) / 100;
-            *(int *)(DAT_08025428 + 0x14) = *(int *)(iVar1 + 0x14) * 100;
+            settings->fields.input_cutoff_mv = stock_charger_input_status->input_voltage_mv / 100;
+            settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv * 100;
           }
         }
-        lv_roller_set_selected((lv_obj_t *)(*DAT_0802543c),(*(int *)(DAT_08025428 + 0x14) - 10000U) / 100 & 0xffff,0);
+        lv_roller_set_selected(menu->limit_roller,(settings->fields.input_cutoff_mv - 10000U) / 100 & 0xffff,0);
       }
-      *keypad_hold_rearm_request_ptr_08025464 = 1;
+      keypad_hold_rearm_request = 1;
       break;
-    case '\x06':
-      if (*DAT_0802558c == '\x01') {
-        if (*(char *)(DAT_08025590 + 0x21) != '\0') {
-          *(char *)(DAT_08025590 + 0x21) = *(char *)(DAT_08025590 + 0x21) + -1;
+    case B6NEO_KEY_PA10_HOLD:
+      if (dc_input_editor == DC_INPUT_EDITOR_PROFILE) {
+        if (settings->fields.dc_input_profile != DC_INPUT_PROFILE_ADAPTER) {
+          settings->fields.dc_input_profile = settings->fields.dc_input_profile + -1;
         }
-        lv_list_set_btn_selected((lv_obj_t *)(*DAT_08025598),
-                     *(undefined4 *)(DAT_08025594 + (uint)*(byte *)(DAT_08025590 + 0x21) * 4));
+        lv_list_set_btn_selected(menu->profile_list,
+                     stock_dc_input_profile_buttons[settings->fields.dc_input_profile]);
       }
-      else if (*DAT_0802558c == '\x02') {
-        *(int *)(DAT_08025590 + 4) = *(int *)(DAT_08025590 + 4) + -0x14;
-        if (*(uint *)(iVar2 + 4) < 100) {
-          *(undefined4 *)(iVar2 + 4) = 100;
+      else if (dc_input_editor == DC_INPUT_EDITOR_POWER_LIMIT) {
+        settings->fields.input_power_limit_w = settings->fields.input_power_limit_w + -0x14;
+        if (settings->fields.input_power_limit_w < 100) {
+          settings->fields.input_power_limit_w = 100;
         }
-        lv_roller_set_selected((lv_obj_t *)(*DAT_0802559c),(*(int *)(DAT_08025590 + 4) - 100U) / 5 & 0xffff,0);
+        lv_roller_set_selected(menu->limit_roller,(settings->fields.input_power_limit_w - 100U) / 5 & 0xffff,0);
       }
-      else if (*DAT_0802558c == '\x03') {
-        *(int *)(DAT_08025590 + 0x14) = *(int *)(DAT_08025590 + 0x14) + -500;
-        if (*(uint *)(iVar2 + 0x14) < 10000) {
-          *(undefined4 *)(DAT_08025590 + 0x14) = 10000;
+      else if (dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF) {
+        settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv + -500;
+        if (settings->fields.input_cutoff_mv < 10000) {
+          settings->fields.input_cutoff_mv = 10000;
         }
-        lv_roller_set_selected((lv_obj_t *)(*DAT_0802559c),(*(int *)(DAT_08025590 + 0x14) - 10000U) / 100 & 0xffff,0);
+        lv_roller_set_selected(menu->limit_roller,(settings->fields.input_cutoff_mv - 10000U) / 100 & 0xffff,0);
       }
-      *keypad_hold_rearm_request_ptr_080255a0 = 1;
+      keypad_hold_rearm_request = 1;
       break;
-    case '\a':
-      if (*DAT_08025424 == '\x01') {
-        if (*(char *)(DAT_08025428 + 0x21) == '\0') {
-          *(undefined4 *)(DAT_08025428 + 0x14) = 10000;
-          *(undefined4 *)(iVar1 + 4) = *(undefined4 *)(secondary_settings_defaults_ptr_08025450 + 4);
+    case B6NEO_KEY_PC15_HOLD:
+      if (dc_input_editor == DC_INPUT_EDITOR_PROFILE) {
+        if (settings->fields.dc_input_profile == DC_INPUT_PROFILE_ADAPTER) {
+          settings->fields.input_cutoff_mv = 10000;
+          settings->fields.input_power_limit_w = default_secondary_settings.fields.input_power_limit_w;
         }
-        lv_label_set_text_fmt((lv_obj_t *)(*DAT_08025460),&DAT_0802545c,
-                     *(undefined4 *)
-                      (DAT_08025458 + (uint)*(byte *)*DAT_08025454 * 0xc +
-                      (uint)*(byte *)(DAT_08025428 + 0x21) * 4));
-        *DAT_08025440 = *DAT_08025418;
-        lv_obj_del((lv_obj_t *)(*DAT_08025434));
-        *DAT_08025434 = 0;
-        *DAT_08025424 = '\0';
+        lv_label_set_text(menu->profile_label,
+                          stock_dc_input_profile_labels[preference_language_index()][settings->fields.dc_input_profile]);
+        menu->key_target = menu->list;
+        lv_obj_del(menu->profile_list);
+        menu->profile_list = NULL;
+        dc_input_editor = DC_INPUT_EDITOR_CLOSED;
         clear_dc_input_source_screen();
         initialize_dc_input_source_screen();
       }
       else {
-        lv_event_send(*DAT_08025440,0);
+        lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
       }
+      break;
+    default:
+      break;
     }
-    uVar4 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_080255a4));
-    *DAT_080255a8 = uVar4;
-    if ((*DAT_080255ac == '\x03') || (*DAT_080255ac == '\x02')) {
-      lv_obj_align((lv_obj_t *)(*DAT_080255b4),(lv_obj_t *)(*DAT_080255b0),8,0xfffffffa,0);
-      lv_obj_align((lv_obj_t *)(*DAT_080255b8),(lv_obj_t *)(DAT_080255b0[1]),8,0xfffffffa,0);
-      if (*DAT_080255bc != 0) {
-        lv_obj_align((lv_obj_t *)(*DAT_080255bc),(lv_obj_t *)(DAT_080255b0[2]),8,0xfffffffa,0);
+    lv_obj_t *selected_after_key = lv_list_get_btn_selected(menu->list);
+    menu->previous_selection = selected_after_key;
+    if ((keypad_action == B6NEO_KEY_PA10_TAP) || (keypad_action == B6NEO_KEY_PC14_TAP)) {
+      lv_obj_align(menu->profile_label,stock_dc_input_rows[0],8,-6,0);
+      lv_obj_align(menu->max_power_label,stock_dc_input_rows[1],8,-6,0);
+      if (menu->cutoff_voltage_label != NULL) {
+        lv_obj_align(menu->cutoff_voltage_label,stock_dc_input_rows[2],8,-6,0);
       }
     }
   }
@@ -377,14 +560,16 @@ void handle_dc_input_source_menu_input(undefined4 param_1,undefined4 param_2,und
 void leave_charge_setting_screen(void)
 
 {
-  *DAT_08020b74 = 0;
-  (**(code **)(DAT_08020b78 + 0x1c))();
-  if ((*(char *)(DAT_08020b78 + 0xb) != '\x01') || (*(char *)(DAT_08020b78 + 0xb) != '\x02')) {
-    if (*(char *)(DAT_08020b78 + 9) == '\x02') {
-      *(undefined1 *)(DAT_08020b78 + 0xb) = 2;
+  stock_charge_setting_widgets->roller_open = 0;
+  pop_screen_and_request_transition();
+  /* The stock OR condition always reselects one of these two destinations. */
+  if (get_requested_screen_id() != B6NEO_SCREEN_MAIN_CHARGER ||
+      get_requested_screen_id() != B6NEO_SCREEN_CELL_MONITOR) {
+    if (get_previous_screen_id() == B6NEO_SCREEN_CELL_MONITOR) {
+      set_requested_screen_id(B6NEO_SCREEN_CELL_MONITOR);
     }
     else {
-      *(undefined1 *)(DAT_08020b78 + 0xb) = 1;
+      set_requested_screen_id(B6NEO_SCREEN_MAIN_CHARGER);
     }
   }
   return;
@@ -394,117 +579,111 @@ void leave_charge_setting_screen(void)
 void handle_preference_menu_input(void)
 
 {
-  int iVar1;
-  undefined4 in_r3;
-  undefined4 local_18;
-  
-  local_18 = in_r3;
-  iVar1 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_0801f7ac));
-  if ((*DAT_0801f7b0 == '\x05') && (*DAT_0801f7b4 != '\0')) {
-    switch(*DAT_0801f7b4) {
-    case '\x02':
-      local_18 = 0x12;
-      (**(code **)(*DAT_0801f7ac + 0x1c))(*DAT_0801f7ac,0x11,&local_18);
-      if (*DAT_0801f7b8 == '\0') {
-        if (((DAT_0801f7bc[5] == iVar1) && (DAT_0801f7bc[5] == *DAT_0801f7c0)) &&
-           (*DAT_0801f7ac == *DAT_0801f7c4)) {
-          lv_list_set_btn_selected((lv_obj_t *)(*DAT_0801f7c4),*DAT_0801f7bc);
+  uint8_t control_key;
+  lv_obj_t *selected_row = lv_list_get_btn_selected(stock_preference_widgets->key_target);
+  if ((active_screen_id == B6NEO_SCREEN_SYSTEM_SETTINGS) && (keypad_action != B6NEO_KEY_NONE)) {
+    switch (keypad_action) {
+    case B6NEO_KEY_PC14_TAP:
+      control_key = LV_KEY_DOWN;
+      lv_signal_send(stock_preference_widgets->key_target, LV_SIGNAL_CONTROL, &control_key);
+      if (stock_preference_widgets->roller_open == 0) {
+        if (((stock_preference_rows[5] == selected_row) && (stock_preference_rows[5] == stock_preference_widgets->previous_selection)) &&
+           (stock_preference_widgets->key_target == stock_preference_widgets->list)) {
+          lv_list_set_btn_selected(stock_preference_widgets->list,stock_preference_rows[0]);
         }
         refresh_preference_menu_highlight();
       }
       break;
-    case '\x03':
-      local_18 = 0x11;
-      (**(code **)(*DAT_0801f7ac + 0x1c))(*DAT_0801f7ac,0x11,&local_18);
-      if (*DAT_0801f7c8 == '\0') {
-        *DAT_0801f7c0 = iVar1;
-        *DAT_0801f7c8 = '\x01';
+    case B6NEO_KEY_PA10_TAP:
+      control_key = LV_KEY_UP;
+      lv_signal_send(stock_preference_widgets->key_target, LV_SIGNAL_CONTROL, &control_key);
+      if (stock_preference_widgets->selection_seeded == 0) {
+        stock_preference_widgets->previous_selection = selected_row;
+        stock_preference_widgets->selection_seeded = 1;
       }
-      if (*DAT_0801f7b8 == '\0') {
-        if (((*DAT_0801f7bc == iVar1) && (*DAT_0801f7bc == *DAT_0801f7c0)) &&
-           (*DAT_0801f7ac == *DAT_0801f7c4)) {
-          lv_list_set_btn_selected((lv_obj_t *)(*DAT_0801f7c4),DAT_0801f7bc[5]);
+      if (stock_preference_widgets->roller_open == 0) {
+        if (((stock_preference_rows[0] == selected_row) && (stock_preference_rows[0] == stock_preference_widgets->previous_selection)) &&
+           (stock_preference_widgets->key_target == stock_preference_widgets->list)) {
+          lv_list_set_btn_selected(stock_preference_widgets->list,stock_preference_rows[5]);
         }
         refresh_preference_menu_highlight();
       }
       break;
-    case '\x04':
-      lv_event_send(*DAT_0801f7ac,0);
-      *DAT_0801f7c8 = '\0';
+    case B6NEO_KEY_PC15_TAP:
+      lv_event_send(stock_preference_widgets->key_target, LV_EVENT_PRESSED, NULL);
+      stock_preference_widgets->selection_seeded = 0;
       break;
-    case '\x05':
-      local_18 = 0x12;
-      (**(code **)(*DAT_0801f7ac + 0x1c))(*DAT_0801f7ac,0x11,&local_18);
-      *keypad_hold_rearm_request_ptr_0801f7d4 = 1;
+    case B6NEO_KEY_PC14_HOLD:
+      control_key = LV_KEY_DOWN;
+      lv_signal_send(stock_preference_widgets->key_target, LV_SIGNAL_CONTROL, &control_key);
+      keypad_hold_rearm_request = 1;
       break;
-    case '\x06':
-      local_18 = 0x11;
-      (**(code **)(*DAT_0801f7ac + 0x1c))(*DAT_0801f7ac,0x11,&local_18);
-      *keypad_hold_rearm_request_ptr_0801f7d4 = 1;
+    case B6NEO_KEY_PA10_HOLD:
+      control_key = LV_KEY_UP;
+      lv_signal_send(stock_preference_widgets->key_target, LV_SIGNAL_CONTROL, &control_key);
+      keypad_hold_rearm_request = 1;
       break;
-    case '\a':
-      if (*DAT_0801f7b8 == '\0') {
-        (**(code **)(DAT_0801f7cc + 0x1c))();
-        *DAT_0801f7b0 = '\x04';
-        *DAT_0801f7d0 = 1;
+    case B6NEO_KEY_PC15_HOLD:
+      if (stock_preference_widgets->roller_open == 0) {
+        pop_screen_and_request_transition();
+        active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+        STOCK_SETTINGS_SAVE_PENDING = 1;
       }
+      break;
+    default:
+      break;
     }
-    if ((*DAT_0801f7b4 == '\x03') || (*DAT_0801f7b4 == '\x02')) {
-      realign_preference_value_labels(*DAT_0801f7d8);
+    if ((keypad_action == B6NEO_KEY_PA10_TAP) || (keypad_action == B6NEO_KEY_PC14_TAP)) {
+      realign_preference_value_labels();
     }
-    iVar1 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_0801f7c4));
-    *DAT_0801f7c0 = iVar1;
+    selected_row = lv_list_get_btn_selected(stock_preference_widgets->list);
+    stock_preference_widgets->previous_selection = selected_row;
   }
   return;
 }
 
 /* Dispatch keypad input on the main charger screen. */
-undefined4 handle_main_charger_screen_input(int key_action)
+uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
 
 {
-  int iVar1;
-  undefined4 uVar2;
-  bool bVar3;
-  
-  iVar1 = is_nickel_chemistry_selected();
-  if (((iVar1 != 0) && (DAT_0801d378[0xb] != '\x02')) && (DAT_0801d378[0xb] != '\x03')) {
-    *DAT_0801d37c = '\0';
+  battery_task_settings_prefix_t *const task = &STOCK_PRIMARY_SETTINGS.fields.task;
+  charger_runtime_measurements_t *const runtime = stock_charger_runtime;
+  const battery_chemistry_t chemistry = task->chemistry;
+  const bool nickel_selected = chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD;
+  if ((nickel_selected && task->task_mode != NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE &&
+       task->task_mode != NICKEL_TASK_CYCLE_DISCHARGE_THEN_CHARGE) ||
+      chemistry <= BATTERY_CHEMISTRY_LIHV || chemistry == BATTERY_CHEMISTRY_LEAD_ACID) {
+    STOCK_DASHBOARD_SHOW_CYCLE_COUNT = 0;
   }
-  if (((byte)DAT_0801d378[2] < 4) || (DAT_0801d378[2] == '\x06')) {
-    *DAT_0801d37c = '\0';
-  }
-  if (*DAT_0801d380 != '\0') {
-    *DAT_0801d380 = '\0';
+  if (*dashboard_rebuild_requested != 0) {
+    *dashboard_rebuild_requested = 0;
     clear_main_charger_screen();
     initialize_main_charger_screen();
   }
-  if ((*active_screen_id_ptr_0801d384 == '\x01') && (key_action != 0)) {
-    bVar3 = *startup_warning_active_ptr_0801d388 == '\0';
-    do {
-      if (!bVar3) {
-        if (((*DAT_0801d38c != '\0') &&
-            ((uint)*(ushort *)(DAT_0801d3b8 + 8) < *(uint *)(DAT_0801d3bc + 0x14))) &&
-           (key_action == 7)) {
-          dismiss_dashboard_overlays_on_key();
-          *active_screen_id_ptr_0801d384 = '\x04';
-          (**(code **)(DAT_0801d39c + 0x18))(*active_screen_id_ptr_0801d384);
-          return 0;
-        }
-        goto LAB_0801d352;
+  if ((active_screen_id == B6NEO_SCREEN_MAIN_CHARGER) && (key_action != B6NEO_KEY_NONE)) {
+    if (startup_warning_active != 0 || main_fault_overlay.active != 0) {
+      if (main_fault_overlay.active != 0 &&
+          stock_charger_input_status->input_voltage_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv &&
+          key_action == B6NEO_KEY_PC15_HOLD) {
+        dismiss_dashboard_overlays_on_key();
+        active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+        push_screen_and_request_transition(active_screen_id);
+        return 0;
       }
-      bVar3 = *DAT_0801d38c == '\0';
-    } while (!bVar3);
-    if ((*(char *)(DAT_0801d390 + 0x144) == '\x01') &&
-       (((key_action == 3 || (key_action == 7)) || (key_action == 8)))) {
-      uVar2 = 0;
+      goto dismiss_current_overlays;
+    }
+    if (is_stop_confirmation_open() &&
+        (key_action == B6NEO_KEY_PA10_TAP || key_action == B6NEO_KEY_PC15_HOLD ||
+         key_action == B6NEO_KEY_ALL_THREE_HOLD)) {
+      return 0;
     }
     else {
-      switch(key_action) {
+      bool stop_output_requested = false;
+      switch (key_action) {
       case B6NEO_KEY_PC14_TAP: /* Minus. Idle lithium stays on the dashboard. */
-        if (*(char *)(DAT_0801d390 + 0x144) == '\0') {
-          iVar1 = is_nickel_cycle_task_selected();
-          if (iVar1 != 0) {
-            *DAT_0801d37c = *DAT_0801d37c == '\0';
+        if (!is_stop_confirmation_open()) {
+          if (is_nickel_cycle_task_selected()) {
+            STOCK_DASHBOARD_SHOW_CYCLE_COUNT = STOCK_DASHBOARD_SHOW_CYCLE_COUNT == 0;
           }
         }
         else {
@@ -512,110 +691,102 @@ undefined4 handle_main_charger_screen_input(int key_action)
         }
         break;
       case B6NEO_KEY_PA10_TAP: /* Plus opens Cell Monitor (normally at Cell Voltage). */
-        if (*(char *)(DAT_0801d394 + 1) == -2) {
-          *DAT_0801d398 = 1;
+        if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED) {
+          STOCK_CELL_MONITOR_ERROR_EXIT_LATCHED = 1;
         }
-        *active_screen_id_ptr_0801d384 = '\x02';
-        (**(code **)(DAT_0801d39c + 0x18))(*active_screen_id_ptr_0801d384);
+        active_screen_id = B6NEO_SCREEN_CELL_MONITOR;
+        push_screen_and_request_transition(active_screen_id);
         break;
       case B6NEO_KEY_PC15_TAP: /* Enter */
-        if (*DAT_0801d378 == '\0') {
-          *DAT_0801d3a0 = *DAT_0801d3a0 + 1;
+        if (task->active_mode == 0) {
+          STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = STOCK_DASHBOARD_CONFIRM_PRESS_COUNT + 1;
         }
-        if (*(char *)(DAT_0801d390 + 0x144) == '\0') {
-          if (*(char *)(DAT_0801d394 + 1) == -0x56) {
-            *(undefined1 *)(DAT_0801d394 + 1) = 0;
-            *DAT_0801d378 = '\0';
-            key_action = 1;
+        if (!is_stop_confirmation_open()) {
+          if (runtime->task_status == CHARGER_TASK_STATUS_COMPLETE) {
+            runtime->task_status = CHARGER_TASK_STATUS_IDLE;
+            task->active_mode = 0;
+            stop_output_requested = true;
           }
-          else if ((*(char *)(DAT_0801d394 + 1) == -0x56) || (*DAT_0801d378 == '\x01')) {
-            uVar2 = update_stop_confirm_dialog((lv_obj_t *)(*DAT_0801d3a8),*DAT_0801d3a4);
-            *(undefined4 *)(DAT_0801d390 + 300) = uVar2;
+          else if (task->active_mode == 1) {
+            update_stop_confirm_dialog(main_charger_screen_root, stop_confirmation_accent_rgb565);
           }
-          else if (*(char *)(DAT_0801d394 + 1) == -2) {
-            *(undefined1 *)(DAT_0801d394 + 1) = 0;
-            *DAT_0801d378 = '\0';
-            key_action = 1;
+          else if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED) {
+            runtime->task_status = CHARGER_TASK_STATUS_IDLE;
+            task->active_mode = 0;
+            stop_output_requested = true;
           }
-          else if ((*DAT_0801d378 == '\0') && (1 < *DAT_0801d3a0)) {
-            *active_screen_id_ptr_0801d384 = '\x03';
-            (**(code **)(DAT_0801d39c + 0x18))(*active_screen_id_ptr_0801d384);
+          else if ((task->active_mode == 0) && (1 < STOCK_DASHBOARD_CONFIRM_PRESS_COUNT)) {
+            active_screen_id = B6NEO_SCREEN_CHARGE_SETTING;
+            push_screen_and_request_transition(active_screen_id);
           }
         }
         else {
-          *DAT_0801d3a0 = 1;
+          STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 1;
           dismiss_stop_confirmation_dialog();
-          *(undefined1 *)(DAT_0801d394 + 1) = 0;
-          *DAT_0801d378 = '\0';
-          key_action = 1;
+          runtime->task_status = CHARGER_TASK_STATUS_IDLE;
+          task->active_mode = 0;
+          stop_output_requested = true;
         }
-        if (*DAT_0801d3ac < 0xb) {
-          *DAT_0801d3ac = 0xb;
-        }
+        silence_completion_buzzer_sequence();
         break;
-      case 7:
-        *active_screen_id_ptr_0801d384 = '\x04';
-        (**(code **)(DAT_0801d39c + 0x18))(*active_screen_id_ptr_0801d384);
+      case B6NEO_KEY_PC15_HOLD:
+        active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+        push_screen_and_request_transition(active_screen_id);
         break;
-      case 8:
-        *active_screen_id_ptr_0801d384 = '\t';
-        (**(code **)(DAT_0801d39c + 0x18))(9);
-        *DAT_0801d378 = '\0';
-        key_action = 1;
+      case B6NEO_KEY_ALL_THREE_HOLD:
+        active_screen_id = B6NEO_SCREEN_CALIBRATE;
+        push_screen_and_request_transition(B6NEO_SCREEN_CALIBRATE);
+        task->active_mode = 0;
+        stop_output_requested = true;
+        break;
+      default:
+        break;
       }
-      if (key_action == 1) {
-        iVar1 = is_dc_power_mode();
-        if (iVar1 != 0) {
-          set_dashboard_battery_widgets_hidden(DAT_0801d3b4,DAT_0801d3b0,0);
-          *DAT_0801d380 = '\x01';
+      if (stop_output_requested) {
+        if (is_dc_power_mode()) {
+          set_dashboard_battery_widgets_hidden(false);
+          *dashboard_rebuild_requested = 1;
         }
         stop_charger_output_and_clear_mode();
       }
       clear_session_measurements_on_fault();
-LAB_0801d352:
-      iVar1 = dismiss_dashboard_overlays_on_key();
-      if (iVar1 == 1) {
-        *DAT_0801d3a0 = 0;
+dismiss_current_overlays:
+      if (dismiss_dashboard_overlays_on_key()) {
+        STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
         clear_main_charger_screen();
         initialize_main_charger_screen();
         refresh_main_charger_readouts();
       }
-      uVar2 = 1;
+      return 1;
     }
   }
-  else {
-    uVar2 = 0;
-  }
-  return uVar2;
+  return 0;
 }
 
 /* Handle the Cell Monitor keys. For normal lithium navigation, + advances the page,
  * and - returns to the dashboard. The last + also returns to the dashboard. */
-undefined4 handle_cell_monitor_input(int key_action)
+uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
 
 {
-  bool bVar1;
-  byte *page_index;
-  undefined4 uVar3;
-  
-  bVar1 = false;
-  if ((*active_screen_id_ptr_0801ccc8 == '\x02') && (key_action != 0)) {
+  charger_runtime_measurements_t *const runtime = stock_charger_runtime;
+  bool stop_output_requested = false;
+  if ((active_screen_id == B6NEO_SCREEN_CELL_MONITOR) && (key_action != B6NEO_KEY_NONE)) {
     /* A key ends the automatic startup PD preview and resets the page index. */
-    if (*startup_pd_preview_active_ptr_0801cccc != '\0') {
-      *cell_monitor_page_ptr_0801ccd0 = 0;
-      *startup_pd_preview_active_ptr_0801cccc = '\0';
+    if (startup_pd_preview_active != 0) {
+      cell_monitor_page = CELL_MONITOR_VALUES_PRIMARY;
+      startup_pd_preview_active = 0;
       return_from_cell_monitor();
     }
-    page_index = cell_monitor_page_ptr_0801ccd0;
-    if ((*DAT_0801ccd4 == '\0') && (*DAT_0801ccd8 != '\x03')) {
-      if ((*(char *)(DAT_0801ccdc + 0x144) == '\x01') &&
-         (((key_action == 3 || (key_action == 7)) || (key_action == 9)))) {
+    if ((*cell_monitor_key_input_inhibit == 0) && (input_transition_state != INPUT_TRANSITION_BALANCE_MONITOR_ACTIVE)) {
+      if (is_stop_confirmation_open() &&
+          (key_action == B6NEO_KEY_PA10_TAP || key_action == B6NEO_KEY_PC15_HOLD ||
+           key_action == B6NEO_KEY_PC15_PA10_HOLD)) {
         return 0;
       }
-      switch(key_action) {
+      switch (key_action) {
       case B6NEO_KEY_PC14_TAP: /* Minus returns to the dashboard. */
-        if (*(char *)(DAT_0801ccdc + 0x144) == '\0') {
-          *cell_monitor_page_ptr_0801ccd0 = 0;
+        if (!is_stop_confirmation_open()) {
+          cell_monitor_page = CELL_MONITOR_VALUES_PRIMARY;
           return_from_cell_monitor();
         }
         else {
@@ -623,77 +794,74 @@ undefined4 handle_cell_monitor_input(int key_action)
         }
         break;
       case B6NEO_KEY_PA10_TAP: /* Plus cycles Cell Voltage, Batt IR and input. */
-        *cell_monitor_page_ptr_0801ccd0 = *cell_monitor_page_ptr_0801ccd0 + 1;
-        if (2 < *page_index) {
-          *page_index = 0;
+        cell_monitor_page += 1;
+        if (cell_monitor_page > CELL_MONITOR_INPUT_SUPPLY) {
+          cell_monitor_page = CELL_MONITOR_VALUES_PRIMARY;
           return_from_cell_monitor();
         }
         break;
       case B6NEO_KEY_PC15_TAP: /* Enter */
-        if (*(char *)(DAT_0801ccdc + 0x144) == '\0') {
-          if (*(char *)(DAT_0801cce0 + 1) == -0x56) {
-            *(undefined1 *)(DAT_0801cce0 + 1) = 0;
-            *DAT_0801cce4 = '\0';
-            bVar1 = true;
+        if (!is_stop_confirmation_open()) {
+          if (runtime->task_status == CHARGER_TASK_STATUS_COMPLETE) {
+            runtime->task_status = CHARGER_TASK_STATUS_IDLE;
+            STOCK_PRIMARY_SETTINGS.fields.task.active_mode = 0;
+            stop_output_requested = true;
           }
-          else if ((*(char *)(DAT_0801cce0 + 1) == -0x56) || (*DAT_0801cce4 == '\x01')) {
-            uVar3 = update_stop_confirm_dialog((lv_obj_t *)(*DAT_0801ccec),*DAT_0801cce8);
-            *(undefined4 *)(DAT_0801ccdc + 300) = uVar3;
+          else if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 1) {
+            update_stop_confirm_dialog(cell_monitor_screen_root, stop_confirmation_accent_rgb565);
           }
-          else if (*(char *)(DAT_0801cce0 + 1) == -2) {
-            *(undefined1 *)(DAT_0801cce0 + 1) = 0;
-            *DAT_0801cce4 = '\0';
-            bVar1 = true;
+          else if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED) {
+            runtime->task_status = CHARGER_TASK_STATUS_IDLE;
+            STOCK_PRIMARY_SETTINGS.fields.task.active_mode = 0;
+            stop_output_requested = true;
           }
-          else if (*DAT_0801cce4 == '\0') {
-            *active_screen_id_ptr_0801ccc8 = '\x03';
-            (**(code **)(DAT_0801ccf0 + 0x18))(*active_screen_id_ptr_0801ccc8);
+          else if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 0) {
+            active_screen_id = B6NEO_SCREEN_CHARGE_SETTING;
+            push_screen_and_request_transition(active_screen_id);
           }
         }
         else {
           dismiss_stop_confirmation_dialog();
-          *(undefined1 *)(DAT_0801cce0 + 1) = 0;
-          *DAT_0801cce4 = '\0';
-          bVar1 = true;
+          runtime->task_status = CHARGER_TASK_STATUS_IDLE;
+          STOCK_PRIMARY_SETTINGS.fields.task.active_mode = 0;
+          stop_output_requested = true;
         }
-        if (*DAT_0801ccf4 < 0xb) {
-          *DAT_0801ccf4 = 0xb;
-        }
+        silence_completion_buzzer_sequence();
         break;
-      case 7:
+      case B6NEO_KEY_PC15_HOLD:
         break;
-      case 9:
-        if ((*(char *)(DAT_0801cce0 + 0x4a) == '\0') || (*(char *)(DAT_0801cce0 + 2) != '\x06')) {
-          if ((*(char *)(DAT_0801cce0 + 2) == '\0') && (0x9c4 < *(ushort *)(DAT_0801cce0 + 0x30))) {
-            *active_screen_id_ptr_0801ccc8 = '\n';
-            (**(code **)(DAT_0801ccf0 + 0x18))(10);
-            *DAT_0801cce4 = '\0';
-            bVar1 = true;
-            *(undefined1 *)(DAT_0801cce0 + 0xa7) = 1;
-            *DAT_0801ccf8 = 2;
+      case B6NEO_KEY_PC15_PA10_HOLD:
+        if ((runtime->balance_connected == 0) || (runtime->detected_series_cells != B6NEO_MAX_BALANCE_CELLS)) {
+          if ((runtime->detected_series_cells == 0) && (runtime->output_voltage_mv > 2500)) {
+            active_screen_id = B6NEO_SCREEN_VOLTAGE_CALIBRATION;
+            push_screen_and_request_transition(B6NEO_SCREEN_VOLTAGE_CALIBRATION);
+            STOCK_PRIMARY_SETTINGS.fields.task.active_mode = 0;
+            stop_output_requested = true;
+            runtime->voltage_calibration_mode = VOLTAGE_CALIBRATION_PACK;
+            voltage_calibration_editor.selected_item = VOLTAGE_CALIBRATION_PACK_BACK_ROW;
           }
         }
         else {
-          *active_screen_id_ptr_0801ccc8 = '\n';
-          (**(code **)(DAT_0801ccf0 + 0x18))(10);
-          *DAT_0801cce4 = '\0';
-          bVar1 = true;
-          *(undefined1 *)(DAT_0801cce0 + 0xa7) = 0;
-          *DAT_0801ccf8 = 7;
+          active_screen_id = B6NEO_SCREEN_VOLTAGE_CALIBRATION;
+          push_screen_and_request_transition(B6NEO_SCREEN_VOLTAGE_CALIBRATION);
+          STOCK_PRIMARY_SETTINGS.fields.task.active_mode = 0;
+          stop_output_requested = true;
+          runtime->voltage_calibration_mode = VOLTAGE_CALIBRATION_CELLS;
+          voltage_calibration_editor.selected_item = VOLTAGE_CALIBRATION_CELLS_BACK_ROW;
         }
+        break;
+      default:
+        break;
       }
-      if (bVar1) {
+      if (stop_output_requested) {
         stop_charger_output_and_clear_mode();
         clear_session_measurements_on_fault();
       }
     }
     dismiss_dashboard_overlays_on_key();
-    uVar3 = 1;
+    return 1;
   }
-  else {
-    uVar3 = 0;
-  }
-  return uVar3;
+  return 0;
 }
 
 /* 0x0800D1B4 - Dispatch physical keys on Charge Setting (screen 3).
@@ -701,384 +869,343 @@ undefined4 handle_cell_monitor_input(int key_action)
  * Back rows, commit the active selection on Enter, and dismiss cutoff warnings.
  * Hold actions can move a current picker by 500 mA. */
 void handle_charge_setting_keypad(void)
-
 {
-  int iVar1;
-  undefined4 in_r3;
-  uint chemistry_index;
-  undefined4 lvgl_key;
+  primary_settings_record_t *const settings = &STOCK_PRIMARY_SETTINGS;
+  charge_setting_widgets_t *const focus = stock_charge_setting_widgets;
+  uint8_t chemistry = settings->fields.task.chemistry;
+  lv_obj_t *const list = focus->list;
+  lv_obj_t *const selected_row = lv_list_get_btn_selected(list);
+  lv_obj_t *const first_row = stock_charge_setting_rows[CHARGE_SETTING_ROW_BATTERY_TYPE];
+  lv_obj_t *const back_row = stock_charge_setting_rows[CHARGE_SETTING_ROW_BACK];
+  uint8_t control_key;
 
-  chemistry_index = (uint)*(byte *)(battery_task_settings_addr_0800d4ac + 2);
-  lvgl_key = in_r3;
-  iVar1 = lv_list_get_btn_selected((lv_obj_t *)(*charge_setting_list_slot_0800d4b0));
-  if ((*active_screen_id_ptr_0800d4b4 == '\x03') && (*key_action_ptr_0800d4b8 != '\0')) {
-    if (*cutoff_warning_dialog_slot_0800d4bc == 0) {
-      switch(*key_action_ptr_0800d4b8) {
-      case '\x02':
-        lvgl_key = 0x12;
-        if (*charge_setting_roller_open_ptr_0800d4c0 == '\0') {
-          (**(code **)(*charge_setting_key_target_slot_0800d4c4 + 0x1c))(*charge_setting_key_target_slot_0800d4c4,0x11,&lvgl_key);
-          if (((charge_setting_row_slots_0800d4c8[10] == iVar1) && (charge_setting_row_slots_0800d4c8[10] == *charge_setting_previous_selection_slot_0800d4cc)) &&
-             (*charge_setting_key_target_slot_0800d4c4 == *charge_setting_list_slot_0800d4b0)) {
-            lv_list_set_btn_selected((lv_obj_t *)(*charge_setting_list_slot_0800d4b0),*charge_setting_row_slots_0800d4c8);
-          }
-          refresh_charge_setting_menu_highlight();
-        }
-        else {
-          (**(code **)(*charge_setting_key_target_slot_0800d4c4 + 0x1c))(*charge_setting_key_target_slot_0800d4c4,0x11,&lvgl_key);
-        }
-        break;
-      case '\x03':
-        lvgl_key = 0x11;
-        if (*charge_setting_navigation_latched_ptr_0800d4d8 == '\0') {
-          *charge_setting_previous_selection_slot_0800d4cc = iVar1;
-          *charge_setting_navigation_latched_ptr_0800d4d8 = '\x01';
-        }
-        if (*charge_setting_roller_open_ptr_0800d4c0 == '\0') {
-          (**(code **)(*charge_setting_key_target_slot_0800d4c4 + 0x1c))(*charge_setting_key_target_slot_0800d4c4,0x11,&lvgl_key);
-          if (((*charge_setting_row_slots_0800d4c8 == iVar1) && (*charge_setting_row_slots_0800d4c8 == *charge_setting_previous_selection_slot_0800d4cc)) &&
-             (*charge_setting_key_target_slot_0800d4c4 == *charge_setting_list_slot_0800d4b0)) {
-            lv_list_set_btn_selected((lv_obj_t *)(*charge_setting_list_slot_0800d4b0),charge_setting_row_slots_0800d4c8[10]);
-          }
-          refresh_charge_setting_menu_highlight();
-        }
-        else {
-          (**(code **)(*charge_setting_key_target_slot_0800d4c4 + 0x1c))(*charge_setting_key_target_slot_0800d4c4,0x11,&lvgl_key);
-        }
-        break;
-      case '\x04':
-        lv_event_send(*charge_setting_key_target_slot_0800d4c4,0);
-        *charge_setting_navigation_latched_ptr_0800d4d8 = '\0';
-        break;
-      case '\x05':
-        /* This hold adds 500 mA in both current editors. Editor 7 also
-         * writes the charge-current array in the Thumb code. */
-        if (*charge_setting_roller_open_ptr_0800d4c0 == '\x01') {
-          *keypad_hold_rearm_request_ptr_0800d4d0 = 1;
-          if (*charge_setting_open_editor_id_ptr_0800d4d4 == '\x06') {
-            iVar1 = battery_task_settings_addr_0800d4ac + 0x1e;
-            *(short *)(iVar1 + chemistry_index * 2) = *(short *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) + 500;
-            if (10000 < *(ushort *)(iVar1 + chemistry_index * 2)) {
-              *(undefined2 *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) = 10000;
-            }
-            lv_roller_set_selected((lv_obj_t *)(*charge_setting_key_target_slot_0800d4c4),*(ushort *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) / 100,0);
-          }
-          else if (*charge_setting_open_editor_id_ptr_0800d4d4 == '\a') {
-            iVar1 = battery_task_settings_addr_0800d4ac + 0x1e;
-            *(short *)(iVar1 + chemistry_index * 2) = *(short *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) + 500;
-            if (10000 < *(ushort *)(iVar1 + chemistry_index * 2)) {
-              *(undefined2 *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) = 10000;
-            }
-            lv_roller_set_selected((lv_obj_t *)(*charge_setting_key_target_slot_0800d4c4),*(ushort *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) / 100,0);
-          }
-          else {
-            lvgl_key = 0x12;
-            (**(code **)(*charge_setting_key_target_slot_0800d4c4 + 0x1c))(*charge_setting_key_target_slot_0800d4c4,0x11,&lvgl_key);
-          }
-        }
-        break;
-      case '\x06':
-        /* This hold subtracts 500 mA from the current array for the open editor. */
-        if (*charge_setting_roller_open_ptr_0800d4c0 == '\x01') {
-          *keypad_hold_rearm_request_ptr_0800d4d0 = 1;
-          if (*charge_setting_open_editor_id_ptr_0800d4d4 == '\x06') {
-            if (*(ushort *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) < 0x1f5) {
-              *(undefined2 *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) = 0;
-            }
-            else {
-              *(short *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) =
-                   *(short *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) + -500;
-            }
-            lv_roller_set_selected((lv_obj_t *)(*charge_setting_key_target_slot_0800d4c4),*(ushort *)(battery_task_settings_addr_0800d4ac + 0x1e + chemistry_index * 2) / 100,0);
-          }
-          else if (*charge_setting_open_editor_id_ptr_0800d4d4 == '\a') {
-            if (*(ushort *)(battery_task_settings_addr_0800d4ac + 0x2c + chemistry_index * 2) < 0x1f5) {
-              *(undefined2 *)(battery_task_settings_addr_0800d4ac + 0x2c + chemistry_index * 2) = 0;
-            }
-            else {
-              *(short *)(battery_task_settings_addr_0800d4ac + 0x2c + chemistry_index * 2) =
-                   *(short *)(battery_task_settings_addr_0800d4ac + 0x2c + chemistry_index * 2) + -500;
-            }
-            lv_roller_set_selected((lv_obj_t *)(*charge_setting_key_target_slot_0800d4c4),*(ushort *)(battery_task_settings_addr_0800d4ac + 0x2c + chemistry_index * 2) / 100,0);
-          }
-          else {
-            lvgl_key = 0x11;
-            (**(code **)(*charge_setting_key_target_slot_0800d4c4 + 0x1c))(*charge_setting_key_target_slot_0800d4c4,0x11,&lvgl_key);
-          }
-        }
-        break;
-      case '\a':
-        if (*charge_setting_roller_open_ptr_0800d4c0 == '\0') {
-          leave_charge_setting_screen();
-        }
+  if (active_screen_id != B6NEO_SCREEN_CHARGE_SETTING || keypad_action == B6NEO_KEY_NONE) {
+    return;
+  }
+
+  if (focus->cutoff_warning != NULL) {
+    lv_obj_del(focus->cutoff_warning);
+    focus->cutoff_warning = NULL;
+    return;
+  }
+
+  switch (keypad_action) {
+  case B6NEO_KEY_PC14_TAP:
+    control_key = LV_KEY_DOWN;
+    if (focus->roller_open == 0) {
+      lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
+      if (selected_row == back_row && charge_setting_navigation.previous_selection == back_row && focus->key_target == list) {
+        lv_list_set_btn_selected(list, first_row);
       }
-      if ((*key_action_ptr_0800d4b8 == '\x03') || (*key_action_ptr_0800d4b8 == '\x02')) {
-        realign_charge_setting_row_labels(*charge_setting_screen_slot_0800d4dc);
-      }
-      iVar1 = lv_list_get_btn_selected((lv_obj_t *)(*charge_setting_list_slot_0800d4b0));
-      *charge_setting_previous_selection_slot_0800d4cc = iVar1;
+      refresh_charge_setting_menu_highlight();
     }
     else {
-      lv_obj_del((lv_obj_t *)(*cutoff_warning_dialog_slot_0800d4bc));
-      *cutoff_warning_dialog_slot_0800d4bc = 0;
+      lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
     }
+    break;
+  case B6NEO_KEY_PA10_TAP:
+    control_key = LV_KEY_UP;
+    if (charge_setting_navigation.selection_seeded == 0) {
+      charge_setting_navigation.previous_selection = selected_row;
+      charge_setting_navigation.selection_seeded = 1;
+    }
+    if (focus->roller_open == 0) {
+      lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
+      if (selected_row == first_row && charge_setting_navigation.previous_selection == first_row && focus->key_target == list) {
+        lv_list_set_btn_selected(list, back_row);
+      }
+      refresh_charge_setting_menu_highlight();
+    }
+    else {
+      lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
+    }
+    break;
+  case B6NEO_KEY_PC15_TAP:
+    lv_event_send(focus->key_target, LV_EVENT_PRESSED, NULL);
+    charge_setting_navigation.selection_seeded = 0;
+    break;
+  case B6NEO_KEY_PC14_HOLD:
+    if (focus->roller_open == 1) {
+      keypad_hold_rearm_request = 1;
+      if (focus->editor_id == CHARGE_SETTING_EDITOR_CHARGE_CURRENT ||
+          focus->editor_id == CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT) {
+        /* The stock increment writes the charge-current array for both editors. */
+        uint16_t *current_ma = &settings->fields.charge_current_by_chemistry_ma[chemistry];
+        *current_ma += CHARGE_SETTING_CURRENT_HOLD_STEP_MA;
+        if (*current_ma > CHARGE_SETTING_CURRENT_HOLD_MAX_MA) {
+          *current_ma = CHARGE_SETTING_CURRENT_HOLD_MAX_MA;
+        }
+        lv_roller_set_selected(focus->key_target, *current_ma / CHARGE_SETTING_CURRENT_ROLLER_STEP_MA, LV_ANIM_OFF);
+      }
+      else {
+        control_key = LV_KEY_DOWN;
+        lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
+      }
+    }
+    break;
+  case B6NEO_KEY_PA10_HOLD:
+    if (focus->roller_open == 1) {
+      keypad_hold_rearm_request = 1;
+      uint16_t *current_ma = NULL;
+      if (focus->editor_id == CHARGE_SETTING_EDITOR_CHARGE_CURRENT) {
+        current_ma = &settings->fields.charge_current_by_chemistry_ma[chemistry];
+      }
+      else if (focus->editor_id == CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT) {
+        current_ma = &settings->fields.discharge_current_by_chemistry_ma[chemistry];
+      }
+      if (current_ma != NULL) {
+        *current_ma = *current_ma <= CHARGE_SETTING_CURRENT_HOLD_STEP_MA ?
+            0 : *current_ma - CHARGE_SETTING_CURRENT_HOLD_STEP_MA;
+        lv_roller_set_selected(focus->key_target, *current_ma / CHARGE_SETTING_CURRENT_ROLLER_STEP_MA, LV_ANIM_OFF);
+      }
+      else {
+        control_key = LV_KEY_UP;
+        lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
+      }
+    }
+    break;
+  case B6NEO_KEY_PC15_HOLD:
+    if (focus->roller_open == 0) {
+      leave_charge_setting_screen();
+    }
+    break;
+  default:
+    break;
   }
-  return;
+
+  if (keypad_action == B6NEO_KEY_PC14_TAP || keypad_action == B6NEO_KEY_PA10_TAP) {
+    realign_charge_setting_row_labels();
+  }
+  charge_setting_navigation.previous_selection = lv_list_get_btn_selected(stock_charge_setting_widgets->list);
 }
 
-void charge_start_fault_event_cb(lv_obj_t *param_1,int param_2)
+void charge_start_fault_event_cb(lv_obj_t *message_box, lv_event_t event)
 
 {
-  if ((param_1 == *DAT_0800da40) && (param_2 == 0)) {
-    lv_mbox_start_auto_close(param_1,0);
-    *DAT_0800da48 = *DAT_0800da44;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_0800da4c = 0;
-    *DAT_0800da50 = 0;
-    if (*DAT_0800da54 == '\0') {
-      if (*DAT_0800da58 != '\0') {
-        *DAT_0800da58 = '\0';
+  if ((message_box == stock_charge_setting_widgets->start_fault_dialog) && (event == LV_EVENT_PRESSED)) {
+    lv_mbox_start_auto_close(message_box,0);
+    stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+    lv_obj_set_event_cb(message_box, NULL);
+    lv_obj_del(message_box);
+    stock_charge_setting_widgets->roller_open = 0;
+    stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
+    if (stock_charger_input_status->fault_code == CHARGER_FAULT_NONE) {
+      if (stock_charger_control->fault_code != CHARGER_FAULT_NONE) {
+        stock_charger_control->fault_code = CHARGER_FAULT_NONE;
       }
     }
     else {
-      *DAT_0800da54 = '\0';
+      stock_charger_input_status->fault_code = CHARGER_FAULT_NONE;
     }
   }
   return;
 }
 
 /* 0x0800FC00 - Load the chemistry/task preset. Condition shows volts or a negative delta-peak threshold in mV. */
-void load_condition_preset_and_update_label(int param_1)
-
+void load_condition_preset_and_update_label(int update_label)
 {
-  int iVar1;
-  int iVar2;
-  uint uVar3;
+  primary_settings_record_t *settings = &STOCK_PRIMARY_SETTINGS;
+  battery_chemistry_t chemistry = settings->fields.task.chemistry;
+  const uint8_t task_mode = settings->fields.task.task_mode;
+  const battery_condition_direction_t direction = is_battery_discharge_task_selected()
+      ? BATTERY_CONDITION_DISCHARGE : BATTERY_CONDITION_CHARGE;
 
-  uVar3 = (uint)*(byte *)(DAT_0800fe48 + 2);
-  iVar1 = is_battery_discharge_task_selected();
-  if (6 < uVar3) {
-    uVar3 = 0;
+  if (chemistry > BATTERY_CHEMISTRY_LEAD_ACID) {
+    chemistry = BATTERY_CHEMISTRY_LIPO;
   }
-  if (iVar1 == 1) {
-    *(undefined2 *)(DAT_0800fe48 + uVar3 * 4 + 0x4c) =
-         *(undefined2 *)
-          (DAT_0800fe4c + uVar3 * 10 + (uint)*(byte *)(DAT_0800fe48 + uVar3 * 2 + 0x67) * 2);
+
+  uint16_t *condition_mv = &settings->fields.condition_mv_by_chemistry[chemistry][direction];
+  uint8_t preset = settings->fields.condition_preset_index_by_chemistry[chemistry][direction];
+  uint8_t default_preset = default_primary_settings.fields.condition_preset_index_by_chemistry[chemistry][direction];
+
+  if (direction == BATTERY_CONDITION_DISCHARGE) {
+    const uint16_t *presets_mv = discharge_condition_presets_mv[chemistry];
+    if (preset >= sizeof(discharge_condition_presets_mv[0]) / sizeof(presets_mv[0])) {
+      preset = default_preset;
+    }
+    *condition_mv = presets_mv[preset];
+    if (chemistry <= BATTERY_CHEMISTRY_LIHV && *condition_mv > presets_mv[4]) {
+      *condition_mv = presets_mv[3];
+    }
+    else if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID && *condition_mv > presets_mv[2]) {
+      *condition_mv = presets_mv[1];
+    }
   }
-  else if ((uVar3 < 4) && (*(char *)(DAT_0800fe48 + 0xb) == '\x02')) {
-    *(undefined2 *)(DAT_0800fe48 + 0x4a + uVar3 * 4 + iVar1 * 2) =
-         *(undefined2 *)(DAT_0800fe48 + 0x7e + uVar3 * 2);
+  else if (chemistry <= BATTERY_CHEMISTRY_LIHV && task_mode == LITHIUM_TASK_STORAGE) {
+    *condition_mv = settings->fields.lithium_storage_voltage_mv[chemistry];
   }
   else {
-    *(undefined2 *)(DAT_0800fe48 + 0x4a + uVar3 * 4 + iVar1 * 2) =
-         *(undefined2 *)
-          (DAT_0800fe50 + uVar3 * 0x5c +
-          (uint)*(byte *)(DAT_0800fe48 + 0x66 + uVar3 * 2 + iVar1) * 2);
-    if (uVar3 == 6) {
-      *(undefined2 *)(DAT_0800fe48 + 0x62 + iVar1 * 2) =
-           *(undefined2 *)
-            (DAT_0800fe50 + 0x228 +
-            (uint)*(byte *)(DAT_0800fe48 + 0x86 + (uint)*(byte *)(DAT_0800fe48 + 0xb)) * 2);
+    static const uint8_t last_lithium_charge_preset[] = {10, 20, 12, 25};
+    const uint16_t *presets_mv = charge_condition_presets_mv[chemistry];
+    if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID && task_mode < LEAD_ACID_TASK_DISCHARGE) {
+      preset = settings->fields.lead_acid_charge_preset_index[task_mode];
+      default_preset = default_primary_settings.fields.lead_acid_charge_preset_index[task_mode];
+    }
+    if (preset >= sizeof(charge_condition_presets_mv[0]) / sizeof(presets_mv[0])) {
+      preset = default_preset;
+    }
+    *condition_mv = presets_mv[preset];
+    if (chemistry <= BATTERY_CHEMISTRY_LIHV && *condition_mv > presets_mv[last_lithium_charge_preset[chemistry]]) {
+      *condition_mv = presets_mv[2];
+    }
+    else if ((chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD) &&
+             *condition_mv > presets_mv[9]) {
+      *condition_mv = presets_mv[3];
     }
   }
-  if (iVar1 == 1) {
-    if (uVar3 < 4) {
-      if (*(ushort *)(DAT_0800fe4c + uVar3 * 10 + 8) < *(ushort *)(DAT_0800fe48 + uVar3 * 4 + 0x4c))
-      {
-        *(undefined2 *)(DAT_0800fe48 + uVar3 * 4 + 0x4c) =
-             *(undefined2 *)(DAT_0800fe4c + uVar3 * 10 + 6);
-      }
-    }
-    else if ((uVar3 == 6) && (*(ushort *)(DAT_0800fe4c + 0x40) < *(ushort *)(DAT_0800fe48 + 100))) {
-      *(undefined2 *)(DAT_0800fe48 + 100) = *(undefined2 *)(DAT_0800fe4c + 0x3e);
-    }
-  }
-  else if (uVar3 < 4) {
-    if (*(char *)(DAT_0800fe48 + 0xb) != '\x02') {
-      if (uVar3 == 0) {
-        iVar2 = 10;
-      }
-      else if (uVar3 == 1) {
-        iVar2 = 0x14;
-      }
-      else if (uVar3 == 2) {
-        iVar2 = 0xc;
-      }
-      else {
-        iVar2 = 0x19;
-      }
-      if (*(ushort *)(DAT_0800fe50 + uVar3 * 0x5c + iVar2 * 2) <
-          *(ushort *)(DAT_0800fe48 + 0x4a + uVar3 * 4 + iVar1 * 2)) {
-        *(undefined2 *)(DAT_0800fe48 + 0x4a + uVar3 * 4 + iVar1 * 2) =
-             *(undefined2 *)(DAT_0800fe50 + uVar3 * 0x5c + 4);
-      }
-    }
-  }
-  else if ((uVar3 < 6) &&
-          (*(ushort *)(DAT_0800fe50 + uVar3 * 0x5c + 0x12) <
-           *(ushort *)(DAT_0800fe48 + 0x4a + uVar3 * 4 + iVar1 * 2))) {
-    *(undefined2 *)(DAT_0800fe48 + 0x4a + uVar3 * 4 + iVar1 * 2) =
-         *(undefined2 *)(DAT_0800fe50 + uVar3 * 0x5c + 6);
-  }
+
   update_condition_preset_label_color();
-  lv_obj_set_style_wrapper_4((lv_obj_t *)(*condition_value_label_slot_0800fe58),0,DAT_0800fe54);
-  if (param_1 != 0) {
-    iVar2 = is_nickel_chemistry_selected();
-    if ((iVar2 == 0) || (iVar1 != 0)) {
-      lv_label_set_text_fmt((lv_obj_t *)(*condition_value_label_slot_0800fe58),s__d__02dV_0800fe64,
-                   *(ushort *)(DAT_0800fe48 + 0x4a + uVar3 * 4 + iVar1 * 2) / 1000,
-                   ((uint)*(ushort *)(DAT_0800fe48 + 0x4a + uVar3 * 4 + iVar1 * 2) % 1000) / 10);
+  apply_condition_preset_label_style(stock_charge_setting_widgets->condition_label);
+  if (update_label) {
+    if (!is_nickel_chemistry_selected() || direction == BATTERY_CONDITION_DISCHARGE) {
+      lv_label_set_text_fmt(stock_charge_setting_widgets->condition_label, "%d.%02dV",
+                            *condition_mv / 1000, (*condition_mv % 1000) / 10);
     }
     else {
-      lv_label_set_text_fmt((lv_obj_t *)(*condition_value_label_slot_0800fe58),&DAT_0800fe5c,*(undefined2 *)(DAT_0800fe48 + 0x4a + uVar3 * 4));
+      lv_label_set_text_fmt(stock_charge_setting_widgets->condition_label, "-%d\xCE\x94mV", *condition_mv);
     }
   }
-  return;
 }
 
 /* 0x0801230C - Dispatch keypad actions for the DC Power screen. */
 void handle_dc_power_menu_input(void)
 
 {
-  int iVar1;
-  int iVar2;
-  undefined4 uVar3;
-  undefined4 in_r3;
-  undefined4 local_18;
+  dc_power_widgets_t *const menu = stock_dc_power_widgets;
+  primary_settings_record_t *const settings = &STOCK_PRIMARY_SETTINGS;
+  lv_obj_t *const selected_row = lv_list_get_btn_selected(menu->list);
+  uint8_t control_key;
 
-  local_18 = in_r3;
-  iVar2 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_080126f0));
-  iVar1 = DAT_08012704;
-  if ((*DAT_080126f4 == '\v') && (*DAT_080126f8 != '\0')) {
-    if (*dc_power_warning_dialog_slot_080126fc == 0) {
-      switch(*DAT_080126f8) {
-      case '\x02':
-        if ((*DAT_08012708 == '\x01') && (*DAT_0801270c == '\x01')) {
-          *(short *)(DAT_08012704 + 0x46) = *(short *)(DAT_08012704 + 0x46) + 100;
-          if (*DAT_08012710 < (uint)*(ushort *)(iVar1 + 0x46)) {
-            *(short *)(DAT_08012704 + 0x46) = (short)*DAT_08012710;
+  if ((active_screen_id == B6NEO_SCREEN_DC_POWER) && (keypad_action != B6NEO_KEY_NONE)) {
+    if (menu->battery_warning_dialog == NULL) {
+      switch (keypad_action) {
+      case B6NEO_KEY_PC14_TAP:
+        if ((menu->editor_id == DC_POWER_EDITOR_VOLTAGE) && (menu->roller_open == 1)) {
+          settings->fields.dc_output_voltage_mv = settings->fields.dc_output_voltage_mv + 100;
+          if (STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV < (uint)settings->fields.dc_output_voltage_mv) {
+            settings->fields.dc_output_voltage_mv = (uint16_t)STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV;
           }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_08012714),(int)(*(ushort *)(DAT_08012704 + 0x46) - 5000) / 100 & 0xffff,0
+          lv_roller_set_selected(menu->key_target,(int)(settings->fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,0
                       );
         }
-        else if ((*DAT_08012708 == '\x02') && (*DAT_0801270c == '\x01')) {
-          *(short *)(DAT_08012704 + 0x78) = *(short *)(DAT_08012704 + 0x78) + 100;
-          if (*DAT_08012718 < (uint)*(ushort *)(iVar1 + 0x78)) {
-            *(short *)(DAT_08012704 + 0x78) = (short)*DAT_08012718;
+        else if ((menu->editor_id == DC_POWER_EDITOR_CURRENT) && (menu->roller_open == 1)) {
+          settings->fields.dc_output_current_ma = settings->fields.dc_output_current_ma + 100;
+          if (STOCK_DC_OUTPUT_CURRENT_LIMIT_MA < (uint)settings->fields.dc_output_current_ma) {
+            settings->fields.dc_output_current_ma = (uint16_t)STOCK_DC_OUTPUT_CURRENT_LIMIT_MA;
           }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_08012714),(int)(*(ushort *)(DAT_08012704 + 0x78) - 1000) / 100 & 0xffff,0
+          lv_roller_set_selected(menu->key_target,(int)(settings->fields.dc_output_current_ma - 1000) / 100 & 0xffff,0
                       );
         }
         else {
-          local_18 = 0x12;
-          (**(code **)(*DAT_08012714 + 0x1c))(*DAT_08012714,0x11,&local_18);
-          if ((((*DAT_0801270c == '\0') && (DAT_0801271c[3] == iVar2)) &&
-              (DAT_0801271c[3] == *DAT_08012720)) && (*DAT_08012714 == *DAT_080126f0)) {
-            lv_list_set_btn_selected((lv_obj_t *)(*DAT_080126f0),*DAT_0801271c);
+          control_key = LV_KEY_DOWN;
+          lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+          if ((((menu->roller_open == 0) && (stock_dc_power_rows[3] == selected_row)) &&
+              (stock_dc_power_rows[3] == menu->previous_selection)) && (menu->key_target == menu->list)) {
+            lv_list_set_btn_selected(menu->list,stock_dc_power_rows[0]);
           }
         }
         break;
-      case '\x03':
-        if (*DAT_08012724 == '\0') {
-          *DAT_08012720 = iVar2;
-          *DAT_08012724 = '\x01';
+      case B6NEO_KEY_PA10_TAP:
+        if (menu->selection_seeded == 0) {
+          menu->previous_selection = selected_row;
+          menu->selection_seeded = 1;
         }
-        iVar1 = DAT_08012704;
-        if ((*DAT_08012708 == '\x01') && (*DAT_0801270c == '\x01')) {
-          *(short *)(DAT_08012704 + 0x46) = *(short *)(DAT_08012704 + 0x46) + -100;
-          if (*(ushort *)(iVar1 + 0x46) < 5000) {
-            *(undefined2 *)(DAT_08012704 + 0x46) = 5000;
+        if ((menu->editor_id == DC_POWER_EDITOR_VOLTAGE) && (menu->roller_open == 1)) {
+          settings->fields.dc_output_voltage_mv = settings->fields.dc_output_voltage_mv + -100;
+          if (settings->fields.dc_output_voltage_mv < 5000) {
+            settings->fields.dc_output_voltage_mv = 5000;
           }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_08012714),(int)(*(ushort *)(DAT_08012704 + 0x46) - 5000) / 100 & 0xffff,0
+          lv_roller_set_selected(menu->key_target,(int)(settings->fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,0
                       );
         }
-        else if ((*DAT_08012708 == '\x02') && (*DAT_0801270c == '\x01')) {
-          *(short *)(DAT_08012704 + 0x78) = *(short *)(DAT_08012704 + 0x78) + -100;
-          if (*(ushort *)(iVar1 + 0x78) < 1000) {
-            *(undefined2 *)(iVar1 + 0x78) = 1000;
+        else if ((menu->editor_id == DC_POWER_EDITOR_CURRENT) && (menu->roller_open == 1)) {
+          settings->fields.dc_output_current_ma = settings->fields.dc_output_current_ma + -100;
+          if (settings->fields.dc_output_current_ma < 1000) {
+            settings->fields.dc_output_current_ma = 1000;
           }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_08012714),(int)(*(ushort *)(DAT_08012704 + 0x78) - 1000) / 100 & 0xffff,0
+          lv_roller_set_selected(menu->key_target,(int)(settings->fields.dc_output_current_ma - 1000) / 100 & 0xffff,0
                       );
         }
         else {
-          local_18 = 0x11;
-          (**(code **)(*DAT_08012714 + 0x1c))(*DAT_08012714,0x11,&local_18);
-          if ((((*DAT_0801270c == '\0') && (*DAT_0801271c == iVar2)) &&
-              (*DAT_0801271c == *DAT_08012720)) && (*DAT_08012714 == *DAT_080126f0)) {
-            lv_list_set_btn_selected((lv_obj_t *)(*DAT_080126f0),DAT_0801271c[3]);
+          control_key = LV_KEY_UP;
+          lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+          if ((((menu->roller_open == 0) && (stock_dc_power_rows[0] == selected_row)) &&
+              (stock_dc_power_rows[0] == menu->previous_selection)) && (menu->key_target == menu->list)) {
+            lv_list_set_btn_selected(menu->list,stock_dc_power_rows[3]);
           }
         }
         break;
-      case '\x04':
-        if (*DAT_08012708 == '\n') {
-          lv_event_send(*DAT_08012714,0);
+      case B6NEO_KEY_PC15_TAP:
+        if (menu->editor_id == DC_POWER_EDITOR_OUTPUT_VALIDATION) {
+          lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
         }
         else {
-          lv_event_send(*DAT_08012714,0);
-          *DAT_08012724 = '\0';
+          lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
+          menu->selection_seeded = 0;
         }
         break;
-      case '\x05':
-        if ((*DAT_08012708 == '\x01') && (*DAT_0801270c == '\x01')) {
-          *(short *)(DAT_08012704 + 0x46) = *(short *)(DAT_08012704 + 0x46) + 500;
-          if (*DAT_08012710 < (uint)*(ushort *)(iVar1 + 0x46)) {
-            *(short *)(DAT_08012704 + 0x46) = (short)*DAT_08012710;
+      case B6NEO_KEY_PC14_HOLD:
+        if ((menu->editor_id == DC_POWER_EDITOR_VOLTAGE) && (menu->roller_open == 1)) {
+          settings->fields.dc_output_voltage_mv = settings->fields.dc_output_voltage_mv + 500;
+          if (STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV < (uint)settings->fields.dc_output_voltage_mv) {
+            settings->fields.dc_output_voltage_mv = (uint16_t)STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV;
           }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_08012714),(int)(*(ushort *)(DAT_08012704 + 0x46) - 5000) / 100 & 0xffff,0
+          lv_roller_set_selected(menu->key_target,(int)(settings->fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,0
                       );
-          *keypad_hold_rearm_request_ptr_08012728 = 1;
+          keypad_hold_rearm_request = 1;
         }
-        else if ((*DAT_08012708 == '\x02') && (*DAT_0801270c == '\x01')) {
-          *(short *)(DAT_08012704 + 0x78) = *(short *)(DAT_08012704 + 0x78) + 500;
-          if (*DAT_08012718 < (uint)*(ushort *)(iVar1 + 0x78)) {
-            *(short *)(DAT_08012704 + 0x78) = (short)*DAT_08012718;
+        else if ((menu->editor_id == DC_POWER_EDITOR_CURRENT) && (menu->roller_open == 1)) {
+          settings->fields.dc_output_current_ma = settings->fields.dc_output_current_ma + 500;
+          if (STOCK_DC_OUTPUT_CURRENT_LIMIT_MA < (uint)settings->fields.dc_output_current_ma) {
+            settings->fields.dc_output_current_ma = (uint16_t)STOCK_DC_OUTPUT_CURRENT_LIMIT_MA;
           }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_08012714),(int)(*(ushort *)(DAT_08012704 + 0x78) - 1000) / 100 & 0xffff,0
+          lv_roller_set_selected(menu->key_target,(int)(settings->fields.dc_output_current_ma - 1000) / 100 & 0xffff,0
                       );
-          *keypad_hold_rearm_request_ptr_08012728 = 1;
+          keypad_hold_rearm_request = 1;
         }
         break;
-      case '\x06':
-        if ((*DAT_08012708 == '\x01') && (*DAT_0801270c == '\x01')) {
-          if (*(ushort *)(DAT_08012704 + 0x46) < 0x157d) {
-            *(undefined2 *)(DAT_08012704 + 0x46) = 5000;
+      case B6NEO_KEY_PA10_HOLD:
+        if ((menu->editor_id == DC_POWER_EDITOR_VOLTAGE) && (menu->roller_open == 1)) {
+          if (settings->fields.dc_output_voltage_mv <= 5500) {
+            settings->fields.dc_output_voltage_mv = 5000;
           }
           else {
-            *(short *)(DAT_08012704 + 0x46) = *(short *)(DAT_08012704 + 0x46) + -500;
+            settings->fields.dc_output_voltage_mv = settings->fields.dc_output_voltage_mv + -500;
           }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_08012714),(int)(*(ushort *)(DAT_08012704 + 0x46) - 5000) / 100 & 0xffff,0
+          lv_roller_set_selected(menu->key_target,(int)(settings->fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,0
                       );
-          *keypad_hold_rearm_request_ptr_08012728 = 1;
+          keypad_hold_rearm_request = 1;
         }
-        else if ((*DAT_080127a0 == '\x02') && (*DAT_080127a4 == '\x01')) {
-          if (*(ushort *)(DAT_080127a8 + 0x78) < 0x5dd) {
-            *(undefined2 *)(DAT_080127a8 + 0x78) = 1000;
+        else if ((menu->editor_id == DC_POWER_EDITOR_CURRENT) && (menu->roller_open == 1)) {
+          if (settings->fields.dc_output_current_ma <= 1500) {
+            settings->fields.dc_output_current_ma = 1000;
           }
           else {
-            *(short *)(DAT_080127a8 + 0x78) = *(short *)(DAT_080127a8 + 0x78) + -500;
+            settings->fields.dc_output_current_ma = settings->fields.dc_output_current_ma + -500;
           }
-          lv_roller_set_selected((lv_obj_t *)(*DAT_080127ac),(int)(*(ushort *)(DAT_080127a8 + 0x78) - 1000) / 100 & 0xffff,0
+          lv_roller_set_selected(menu->key_target,(int)(settings->fields.dc_output_current_ma - 1000) / 100 & 0xffff,0
                       );
-          *keypad_hold_rearm_request_ptr_080127b0 = 1;
+          keypad_hold_rearm_request = 1;
         }
         break;
-      case '\a':
-        if (*DAT_08012708 == '\n') {
-          lv_event_send(*DAT_08012714,0);
+      case B6NEO_KEY_PC15_HOLD:
+        if (menu->editor_id == DC_POWER_EDITOR_OUTPUT_VALIDATION) {
+          lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
         }
-        else if (*DAT_0801270c == '\0') {
+        else if (menu->roller_open == 0) {
           leave_dc_power_screen();
         }
+        break;
+      default:
+        break;
       }
-      uVar3 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_080127b4));
-      *DAT_080127b8 = uVar3;
+      menu->previous_selection = lv_list_get_btn_selected(menu->list);
     }
-    else if ((*DAT_080126f8 == '\x04') || (*DAT_080126f8 == '\a')) {
-      lv_obj_del((lv_obj_t *)(*dc_power_warning_dialog_slot_080126fc));
-      *dc_power_warning_dialog_slot_080126fc = 0;
-      if (*(char *)(DAT_08012700 + 4) == '\0') {
-        *(undefined2 *)(DAT_08012704 + 0x48) = 1000;
+    else if ((keypad_action == B6NEO_KEY_PC15_TAP) || (keypad_action == B6NEO_KEY_PC15_HOLD)) {
+      lv_obj_del(menu->battery_warning_dialog);
+      menu->battery_warning_dialog = NULL;
+      if (stock_charger_runtime->output_mode == CHARGER_OUTPUT_IDLE) {
+        settings->fields.reset_current_ma = 1000;
         request_dc_power_start(1);
       }
     }
@@ -1086,342 +1213,322 @@ void handle_dc_power_menu_input(void)
   return;
 }
 
-void charge_setting_menu_event_cb(int param_1,int param_2)
+void charge_setting_menu_event_cb(lv_obj_t *event_target, lv_event_t event)
 
 {
-  byte bVar1;
-  undefined4 *puVar2;
-  undefined4 uVar3;
-  int iVar4;
-  uint uVar5;
+  primary_settings_record_t *const settings = &STOCK_PRIMARY_SETTINGS;
+  uint8_t chemistry = settings->fields.task.chemistry;
+  int task_started;
 
-  bVar1 = DAT_0801b5ac[2];
-  if (param_2 < 0x13) {
-    if (param_1 == *DAT_0801b5b0) {
-      uVar3 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_0801b5b0));
-      lv_event_send(uVar3,0);
+  if (event < CHARGE_SETTING_EVENT_ID_LIMIT) {
+    if (event_target == stock_charge_setting_widgets->list) {
+      lv_obj_t *selected_row = lv_list_get_btn_selected(stock_charge_setting_widgets->list);
+      lv_event_send(selected_row, LV_EVENT_PRESSED, NULL);
     }
-    else if (*DAT_0801b5b4 == param_1) {
-      if (*DAT_0801b5ac == '\0') {
-        *DAT_0801b5b8 = 1;
-        open_charge_setting_roller(0);
-        *DAT_0801b5bc = 1;
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_BATTERY_TYPE] == event_target) {
+      if (settings->fields.task.active_mode == 0) {
+        stock_charge_setting_widgets->roller_open = 1;
+        open_charge_setting_roller(CHARGE_SETTING_ROW_BATTERY_TYPE);
+        stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_BATTERY_TYPE;
       }
     }
-    else if (DAT_0801b5b4[1] == param_1) {
-      if (*DAT_0801b5ac == '\0') {
-        *DAT_0801b5b8 = 1;
-        open_charge_setting_roller(1);
-        *DAT_0801b5bc = 2;
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_CELL_COUNT] == event_target) {
+      if (settings->fields.task.active_mode == 0) {
+        stock_charge_setting_widgets->roller_open = 1;
+        open_charge_setting_roller(CHARGE_SETTING_ROW_CELL_COUNT);
+        stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_CELL_COUNT;
       }
     }
-    else if (DAT_0801b5b4[2] == param_1) {
-      if (*DAT_0801b5ac == '\0') {
-        *DAT_0801b5b8 = 1;
-        open_charge_setting_roller(2);
-        *DAT_0801b5bc = 3;
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_TASK_MODE] == event_target) {
+      if (settings->fields.task.active_mode == 0) {
+        stock_charge_setting_widgets->roller_open = 1;
+        open_charge_setting_roller(CHARGE_SETTING_ROW_TASK_MODE);
+        stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_TASK_MODE;
       }
     }
-    else if (DAT_0801b5b4[3] == param_1) {
-      if (*DAT_0801b5ac == '\0') {
-        *DAT_0801b5b8 = 1;
-        open_charge_setting_roller(3);
-        *DAT_0801b5bc = 4;
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_CONDITION] == event_target) {
+      if (settings->fields.task.active_mode == 0) {
+        stock_charge_setting_widgets->roller_open = 1;
+        open_charge_setting_roller(CHARGE_SETTING_ROW_CONDITION);
+        stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_CONDITION;
       }
     }
-    else if (DAT_0801b5b4[5] == param_1) {
-      *DAT_0801b5b8 = 1;
-      open_charge_setting_roller(5);
-      *DAT_0801b5bc = 6;
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_CHARGE_CURRENT] == event_target) {
+      stock_charge_setting_widgets->roller_open = 1;
+      open_charge_setting_roller(CHARGE_SETTING_ROW_CHARGE_CURRENT);
+      stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_CHARGE_CURRENT;
     }
-    else if (DAT_0801b5b4[6] == param_1) {
-      *DAT_0801b5b8 = 1;
-      *DAT_0801b5bc = 7;
-      open_charge_setting_roller(6);
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_DISCHARGE_CURRENT] == event_target) {
+      stock_charge_setting_widgets->roller_open = 1;
+      stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT;
+      open_charge_setting_roller(CHARGE_SETTING_ROW_DISCHARGE_CURRENT);
     }
-    else if (DAT_0801b5b4[4] == param_1) {
-      if ((*DAT_0801b5ac == '\0') && (iVar4 = is_nickel_cycle_task_selected(), iVar4 != 0)) {
-        *DAT_0801b5b8 = 1;
-        *DAT_0801b5bc = 5;
-        open_charge_setting_roller(4);
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_CYCLE_COUNT] == event_target) {
+      if ((settings->fields.task.active_mode == 0) && is_nickel_cycle_task_selected()) {
+        stock_charge_setting_widgets->roller_open = 1;
+        stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_CYCLE_COUNT;
+        open_charge_setting_roller(CHARGE_SETTING_ROW_CYCLE_COUNT);
       }
     }
-    else if (DAT_0801b5b4[7] == param_1) {
-      if ((*DAT_0801b5ac == '\0') &&
-         ((iVar4 = is_nickel_cycle_task_selected(), iVar4 != 0 || (iVar4 = is_nickel_repeak_task_selected(), iVar4 != 0)))) {
-        *DAT_0801b5b8 = 1;
-        open_charge_setting_roller(7);
-        *DAT_0801b5bc = 8;
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_CYCLE_DELAY] == event_target) {
+      if ((settings->fields.task.active_mode == 0) &&
+         ((is_nickel_cycle_task_selected() || is_nickel_repeak_task_selected()))) {
+        stock_charge_setting_widgets->roller_open = 1;
+        open_charge_setting_roller(CHARGE_SETTING_ROW_CYCLE_DELAY);
+        stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_CYCLE_DELAY;
       }
     }
-    else if (DAT_0801b5b4[8] == param_1) {
-      if (*DAT_0801b5ac == '\0') {
-        *DAT_0801b5b8 = 1;
-        open_charge_setting_roller(8);
-        *DAT_0801b5bc = 9;
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF] == event_target) {
+      if (settings->fields.task.active_mode == 0) {
+        stock_charge_setting_widgets->roller_open = 1;
+        open_charge_setting_roller(CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF);
+        stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_TEMPERATURE_CUTOFF;
       }
     }
-    else if (DAT_0801b5b4[9] == param_1) {
-      if (*DAT_0801b5ac == '\0') {
-        *DAT_0801b5c0 = 0;
-        *DAT_0801b5c4 = 0;
-        load_battery_task_voltage_target(DAT_0801b5ac,0,0);
-        iVar4 = try_start_battery_task(DAT_0801b5cc,DAT_0801b5c8,DAT_0801b5ac);
-        if ((iVar4 == 0) || (*DAT_0801b5cc != '\0')) {
-          uVar3 = build_charge_start_fault_dialog((lv_obj_t *)(*DAT_0801b5f0));
-          puVar2 = DAT_0801b5f4;
-          *DAT_0801b5f4 = uVar3;
-          lv_mbox_stop_auto_close(*puVar2);
-          *DAT_0801b5f8 = *DAT_0801b5f4;
-          *DAT_0801b5b8 = 1;
-          *DAT_0801b5bc = 10;
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_START] == event_target) {
+      if (settings->fields.task.active_mode == 0) {
+        STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
+        STOCK_LITHIUM_STORAGE_TIMER_STARTED = 0;
+        load_battery_task_voltage_target((uintptr_t)settings, 0, 0, 0);
+        task_started = try_start_battery_task(&stock_charger_control->fault_code, stock_charger_runtime, settings);
+        if ((task_started == 0) || (stock_charger_control->fault_code != 0)) {
+          stock_charge_setting_widgets->start_fault_dialog = build_charge_start_fault_dialog(charge_setting_screen_root);
+          lv_mbox_stop_auto_close(stock_charge_setting_widgets->start_fault_dialog);
+          stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->start_fault_dialog;
+          stock_charge_setting_widgets->roller_open = 1;
+          stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_START_FAULT;
         }
         else {
-          *DAT_0801b5d0 = 0;
-          *DAT_0801b5d4 = 0;
-          *DAT_0801b5d8 = 0;
-          *DAT_0801b5dc = 0;
-          for (uVar5 = 0; uVar5 < 5; uVar5 = uVar5 + 1 & 0xff) {
-            *(undefined2 *)(DAT_0801b5e0 + uVar5 * 2) = 0;
-            *(undefined2 *)(DAT_0801b5e4 + uVar5 * 2) = 0;
-            *(undefined4 *)(DAT_0801b5e8 + uVar5 * 4) = 0;
-            *(undefined4 *)(DAT_0801b5ec + uVar5 * 4) = 0;
-          }
+          reset_battery_task_cycle_history();
           leave_charge_setting_screen();
-          if (*(char *)(DAT_0801b5c8 + 0x4a) == '\x01') {
-            DAT_0801b5ac[bVar1 + 4] = *(char *)(DAT_0801b5c8 + 2);
+          if (stock_charger_runtime->balance_connected == 1) {
+            settings->fields.task.remembered_series_cells[chemistry] = stock_charger_runtime->detected_series_cells;
           }
         }
-        *DAT_0801b5fc = 1;
+        STOCK_SETTINGS_SAVE_PENDING = 1;
       }
     }
-    else if (DAT_0801b5b4[10] == param_1) {
+    else if (stock_charge_setting_rows[CHARGE_SETTING_ROW_BACK] == event_target) {
       leave_charge_setting_screen();
-      *DAT_0801b5c0 = 1;
+      STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 1;
     }
   }
   return;
 }
 
 /* 0x0801B600 - Open the submenu for the activated row or pop the screen stack for Back. */
-void system_settings_menu_event_cb(int event_target,int event_id)
+void system_settings_menu_event_cb(lv_obj_t *event_target, lv_event_t event)
 
 {
-  undefined4 selected_row;
+  lv_obj_t *selected_row;
 
-  /* The keypad sends event 0 to the list. Forward firmware event 0x10
+  /* The keypad sends event 0 to the list. Forward LV_EVENT_REFRESH
    * to the selected button to activate its row. */
-  if (event_target == *system_settings_list_slot_0801b7c0) {
-    selected_row = lv_list_get_btn_selected((lv_obj_t *)(*system_settings_list_slot_0801b7c0));
-    lv_event_send(selected_row,0x10,0);
+  if (event_target == stock_system_setting_widgets->list) {
+    selected_row = lv_list_get_btn_selected(stock_system_setting_widgets->list);
+    lv_event_send(selected_row, LV_EVENT_REFRESH, NULL);
   }
-  else if (*system_settings_row_slots_0801b7c4 == event_target) {
-    if (((event_id == 0x10) && (*primary_settings_mode_byte_ptr_0801b7c8 != '\x01')) && (*(short *)(secondary_settings_ptr_0801b7cc + 0x1a) != 2))
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_DC_INPUT_SOURCE] == event_target) {
+    if (((event == LV_EVENT_REFRESH) && (STOCK_PRIMARY_SETTINGS.fields.task.active_mode != 1)) && (STOCK_SECONDARY_SETTINGS.fields.input_source_status != INPUT_SOURCE_USB_PD))
     {
-      *system_settings_last_opened_row_ptr_0801b7d0 = 0; /* DC Input Source opens screen 0x0F. */
-      *active_screen_id_ptr_0801b7d4 = 0xf;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_DC_INPUT_SOURCE;
+      active_screen_id = B6NEO_SCREEN_DC_INPUT_SOURCE;
+      push_screen_and_request_transition(active_screen_id);
     }
   }
-  else if (system_settings_row_slots_0801b7c4[1] == event_target) {
-    if (event_id == 0x10) {
-      *system_settings_last_opened_row_ptr_0801b7d0 = 1; /* Task Parameters opens screen 0x07. */
-      *active_screen_id_ptr_0801b7d4 = 7;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_TASK_PARAMETERS] == event_target) {
+    if (event == LV_EVENT_REFRESH) {
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_TASK_PARAMETERS;
+      active_screen_id = B6NEO_SCREEN_TASK_PARAMETERS;
+      push_screen_and_request_transition(active_screen_id);
     }
   }
-  else if (system_settings_row_slots_0801b7c4[2] == event_target) {
-    if (event_id == 0x10) {
-      *system_settings_last_opened_row_ptr_0801b7d0 = 2; /* Preference opens screen 0x05. */
-      *active_screen_id_ptr_0801b7d4 = 5;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_PREFERENCE] == event_target) {
+    if (event == LV_EVENT_REFRESH) {
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_PREFERENCE;
+      active_screen_id = B6NEO_SCREEN_SYSTEM_SETTINGS;
+      push_screen_and_request_transition(active_screen_id);
     }
   }
-  else if (system_settings_row_slots_0801b7c4[3] == event_target) {
-    if (event_id == 0x10) {
-      *system_settings_last_opened_row_ptr_0801b7d0 = 3; /* DC Power opens screen 0x0B. */
-      *active_screen_id_ptr_0801b7d4 = 0xb;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_DC_POWER] == event_target) {
+    if (event == LV_EVENT_REFRESH) {
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_DC_POWER;
+      active_screen_id = B6NEO_SCREEN_DC_POWER;
+      push_screen_and_request_transition(active_screen_id);
     }
   }
-  else if (system_settings_row_slots_0801b7c4[4] == event_target) {
-    if ((event_id == 0x10) &&
-       ((*(char *)(DAT_0801b7dc + 4) == '\0' || (*(char *)(DAT_0801b7dc + 4) == '\x05')))) {
-      *system_settings_last_opened_row_ptr_0801b7d0 = 4; /* Battery Meter opens screen 0x0C. */
-      *active_screen_id_ptr_0801b7d4 = 0xc;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_BATTERY_METER] == event_target) {
+    if ((event == LV_EVENT_REFRESH) &&
+       ((stock_charger_runtime->output_mode == CHARGER_OUTPUT_IDLE || stock_charger_runtime->output_mode == CHARGER_OUTPUT_RESISTANCE_TEST))) {
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_BATTERY_METER;
+      active_screen_id = B6NEO_SCREEN_BATTERY_METER;
+      push_screen_and_request_transition(active_screen_id);
     }
   }
-  else if (system_settings_row_slots_0801b7c4[5] == event_target) {
-    if ((event_id == 0x10) && (*primary_settings_mode_byte_ptr_0801b7c8 == '\0')) {
-      *system_settings_last_opened_row_ptr_0801b7d0 = 5; /* Factory Settings opens screen 0x08. */
-      *active_screen_id_ptr_0801b7d4 = 8;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_FACTORY_SETTINGS] == event_target) {
+    if ((event == LV_EVENT_REFRESH) && (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 0)) {
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_FACTORY_SETTINGS;
+      active_screen_id = B6NEO_SCREEN_FACTORY_SETTINGS;
+      push_screen_and_request_transition(active_screen_id);
     }
   }
-  else if (system_settings_row_slots_0801b7c4[6] == event_target) {
-    if (event_id == 0x10) {
-      *active_screen_id_ptr_0801b7d4 = 6;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
-      *system_settings_last_opened_row_ptr_0801b7d0 = 6; /* System Info opens screen 0x06. */
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_SYSTEM_INFO] == event_target) {
+    if (event == LV_EVENT_REFRESH) {
+      active_screen_id = B6NEO_SCREEN_SYSTEM_INFO;
+      push_screen_and_request_transition(active_screen_id);
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_SYSTEM_INFO;
     }
   }
-  else if (system_settings_row_slots_0801b7c4[7] == event_target) {
-    if ((event_id == 0x10) && (*primary_settings_mode_byte_ptr_0801b7c8 == '\0')) {
-      *active_screen_id_ptr_0801b7d4 = 0xd;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
-      *system_settings_last_opened_row_ptr_0801b7d0 = 7; /* System Upgrade opens the first YES/NO prompt on screen 0x0D. */
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_SYSTEM_UPGRADE] == event_target) {
+    if ((event == LV_EVENT_REFRESH) && (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 0)) {
+      active_screen_id = B6NEO_SCREEN_SYSTEM_UPGRADE;
+      push_screen_and_request_transition(active_screen_id);
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_SYSTEM_UPGRADE;
     }
   }
-  else if (system_settings_row_slots_0801b7c4[8] == event_target) {
-    if (event_id == 0x10) {
-      *active_screen_id_ptr_0801b7d4 = 0xe;
-      (**(code **)(screen_manager_ptr_0801b7d8 + 0x18))(*active_screen_id_ptr_0801b7d4);
-      *system_settings_last_opened_row_ptr_0801b7d0 = 8; /* Regulatory opens screen 0x0E. */
+  else if (stock_system_setting_rows[SYSTEM_SETTING_ROW_REGULATORY] == event_target) {
+    if (event == LV_EVENT_REFRESH) {
+      active_screen_id = B6NEO_SCREEN_REGULATORY;
+      push_screen_and_request_transition(active_screen_id);
+      stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_REGULATORY;
     }
   }
-  else if ((system_settings_row_slots_0801b7c4[9] == event_target) && (event_id == 0x10)) {
-    *system_settings_last_opened_row_ptr_0801b7d0 = 9; /* Back pops the screen stack and returns to screen 1 here. */
-    (**(code **)(screen_manager_ptr_0801b7d8 + 0x1c))();
-    *active_screen_id_ptr_0801b7d4 = 1;
-    if (*(char *)(screen_manager_ptr_0801b7d8 + 0xb) != '\x01') {
-      *(undefined1 *)(screen_manager_ptr_0801b7d8 + 0xb) = 1;
+  else if ((stock_system_setting_rows[SYSTEM_SETTING_ROW_BACK] == event_target) && (event == LV_EVENT_REFRESH)) {
+    stock_system_setting_widgets->last_opened_row = SYSTEM_SETTING_ROW_BACK;
+    pop_screen_and_request_transition();
+    active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
+    if (get_requested_screen_id() != B6NEO_SCREEN_MAIN_CHARGER) {
+      set_requested_screen_id(B6NEO_SCREEN_MAIN_CHARGER);
     }
   }
   return;
 }
 
 /* 0x0801B898 - Open a Preference setting editor or return to the System Setting menu. */
-void preference_menu_event_cb(int param_1,int param_2)
+void preference_menu_event_cb(lv_obj_t *event_target, lv_event_t event)
 
 {
-  undefined4 uVar1;
 
-  if (param_2 < 0x13) {
-    if (param_1 == *DAT_0801b968) {
-      uVar1 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_0801b968));
-      lv_event_send(uVar1,0x10,0);
+  if (event < LV_EVENT_DELETE) {
+    if (event_target == stock_preference_widgets->list) {
+      lv_obj_t *selected_row = lv_list_get_btn_selected(stock_preference_widgets->list);
+      lv_event_send(selected_row, LV_EVENT_REFRESH, NULL);
     }
-    else if (*DAT_0801b96c == param_1) {
+    else if (stock_preference_rows[0] == event_target) {
       open_system_settings_roller(0);
-      *DAT_0801b970 = 1;
-      *DAT_0801b974 = 1;
+      stock_preference_widgets->editor_id = PREFERENCE_EDITOR_LANGUAGE;
+      stock_preference_widgets->roller_open = 1;
     }
-    else if (DAT_0801b96c[1] == param_1) {
+    else if (stock_preference_rows[1] == event_target) {
       open_system_settings_roller(1);
-      *DAT_0801b970 = 4;
-      *DAT_0801b974 = 1;
+      stock_preference_widgets->editor_id = PREFERENCE_EDITOR_BRIGHTNESS;
+      stock_preference_widgets->roller_open = 1;
     }
-    else if (DAT_0801b96c[2] == param_1) {
+    else if (stock_preference_rows[2] == event_target) {
       open_system_settings_roller(2);
-      *DAT_0801b970 = 5;
-      *DAT_0801b974 = 1;
+      stock_preference_widgets->editor_id = PREFERENCE_EDITOR_BUZZER_VOLUME;
+      stock_preference_widgets->roller_open = 1;
     }
-    else if (DAT_0801b96c[3] == param_1) {
+    else if (stock_preference_rows[3] == event_target) {
       open_system_settings_roller(3);
-      *DAT_0801b970 = 6;
-      *DAT_0801b974 = 1;
+      stock_preference_widgets->editor_id = PREFERENCE_EDITOR_COMPLETION_SIGNAL;
+      stock_preference_widgets->roller_open = 1;
     }
-    else if (DAT_0801b96c[4] == param_1) {
+    else if (stock_preference_rows[4] == event_target) {
       open_system_settings_roller(4);
-      *DAT_0801b970 = 7;
-      *DAT_0801b974 = 1;
+      stock_preference_widgets->editor_id = PREFERENCE_EDITOR_STARTUP_WARNING;
+      stock_preference_widgets->roller_open = 1;
     }
-    else if ((DAT_0801b96c[5] == param_1) && (param_2 == 0x10)) {
-      (**(code **)(DAT_0801b978 + 0x1c))();
-      *DAT_0801b97c = 4;
-      *DAT_0801b980 = 1;
+    else if ((stock_preference_rows[5] == event_target) && (event == LV_EVENT_REFRESH)) {
+      pop_screen_and_request_transition();
+      active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+      STOCK_SETTINGS_SAVE_PENDING = 1;
     }
   }
   return;
 }
 
 /* 0x0801B984 - Dispatch the Voltage, Current, Start and Back rows. Start opens the battery warning. */
-void dc_power_menu_event_cb(int param_1,int param_2)
+void dc_power_menu_event_cb(lv_obj_t *event_target, lv_event_t event)
 
 {
-  undefined4 uVar1;
-  lv_obj_t *iVar2;
 
-  if (param_2 < 0x13) {
-    if (param_1 == *DAT_0801ba1c) {
-      uVar1 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_0801ba1c));
-      lv_event_send(uVar1,0);
+  if (event < LV_EVENT_DELETE) {
+    if (event_target == stock_dc_power_widgets->list) {
+      lv_obj_t *selected_row = lv_list_get_btn_selected(stock_dc_power_widgets->list);
+      lv_event_send(selected_row, LV_EVENT_PRESSED, NULL);
     }
-    else if (*DAT_0801ba20 == param_1) {
-      if (*(char *)(DAT_0801ba24 + 4) == '\0') {
-        *DAT_0801ba28 = 1;
+    else if (stock_dc_power_rows[0] == event_target) {
+      if (stock_charger_runtime->output_mode == CHARGER_OUTPUT_IDLE) {
+        stock_dc_power_widgets->roller_open = 1;
         open_dc_power_setting_roller(0);
-        *DAT_0801ba2c = 1;
+        stock_dc_power_widgets->editor_id = DC_POWER_EDITOR_VOLTAGE;
       }
     }
-    else if (DAT_0801ba20[1] == param_1) {
-      if (*(char *)(DAT_0801ba24 + 4) == '\0') {
-        *DAT_0801ba28 = 1;
-        open_dc_power_setting_roller();
-        *DAT_0801ba2c = 2;
+    else if (stock_dc_power_rows[1] == event_target) {
+      if (stock_charger_runtime->output_mode == CHARGER_OUTPUT_IDLE) {
+        stock_dc_power_widgets->roller_open = 1;
+        open_dc_power_setting_roller(1);
+        stock_dc_power_widgets->editor_id = DC_POWER_EDITOR_CURRENT;
       }
     }
-    else if (DAT_0801ba20[2] == param_1) {
-      if ((*(char *)(DAT_0801ba24 + 4) == '\0') && (*dc_power_warning_dialog_slot_0801ba30 == 0)) {
-        iVar2 = build_dc_power_battery_warning_dialog((lv_obj_t *)(*dc_power_screen_slot_0801ba34));
-        *dc_power_warning_dialog_slot_0801ba30 = iVar2;
+    else if (stock_dc_power_rows[2] == event_target) {
+      if ((stock_charger_runtime->output_mode == CHARGER_OUTPUT_IDLE) && (stock_dc_power_widgets->battery_warning_dialog == NULL)) {
+        stock_dc_power_widgets->battery_warning_dialog = build_dc_power_battery_warning_dialog(dc_power_screen_root);
       }
     }
-    else if (DAT_0801ba20[3] == param_1) {
+    else if (stock_dc_power_rows[3] == event_target) {
       leave_dc_power_screen();
     }
   }
   return;
 }
 
-void dc_input_source_menu_event_cb(int param_1,int param_2)
+void dc_input_source_menu_event_cb(lv_obj_t *event_target, lv_event_t event)
 
 {
-  int iVar1;
-  undefined4 uVar2;
+  lv_obj_t *selected_row;
 
-  iVar1 = DAT_0801bb44;
-  if (param_2 < 0x13) {
-    if (param_1 == *DAT_0801bb38) {
-      uVar2 = lv_list_get_btn_selected((lv_obj_t *)(*DAT_0801bb38));
-      lv_event_send(uVar2,0);
+  if (event < LV_EVENT_DELETE) {
+    if (event_target == stock_dc_input_widgets->list) {
+      selected_row = lv_list_get_btn_selected(stock_dc_input_widgets->list);
+      lv_event_send(selected_row, LV_EVENT_PRESSED, NULL);
     }
-    else if (*DAT_0801bb3c == param_1) {
-      if (*DAT_0801bb40 == '\0') {
-        open_dc_input_source_setting_popup();
+    else if (stock_dc_input_rows[0] == event_target) {
+      if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 0) {
+        open_dc_input_source_setting_popup(0);
       }
     }
-    else if (DAT_0801bb3c[1] == param_1) {
-      if (((*DAT_0801bb40 == '\0') && (*(char *)(DAT_0801bb44 + 0x21) != '\x02')) &&
-         (*(char *)(DAT_0801bb44 + 0x21) != '\0')) {
+    else if (stock_dc_input_rows[1] == event_target) {
+      if (((STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 0) && (STOCK_SECONDARY_SETTINGS.fields.dc_input_profile != DC_INPUT_PROFILE_PSA100)) &&
+         (STOCK_SECONDARY_SETTINGS.fields.dc_input_profile != DC_INPUT_PROFILE_ADAPTER)) {
         open_dc_input_source_setting_popup(1);
       }
     }
-    else if (DAT_0801bb3c[2] == param_1) {
-      if (*DAT_0801bb40 == '\0') {
+    else if (stock_dc_input_rows[2] == event_target) {
+      if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 0) {
         open_dc_input_source_setting_popup(2);
       }
     }
-    else if (DAT_0801bb3c[3] == param_1) {
-      if (*(char *)(DAT_0801bb44 + 0x21) == '\0') {
-        *(undefined4 *)(DAT_0801bb44 + 0x14) = 10000;
-        *(undefined4 *)(iVar1 + 4) = *(undefined4 *)(secondary_settings_defaults_ptr_0801bb48 + 4);
+    else if (stock_dc_input_rows[3] == event_target) {
+      if (STOCK_SECONDARY_SETTINGS.fields.dc_input_profile == DC_INPUT_PROFILE_ADAPTER) {
+        STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv = 10000;
+        STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w = default_secondary_settings.fields.input_power_limit_w;
       }
-      else if (*(char *)(DAT_0801bb44 + 0x21) == '\x01') {
-        if (24000 < *(uint *)(DAT_0801bb44 + 0x14)) {
-          *(undefined4 *)(DAT_0801bb44 + 0x14) = 24000;
+      else if (STOCK_SECONDARY_SETTINGS.fields.dc_input_profile == DC_INPUT_PROFILE_BATTERY) {
+        if (24000 < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv) {
+          STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv = 24000;
         }
       }
-      else if (*(char *)(DAT_0801bb44 + 0x21) == '\x02') {
-        if (*(ushort *)(DAT_0801bb4c + 8) < 18000) {
-          *(undefined1 *)(DAT_0801bb44 + 0x21) = 0;
-          *(undefined4 *)(iVar1 + 0x14) = 10000;
-          *(undefined4 *)(iVar1 + 4) = *(undefined4 *)(secondary_settings_defaults_ptr_0801bb48 + 4);
+      else if (STOCK_SECONDARY_SETTINGS.fields.dc_input_profile == DC_INPUT_PROFILE_PSA100) {
+        if (stock_charger_input_status->input_voltage_mv < 18000) {
+          STOCK_SECONDARY_SETTINGS.fields.dc_input_profile = DC_INPUT_PROFILE_ADAPTER;
+          STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv = 10000;
+          STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w = default_secondary_settings.fields.input_power_limit_w;
         }
         else {
-          *(uint *)(DAT_0801bb44 + 0x14) = *(ushort *)(DAT_0801bb4c + 8) - 2000;
-          *(undefined4 *)(iVar1 + 4) = 100;
+          STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv = stock_charger_input_status->input_voltage_mv - 2000;
+          STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w = 100;
         }
       }
       leave_dc_input_source_screen();
@@ -1431,83 +1538,80 @@ void dc_input_source_menu_event_cb(int param_1,int param_2)
 }
 
 /* Dismiss pending fault, startup warning and other transient widgets during keypad handling. */
-undefined4 dismiss_dashboard_overlays_on_key(void)
+bool dismiss_dashboard_overlays_on_key(void)
 
 {
-  undefined4 uVar1;
-
-  uVar1 = 0;
-  if (*DAT_0801d750 == '\x01') {
-    *DAT_0801d750 = '\0';
-    if (*DAT_0801d754 != 0) {
-      lv_obj_del((lv_obj_t *)(*DAT_0801d754));
-      *DAT_0801d754 = 0;
+  bool fault_overlay_dismissed = false;
+  if (main_fault_overlay.active == '\x01') {
+    main_fault_overlay.active = '\0';
+    if (main_fault_overlay.widget != 0) {
+      lv_obj_del((lv_obj_t *)(main_fault_overlay.widget));
+      main_fault_overlay.widget = 0;
     }
-    if (*DAT_0801d758 == '\0') {
-      if (*DAT_0801d75c != '\0') {
-        *DAT_0801d75c = '\0';
+    if (stock_charger_input_status->fault_code == CHARGER_FAULT_NONE) {
+      if (stock_charger_control->fault_code != CHARGER_FAULT_NONE) {
+        stock_charger_control->fault_code = CHARGER_FAULT_NONE;
       }
     }
     else {
-      *DAT_0801d758 = '\0';
+      stock_charger_input_status->fault_code = CHARGER_FAULT_NONE;
     }
-    *DAT_0801d760 = 0;
+    STOCK_PRIMARY_SETTINGS.fields.task.active_mode = 0;
     stop_charger_output_and_clear_mode();
     clear_session_measurements_on_fault();
-    uVar1 = 1;
+    fault_overlay_dismissed = true;
   }
-  *DAT_0801d764 = *DAT_0801d750;
-  if (*startup_warning_active_ptr_0801d768 == '\x01') {
-    lv_obj_del((lv_obj_t *)(*startup_warning_widget_slot_0801d76c));
-    *startup_warning_active_ptr_0801d768 = '\0';
+  main_fault_overlay.was_active = main_fault_overlay.active;
+  if (startup_warning_active == 1) {
+    lv_obj_del(startup_warning_widget);
+    startup_warning_active = 0;
   }
-  if (*DAT_0801d770 != 0) {
-    *DAT_0801d774 = 1;
-    lv_obj_del((lv_obj_t *)(*DAT_0801d770));
-    *DAT_0801d770 = 0;
+  if (*dashboard_secondary_overlay != NULL) {
+    STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 1;
+    lv_obj_del(*dashboard_secondary_overlay);
+    *dashboard_secondary_overlay = NULL;
   }
-  return uVar1;
+  return fault_overlay_dismissed;
 }
 
 void return_to_dashboard_for_dc_power(void)
 
 {
-  *DAT_08020b98 = 0;
-  *DAT_08020b9c = 0;
-  (**(code **)(screen_manager_addr_08020ba0 + 0x3c))();
-  *DAT_08020ba4 = 1;
+  stock_dc_power_widgets->editor_id = DC_POWER_EDITOR_NONE;
+  stock_dc_power_widgets->roller_open = 0;
+  pop_two_screens_and_request_transition();
+  active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
   return;
 }
 
 /* 0x08020BA8 - Pop the screen stack through the screen manager. On success, set the active screen to 1. */
 void return_from_cell_monitor(void)
-
 {
-  int iVar1;
-
-  iVar1 = (**(code **)(DAT_08020bc8 + 0x1c))();
-  if ((iVar1 == 1) && (*DAT_08020bcc = 1, *(char *)(DAT_08020bc8 + 0xb) != '\x01')) {
-    *(undefined1 *)(DAT_08020bc8 + 0xb) = 1;
+  uint32_t popped = pop_screen_and_request_transition();
+  if (popped == 1) {
+    active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
+    if (get_requested_screen_id() != B6NEO_SCREEN_MAIN_CHARGER) {
+      set_requested_screen_id(B6NEO_SCREEN_MAIN_CHARGER);
+    }
   }
-  return;
 }
 
 void leave_dc_power_screen(void)
 
 {
-  *DAT_08020be8 = 0;
-  (**(code **)(DAT_08020bec + 0x1c))();
-  *DAT_08020bf0 = 4;
+  stock_dc_power_widgets->roller_open = 0;
+  pop_screen_and_request_transition();
+  active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
   return;
 }
 
 void leave_dc_input_source_screen(void)
 
 {
-  *DAT_08020c10 = 1;
-  *DAT_08020c14 = 0;
-  (**(code **)(DAT_08020c18 + 0x1c))();
-  *DAT_08020c1c = 4;
+  STOCK_SETTINGS_SAVE_PENDING = 1;
+  dc_input_editor = DC_INPUT_EDITOR_CLOSED;
+  pop_screen_and_request_transition();
+  active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
   return;
 }
 
@@ -1515,625 +1619,653 @@ void leave_dc_input_source_screen(void)
 void handle_regulatory_input(void)
 
 {
-  if (((*DAT_080215fc == '\x0e') && (*DAT_08021600 != '\0')) &&
-     ((*DAT_08021600 == '\x04' || (*DAT_08021600 == '\a')))) {
-    (**(code **)(DAT_08021604 + 0x1c))();
-    *DAT_080215fc = '\x04';
+  if (((active_screen_id == B6NEO_SCREEN_REGULATORY) && (keypad_action != B6NEO_KEY_NONE)) &&
+     ((keypad_action == B6NEO_KEY_PC15_TAP || (keypad_action == B6NEO_KEY_PC15_HOLD)))) {
+    pop_screen_and_request_transition();
+    active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
   }
   return;
 }
 
 /* 0x080219C4 - Dispatch keypad actions for the Battery Meter screen. */
-undefined4 handle_battery_meter_input(void)
+uint32_t handle_battery_meter_input(void)
 
 {
-  char cVar1;
-  undefined4 uVar2;
+  uint32_t action_dispatched;
 
-  if ((*DAT_08021a38 == '\f') && (*DAT_08021a3c != '\0')) {
-    cVar1 = *DAT_08021a3c;
-    if (cVar1 == '\x02') {
-      (**(code **)(DAT_08021a40 + 0x1c))();
-      *DAT_08021a38 = '\x04';
+  if ((active_screen_id == B6NEO_SCREEN_BATTERY_METER) && (keypad_action != B6NEO_KEY_NONE)) {
+    if (keypad_action == B6NEO_KEY_PC14_TAP) {
+      pop_screen_and_request_transition();
+      active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
     }
-    else if (cVar1 == '\x03') {
-      *battery_meter_resistance_view_ptr_08021a44 = *battery_meter_resistance_view_ptr_08021a44 == '\0'; /* Toggle V / mOhm display. */
+    else if (keypad_action == B6NEO_KEY_PA10_TAP) {
+      battery_meter_resistance_view = battery_meter_resistance_view == BATTERY_METER_VIEW_VOLTAGE ?
+          BATTERY_METER_VIEW_RESISTANCE : BATTERY_METER_VIEW_VOLTAGE;
     }
-    else if (cVar1 == '\x04') {
-      if (*DAT_08021a48 == '\n') {
-        lv_event_send(*DAT_08021a4c,0);
-        *DAT_08021a48 = '\0';
+    else if (keypad_action == B6NEO_KEY_PC15_TAP) {
+      if (STOCK_BATTERY_METER_EDITOR_ID == BATTERY_METER_FAULT_DIALOG_FOCUSED) {
+        lv_event_send(STOCK_BATTERY_METER_KEY_TARGET, LV_EVENT_PRESSED, NULL);
+        STOCK_BATTERY_METER_EDITOR_ID = 0;
       }
       else {
-        *battery_meter_start_pending_ptr_08021a50 = 1;
+        battery_meter_start_pending = 1;
       }
     }
-    uVar2 = 1;
+    action_dispatched = 1;
   }
   else {
-    uVar2 = 0;
+    action_dispatched = 0;
   }
-  return uVar2;
+  return action_dispatched;
 }
 
 /* 0x08021CA4 - Dispatch keypad actions for the Factory Settings confirmation. */
 void handle_factory_settings_input(void)
 
 {
-  int iVar1;
-  int iVar2;
-  undefined4 in_r3;
-  undefined4 local_18;
-
-  if (*DAT_08021dc0 == '\b') {
-    local_18 = in_r3;
-    iVar1 = lv_btn_get_state((lv_obj_t *)(*(undefined4 *)(DAT_08021dc4 + 0x78)));
-    iVar2 = lv_btn_get_state((lv_obj_t *)(*(undefined4 *)(DAT_08021dc4 + 0x7c)));
-    switch(*DAT_08021dc8) {
-    case 2:
-    case 5:
-      if (*(int *)(DAT_08021dcc + 0xf0) == *DAT_08021dd0) {
-        local_18 = 0x12;
-        (**(code **)(*DAT_08021dd0 + 0x1c))(*DAT_08021dd0,0x11,&local_18);
+  if (active_screen_id == B6NEO_SCREEN_FACTORY_SETTINGS) {
+    uint8_t control_key;
+    const lv_btn_state_t reset_button_state = lv_btn_get_state(*stock_factory_reset_button);
+    const lv_btn_state_t back_button_state = lv_btn_get_state(*stock_factory_back_button);
+    switch (keypad_action) {
+    case B6NEO_KEY_PC14_TAP:
+    case B6NEO_KEY_PC14_HOLD:
+      if (*stock_factory_confirmation_box == *stock_factory_key_target) {
+        control_key = LV_KEY_DOWN;
+        lv_signal_send(*stock_factory_key_target, LV_SIGNAL_CONTROL, &control_key);
       }
       else {
-        lv_btn_set_state((lv_obj_t *)(*(undefined4 *)(DAT_08021dc4 + 0x7c)),2);
-        if (iVar1 == 2) {
-          lv_btn_set_state((lv_obj_t *)(*(undefined4 *)(DAT_08021dc4 + 0x78)),1);
+        lv_btn_set_state(*stock_factory_back_button, LV_BTN_STATE_TGL_REL);
+        if (reset_button_state == LV_BTN_STATE_TGL_REL) {
+          lv_btn_set_state(*stock_factory_reset_button, LV_BTN_STATE_PR);
         }
       }
       break;
-    case 3:
-    case 6:
-      if (*(int *)(DAT_08021dcc + 0xf0) == *DAT_08021dd0) {
-        local_18 = 0x11;
-        (**(code **)(*DAT_08021dd0 + 0x1c))(*DAT_08021dd0,0x11,&local_18);
+    case B6NEO_KEY_PA10_TAP:
+    case B6NEO_KEY_PA10_HOLD:
+      if (*stock_factory_confirmation_box == *stock_factory_key_target) {
+        control_key = LV_KEY_UP;
+        lv_signal_send(*stock_factory_key_target, LV_SIGNAL_CONTROL, &control_key);
       }
       else {
-        lv_btn_set_state((lv_obj_t *)(*(undefined4 *)(DAT_08021dc4 + 0x78)),2);
-        if (iVar2 == 2) {
-          lv_btn_set_state((lv_obj_t *)(*(undefined4 *)(DAT_08021dc4 + 0x7c)),1);
+        lv_btn_set_state(*stock_factory_reset_button, LV_BTN_STATE_TGL_REL);
+        if (back_button_state == LV_BTN_STATE_TGL_REL) {
+          lv_btn_set_state(*stock_factory_back_button, LV_BTN_STATE_PR);
         }
       }
       break;
-    case 4:
-    case 7:
-      if (*(int *)(DAT_08021dcc + 0xf0) == *DAT_08021dd0) {
-        local_18 = 10;
-        lv_event_send(*DAT_08021dd0,0);
+    case B6NEO_KEY_PC15_TAP:
+    case B6NEO_KEY_PC15_HOLD:
+      if (*stock_factory_confirmation_box == *stock_factory_key_target) {
+        lv_event_send(*stock_factory_key_target, LV_EVENT_PRESSED, NULL);
       }
-      else if (iVar1 == 1) {
-        build_yes_no_confirmation_mbox((lv_obj_t *)(*DAT_08021de0),DAT_08021dcc,
-                     *(undefined4 *)(DAT_08021dd8 + (uint)*(byte *)*DAT_08021dd4 * 4),DAT_08021ddc);
-        lv_mbox_stop_auto_close(*(undefined4 *)(DAT_08021dcc + 0xf0));
-        *DAT_08021dd0 = *(int *)(DAT_08021dcc + 0xf0);
+      else if (reset_button_state == LV_BTN_STATE_PR) {
+        build_yes_no_confirmation_mbox(*stock_factory_content, (int)stock_factory_confirmation_style_base,
+                     stock_factory_reset_questions[STOCK_SECONDARY_SETTINGS.fields.language_index],
+                     factory_settings_confirmation_event_cb);
+        lv_mbox_stop_auto_close(*stock_factory_confirmation_box);
+        *stock_factory_key_target = *stock_factory_confirmation_box;
       }
       else {
-        (**(code **)(DAT_08021de4 + 0x1c))();
-        *DAT_08021dc0 = '\x04';
+        pop_screen_and_request_transition();
+        active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
       }
+      break;
+    default:
+      break;
     }
   }
   return;
 }
 
-void factory_settings_confirmation_event_cb(lv_obj_t *param_1,int param_2)
-
+void factory_settings_confirmation_event_cb(lv_obj_t *message_box, lv_event_t event)
 {
-  short sVar1;
+  if (*stock_factory_confirmation_box != message_box) {
+    return;
+  }
 
-  if (*(int *)(DAT_08021e38 + 0xf0) == param_1) {
-    if (param_2 == 0) {
-      sVar1 = lv_mbox_get_active_btn(param_1);
-      *DAT_08021e3c = sVar1;
-      lv_mbox_start_auto_close(param_1,0);
-    }
-    else if ((param_2 == 0x13) &&
-            (*DAT_08021e44 = *(undefined4 *)(DAT_08021e40 + 0x78), *DAT_08021e3c == 0)) {
-      *DAT_08021e48 = 1;
+  if (event == LV_EVENT_PRESSED) {
+    *stock_factory_confirmation_choice = lv_mbox_get_active_btn(message_box);
+    lv_mbox_start_auto_close(message_box, 0);
+  }
+  else if (event == LV_EVENT_DELETE) {
+    *stock_factory_key_target = *stock_factory_reset_button;
+    if (*stock_factory_confirmation_choice == 0) {
+      STOCK_FACTORY_SETTINGS_RESET_PENDING = 1;
       save_pending_settings();
-      (**(code **)(DAT_08021e4c + 0x1c))();
-      *DAT_08021e50 = 4;
+      pop_screen_and_request_transition();
+      active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
     }
   }
-  return;
 }
 
-void language_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void language_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  undefined1 uVar1;
-
-  if (param_2 == 0) {
-    uVar1 = lv_roller_get_selected(param_1);
-    *(undefined1 *)*DAT_08022294 = uVar1;
-    clear_system_settings_preference_screen();
-    initialize_system_settings_screen();
-    *DAT_08022298 = 0;
-    *DAT_0802229c = 0;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  STOCK_SECONDARY_SETTINGS.fields.language_index = (uint8_t)lv_roller_get_selected(roller);
+  clear_system_settings_preference_screen();
+  initialize_system_settings_screen();
+  stock_preference_widgets->editor_id = PREFERENCE_EDITOR_NONE;
+  stock_preference_widgets->roller_open = 0;
 }
 
-void dc_power_voltage_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void dc_power_voltage_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  int iVar1;
-  short sVar2;
-
-  if (param_2 == 0) {
-    sVar2 = lv_roller_get_selected(param_1);
-    iVar1 = DAT_08022414;
-    *(short *)(DAT_08022414 + 0x46) = sVar2 * 100 + 5000;
-    *(undefined2 *)(iVar1 + 0x7a) = *(undefined2 *)(iVar1 + 0x46);
-    *(undefined2 *)(iVar1 + 0x3a) = *(undefined2 *)(iVar1 + 0x78);
-    clamp_dc_power_settings_to_input_budget();
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022420),s__d__dV_08022418,*(ushort *)(DAT_08022414 + 0x46) / 1000,
-                 ((uint)*(ushort *)(DAT_08022414 + 0x46) % 1000) / 100);
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_0802242c),s__d__dA_08022424,*(ushort *)(DAT_08022414 + 0x78) / 1000,
-                 ((uint)*(ushort *)(DAT_08022414 + 0x78) % 1000) / 100);
-    *DAT_08022434 = *DAT_08022430;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022438 = 0;
-    *DAT_0802243c = 0;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  primary_settings_record_t *const settings = &STOCK_PRIMARY_SETTINGS;
+  settings->fields.dc_output_voltage_mv = (uint16_t)(5000 + lv_roller_get_selected(roller) * 100);
+  settings->fields.requested_dc_output_voltage_mv = settings->fields.dc_output_voltage_mv;
+  settings->fields.task_charge_current_ma = settings->fields.dc_output_current_ma;
+  clamp_dc_power_settings_to_input_budget();
+
+  const uint16_t voltage_mv = settings->fields.dc_output_voltage_mv;
+  const uint16_t current_ma = settings->fields.dc_output_current_ma;
+  lv_label_set_text_fmt(stock_dc_power_widgets->voltage_label, "%d.%dV ", voltage_mv / 1000, voltage_mv % 1000 / 100);
+  lv_label_set_text_fmt(stock_dc_power_widgets->current_label, "%d.%dA ", current_ma / 1000, current_ma % 1000 / 100);
+  close_dc_power_editor(roller);
 }
 
-void dc_power_current_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void dc_power_current_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  int iVar1;
-  short sVar2;
-
-  if (param_2 == 0) {
-    sVar2 = lv_roller_get_selected(param_1);
-    iVar1 = DAT_0802253c;
-    *(short *)(DAT_0802253c + 0x3a) = sVar2 * 100 + 1000;
-    *(undefined2 *)(iVar1 + 0x78) = *(undefined2 *)(iVar1 + 0x3a);
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022548),s__d__dA_08022540,*(ushort *)(DAT_0802253c + 0x78) / 1000,
-                 ((uint)*(ushort *)(iVar1 + 0x78) % 1000) / 100);
-    *DAT_08022550 = *DAT_0802254c;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022554 = 0;
-    *DAT_08022558 = 0;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  primary_settings_record_t *const settings = &STOCK_PRIMARY_SETTINGS;
+  const uint16_t current_ma = (uint16_t)(1000 + lv_roller_get_selected(roller) * 100);
+  settings->fields.task_charge_current_ma = current_ma;
+  settings->fields.dc_output_current_ma = current_ma;
+  lv_label_set_text_fmt(stock_dc_power_widgets->current_label, "%d.%dA ", current_ma / 1000, current_ma % 1000 / 100);
+  close_dc_power_editor(roller);
 }
 
-void dc_input_max_power_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void dc_input_max_power_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  int iVar1;
-  int iVar2;
-
-  if (param_2 == 0) {
-    iVar2 = lv_roller_get_selected(param_1);
-    iVar1 = DAT_080225a0;
-    *(int *)(DAT_080225a0 + 4) = iVar2 * 5 + 100;
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_080225ac),&DAT_080225a4,*(undefined4 *)(iVar1 + 4));
-    *DAT_080225b4 = *DAT_080225b0;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_080225b8 = 0;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  const uint32_t power_limit_w = 100 + lv_roller_get_selected(roller) * 5;
+  STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w = power_limit_w;
+  lv_label_set_text_fmt(stock_dc_input_widgets->max_power_label, "%dW ", (int)power_limit_w);
+  close_dc_input_roller(roller);
 }
 
-void lcd_backlight_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void lcd_backlight_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  undefined1 uVar1;
-
-  if (param_2 == 0) {
-    uVar1 = lv_roller_get_selected(param_1);
-    *(undefined1 *)(DAT_0802268c + 0x18) = uVar1;
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_0802269c),&DAT_08022698,
-                 *(undefined4 *)
-                  (DAT_08022694 + (uint)*(byte *)*DAT_08022690 * 0x10 +
-                  (*(byte *)(DAT_0802268c + 0x18) + 1) * 4));
-    *DAT_080226a4 = *DAT_080226a0;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_080226a8 = 0;
-    *DAT_080226ac = 0;
-    lcd_apply_saved_backlight_brightness();
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  const uint8_t brightness = (uint8_t)lv_roller_get_selected(roller);
+  STOCK_SECONDARY_SETTINGS.fields.lcd_brightness = brightness;
+  lv_label_set_text(stock_preference_widgets->brightness_label,
+                    preference_level_labels[preference_language_index()][brightness + 1]);
+  close_preference_roller(roller);
+  lcd_apply_saved_backlight_brightness();
 }
 
-void dc_input_cutoff_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void dc_input_cutoff_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  int iVar1;
-  int iVar2;
-
-  if (param_2 == 0) {
-    iVar2 = lv_roller_get_selected(param_1);
-    iVar1 = DAT_08022728;
-    *(int *)(DAT_08022728 + 0x14) = iVar2 * 100 + 10000;
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022734),s__d__dV_0802272c,*(uint *)(DAT_08022728 + 0x14) / 1000,
-                 (*(uint *)(iVar1 + 0x14) % 1000) / 100);
-    *DAT_0802273c = *DAT_08022738;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022740 = 0;
-    *DAT_08022744 = 1;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  const uint32_t cutoff_mv = 10000 + lv_roller_get_selected(roller) * 100;
+  STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv = cutoff_mv;
+  lv_label_set_text_fmt(stock_dc_input_widgets->cutoff_voltage_label, "%d.%dV ",
+                        (int)(cutoff_mv / 1000), (int)(cutoff_mv % 1000 / 100));
+  close_dc_input_roller(roller);
+  STOCK_SETTINGS_SAVE_PENDING = 1;
 }
 
-void buzzer_volume_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void buzzer_volume_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  undefined1 uVar1;
-
-  if (param_2 == 0) {
-    uVar1 = lv_roller_get_selected(param_1);
-    *(undefined1 *)(DAT_08022798 + 8) = uVar1;
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_080227a8),&DAT_080227a4,
-                 *(undefined4 *)
-                  (DAT_080227a0 + (uint)*(byte *)*DAT_0802279c * 0x10 +
-                  (uint)*(byte *)(DAT_08022798 + 8) * 4));
-    *DAT_080227b0 = *DAT_080227ac;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_080227b4 = 0;
-    *DAT_080227b8 = 0;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  const uint8_t volume = (uint8_t)lv_roller_get_selected(roller);
+  STOCK_SECONDARY_SETTINGS.fields.buzzer_volume = volume;
+  lv_label_set_text(stock_preference_widgets->buzzer_volume_label,
+                    preference_level_labels[preference_language_index()][volume]);
+  close_preference_roller(roller);
 }
 
-void completion_signal_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void completion_signal_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  undefined1 uVar1;
-
-  if (param_2 == 0) {
-    uVar1 = lv_roller_get_selected(param_1);
-    *(undefined1 *)(DAT_0802280c + 0x1c) = uVar1;
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_0802281c),&DAT_08022818,
-                 *(undefined4 *)
-                  (DAT_08022814 + (uint)*(byte *)*DAT_08022810 * 8 +
-                  (uint)*(byte *)(DAT_0802280c + 0x1c) * 4));
-    *DAT_08022824 = *DAT_08022820;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022828 = 0;
-    *DAT_0802282c = 0;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  const uint8_t signal = (uint8_t)lv_roller_get_selected(roller);
+  STOCK_SECONDARY_SETTINGS.fields.repeat_completion_buzzer = signal;
+  lv_label_set_text(stock_preference_widgets->completion_signal_label,
+                    completion_signal_labels[preference_language_index()][signal]);
+  close_preference_roller(roller);
 }
 
-void startup_warning_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void startup_warning_roller_event_cb(lv_obj_t *roller, lv_event_t event)
 {
-  int iVar1;
-
-  if (param_2 == 0) {
-    iVar1 = lv_roller_get_selected(param_1);
-    *(bool *)(DAT_0802288c + 0x20) = iVar1 != 0;
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_0802289c),&DAT_08022898,
-                 *(undefined4 *)
-                  (DAT_08022894 + (uint)*(byte *)*DAT_08022890 * 8 +
-                  (uint)*(byte *)(DAT_0802288c + 0x20) * 4));
-    *DAT_080228a4 = *DAT_080228a0;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_080228a8 = 0;
-    *DAT_080228ac = 0;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
+
+  const bool warning_enabled = lv_roller_get_selected(roller) != 0;
+  STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled = warning_enabled;
+  lv_label_set_text(stock_preference_widgets->startup_warning_label,
+                    on_off_labels[preference_language_index()][warning_enabled]);
+  close_preference_roller(roller);
 }
 
-void temperature_cutoff_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void temperature_cutoff_roller_event_cb(lv_obj_t *temperature_roller, lv_event_t event)
 {
-  int iVar1;
-  short sVar2;
-
-  if (param_2 == 0) {
-    sVar2 = lv_roller_get_selected(param_1);
-    iVar1 = DAT_080228f4;
-    *(short *)(DAT_080228f4 + 0x1c) = sVar2 + 0x28;
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022900),&DAT_080228f8,*(undefined2 *)(iVar1 + 0x1c));
-    *DAT_08022908 = *DAT_08022904;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_0802290c = 0;
-    *DAT_08022910 = 0;
+  if (event == LV_EVENT_PRESSED) {
+    uint16_t temperature_cutoff_c = lv_roller_get_selected(temperature_roller) + CHARGE_SETTING_MIN_TEMPERATURE_CUTOFF_C;
+    STOCK_PRIMARY_SETTINGS.fields.temperature_cutoff_c = temperature_cutoff_c;
+    lv_label_set_text_fmt(stock_charge_setting_widgets->temperature_cutoff_label, "%d\342\204\203 ",
+                          (int)temperature_cutoff_c);
+    stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+    lv_obj_set_event_cb(temperature_roller, NULL);
+    lv_obj_del(temperature_roller);
+    stock_charge_setting_widgets->roller_open = 0;
+    stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
   }
-  return;
 }
 
 /* 0x08022914 - Save the chosen series count for this chemistry and refresh its label.
  * The PB mapping handles a third index for 12S, though the current picker offers two. */
-void commit_battery_cell_selection(lv_obj_t *cell_count_roller,int event)
-
+void commit_battery_cell_selection(lv_obj_t *cell_count_roller, lv_event_t event)
 {
-  byte chemistry_index;
-  char selected_index;
-  int iVar3;
-  uint nominal_pack_mv;
+  battery_task_settings_prefix_t *const task = &STOCK_PRIMARY_SETTINGS.fields.task;
+  uint8_t chemistry = task->chemistry;
+  uint32_t nominal_pack_mv = 0;
 
-  nominal_pack_mv = 0;
-  chemistry_index = *(byte *)(battery_task_settings_addr_080229f4 + 2);
-  if (event == 0) {
-    iVar3 = is_nickel_chemistry_selected();
-    if (iVar3 == 0) {
-      selected_index = lv_roller_get_selected(cell_count_roller);
-      *(char *)(battery_task_settings_addr_080229f4 + 3) = selected_index + '\x01';
-    }
-    else {
-      selected_index = lv_roller_get_selected(cell_count_roller);
-      *(char *)(battery_task_settings_addr_080229f4 + 3) = selected_index + '\x01';
-    }
-    if (*(char *)(battery_task_settings_addr_080229f4 + 2) == '\x06') {
-      if (*(char *)(battery_task_settings_addr_080229f4 + 3) == '\x01') {
-        *(undefined1 *)(battery_task_settings_addr_080229f4 + 3) = 3;
-        nominal_pack_mv = 6000;
-      }
-      else if (*(char *)(battery_task_settings_addr_080229f4 + 3) == '\x02') {
-        *(undefined1 *)(battery_task_settings_addr_080229f4 + 3) = 6;
-        nominal_pack_mv = 12000;
-      }
-      else if (*(char *)(battery_task_settings_addr_080229f4 + 3) == '\x03') {
-        *(undefined1 *)(battery_task_settings_addr_080229f4 + 3) = 0xc;
-        nominal_pack_mv = 24000;
-      }
-    }
-    else {
-      nominal_pack_mv = (uint)(ushort)(*(short *)(nominal_cell_mv_table_addr_080229f8 + (uint)*(byte *)(battery_task_settings_addr_080229f4 + 2) * 2) *
-                            (ushort)*(byte *)(battery_task_settings_addr_080229f4 + 3));
-    }
-    *(undefined1 *)(battery_task_settings_addr_080229f4 + 4 + (uint)chemistry_index) = *(undefined1 *)(battery_task_settings_addr_080229f4 + 3);
-    lv_label_set_text_fmt((lv_obj_t *)(*battery_cell_value_label_slot_08022a08),format_battery_cell_value_080229fc,*(undefined1 *)(battery_task_settings_addr_080229f4 + 3),nominal_pack_mv / 1000
-                 ,(nominal_pack_mv % 1000) / 100);
-    *DAT_08022a10 = *DAT_08022a0c;
-    cell_count_roller->event_cb = 0;
-    lv_obj_del(cell_count_roller);
-    *DAT_08022a14 = 0;
-    *DAT_08022a18 = 0;
+  if (event != LV_EVENT_PRESSED) {
+    return;
   }
-  return;
-}
 
-void charge_current_roller_event_cb(lv_obj_t *param_1,int param_2)
-
-{
-  byte bVar1;
-  int iVar2;
-  short sVar3;
-  int iVar4;
-
-  bVar1 = *(byte *)(DAT_08022aa4 + 2);
-  if (param_2 == 0) {
-    sVar3 = lv_roller_get_selected(param_1);
-    iVar4 = DAT_08022aa4 + 0x1e;
-    *(short *)(iVar4 + (uint)bVar1 * 2) = sVar3 * 100 + 200;
-    iVar2 = DAT_08022aa4;
-    *(undefined2 *)(DAT_08022aa4 + 0x3a) = *(undefined2 *)(iVar4 + (uint)bVar1 * 2);
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022ab0),s__d__dA_08022aa8,*(ushort *)(DAT_08022aa4 + 0x3a) / 1000,
-                 ((uint)*(ushort *)(iVar2 + 0x3a) % 1000) / 100);
-    *DAT_08022ab8 = *DAT_08022ab4;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022abc = 0;
-    *DAT_08022ac0 = 0;
-  }
-  return;
-}
-
-void condition_roller_event_cb(lv_obj_t *param_1,int param_2)
-
-{
-  undefined1 uVar1;
-  int iVar2;
-  uint uVar3;
-  uint uVar4;
-
-  uVar3 = (uint)*(byte *)(DAT_08022c80 + 2);
-  iVar2 = is_battery_discharge_task_selected();
-  if (param_2 == 0) {
-    if ((uVar3 < 4) && (*(char *)(DAT_08022c80 + 0xb) == '\x02')) {
-      iVar2 = lv_roller_get_selected(param_1);
-      *(undefined2 *)(DAT_08022c80 + 0x7e + uVar3 * 2) =
-           *(undefined2 *)(DAT_08022c84 + uVar3 * 0x20 + iVar2 * 2);
-    }
-    else if ((uVar3 == 6) && (*(char *)(DAT_08022c80 + 0xb) != '\x03')) {
-      uVar1 = lv_roller_get_selected(param_1);
-      *(undefined1 *)(DAT_08022c80 + 0x86 + (uint)*(byte *)(DAT_08022c80 + 0xb)) = uVar1;
-    }
-    else {
-      uVar1 = lv_roller_get_selected(param_1);
-      *(undefined1 *)(DAT_08022c80 + 0x66 + uVar3 * 2 + iVar2) = uVar1;
-    }
-    load_condition_preset_and_update_label(1);
-    *DAT_08022c8c = *DAT_08022c88;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022c90 = 0;
-    *DAT_08022c94 = 0;
-    uVar4 = (uint)*(byte *)(DAT_08022c80 + 0xb);
-    iVar2 = is_battery_discharge_task_selected();
-    if (((iVar2 == 0) && (*cutoff_warning_dialog_slot_08022c98 == 0)) &&
-       ((((((uVar3 == 0 && ((*DAT_08022c9c < *(byte *)(DAT_08022c80 + 0x66) && (uVar4 != 2)))) ||
-           ((uVar3 == 1 && ((DAT_08022c9c[2] < *(byte *)(DAT_08022c80 + 0x68) && (uVar4 != 2))))))
-          || ((uVar3 == 2 && ((DAT_08022c9c[4] < *(byte *)(DAT_08022c80 + 0x6a) && (uVar4 != 2))))))
-         || ((uVar3 == 3 && ((DAT_08022c9c[6] < *(byte *)(DAT_08022c80 + 0x6c) && (uVar4 != 2))))))
-        || ((((uVar3 == 6 &&
-              ((DAT_08022c9c[uVar4 + 0x20] < *(byte *)(DAT_08022c80 + 0x86 + uVar4) && (uVar4 != 3))
-              )) || ((uVar3 == 4 &&
-                     ((DAT_08022c9c[8] < *(byte *)(DAT_08022c80 + 0x6e) && (uVar4 < 4)))))) ||
-            ((uVar3 == 5 && ((DAT_08022c9c[10] < *(byte *)(DAT_08022c80 + 0x70) && (uVar4 < 4)))))))
-        ))) {
-      if ((uVar3 == 6) && (uVar4 != 0)) {
-        iVar2 = update_cutoffvoltagewarning_dialog((lv_obj_t *)(*DAT_08022ca4),
-                             *(undefined2 *)(DAT_08022ca0 + 0x228 + (DAT_08022c9c[0xc] + 5) * 2));
-        *cutoff_warning_dialog_slot_08022c98 = iVar2;
-      }
-      else {
-        iVar2 = update_cutoffvoltagewarning_dialog((lv_obj_t *)(*DAT_08022ca4),
-                             *(undefined2 *)
-                              (DAT_08022ca0 + uVar3 * 0x5c + (uint)DAT_08022c9c[uVar3 * 2] * 2));
-        *cutoff_warning_dialog_slot_08022c98 = iVar2;
-      }
+  task->working_series_cells = (uint8_t)(lv_roller_get_selected(cell_count_roller) + 1);
+  if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID) {
+    /* The lead-acid choices represent 6 V, 12 V or 24 V packs. */
+    switch (task->working_series_cells) {
+    case 1:
+      task->working_series_cells = 3;
+      nominal_pack_mv = 6000;
+      break;
+    case 2:
+      task->working_series_cells = 6;
+      nominal_pack_mv = 12000;
+      break;
+    case 3:
+      task->working_series_cells = 12;
+      nominal_pack_mv = 24000;
+      break;
     }
   }
-  return;
-}
-
-void cycle_count_roller_event_cb(lv_obj_t *param_1,int param_2)
-
-{
-  int iVar1;
-  char cVar2;
-
-  if (param_2 == 0) {
-    cVar2 = lv_roller_get_selected(param_1);
-    iVar1 = DAT_08022cec;
-    *(char *)(DAT_08022cec + 0x14) = cVar2 + '\x01';
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022cf4),&DAT_08022cf0,*(undefined1 *)(iVar1 + 0x14));
-    *DAT_08022cfc = *DAT_08022cf8;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022d00 = 0;
-    *DAT_08022d04 = 0;
+  else {
+    nominal_pack_mv = (uint16_t)(nominal_cell_voltage_mv[chemistry] * task->working_series_cells);
   }
-  return;
+  task->remembered_series_cells[chemistry] = task->working_series_cells;
+  lv_label_set_text_fmt(stock_charge_setting_widgets->cell_count_label, "%dS(%d.%dV)",
+                        (int)task->working_series_cells, (int)(nominal_pack_mv / 1000),
+                        (int)(nominal_pack_mv % 1000 / 100));
+
+  stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+  lv_obj_set_event_cb(cell_count_roller, NULL);
+  lv_obj_del(cell_count_roller);
+  stock_charge_setting_widgets->roller_open = 0;
+  stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
 }
 
-void task_mode_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void charge_current_roller_event_cb(lv_obj_t *current_roller, lv_event_t event)
 {
-  byte bVar1;
-  int iVar2;
-  undefined1 uVar3;
+  primary_settings_record_t *const settings = &STOCK_PRIMARY_SETTINGS;
+  uint8_t chemistry = settings->fields.task.chemistry;
 
-  bVar1 = *(byte *)(DAT_08022d7c + 2);
-  if (param_2 == 0) {
-    uVar3 = lv_roller_get_selected(param_1);
-    iVar2 = DAT_08022d7c;
-    *(undefined1 *)(DAT_08022d7c + 0xb) = uVar3;
-    *(undefined1 *)(iVar2 + 0xc + (uint)bVar1) = *(undefined1 *)(iVar2 + 0xb);
+  if (event == LV_EVENT_PRESSED) {
+    uint16_t selected_index = lv_roller_get_selected(current_roller);
+    uint16_t charge_current_ma = (uint16_t)(200 + selected_index * CHARGE_SETTING_CURRENT_ROLLER_STEP_MA);
+    settings->fields.charge_current_by_chemistry_ma[chemistry] = charge_current_ma;
+    settings->fields.task_charge_current_ma = charge_current_ma;
+    lv_label_set_text_fmt(stock_charge_setting_widgets->charge_current_label, "%d.%dA",
+                          charge_current_ma / 1000, charge_current_ma % 1000 / 100);
+    stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+    lv_obj_set_event_cb(current_roller, NULL);
+    lv_obj_del(current_roller);
+    stock_charge_setting_widgets->roller_open = 0;
+    stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
+  }
+}
+
+/* 0x08022AC4 - Commit the selected Condition preset and show a warning if it exceeds the factory setting. */
+void condition_roller_event_cb(lv_obj_t *roller, lv_event_t event)
+{
+  if (event != LV_EVENT_PRESSED) {
+    return;
+  }
+
+  primary_settings_record_t *settings = &STOCK_PRIMARY_SETTINGS;
+  const battery_chemistry_t chemistry = settings->fields.task.chemistry;
+  const uint8_t edited_task_mode = settings->fields.task.task_mode;
+  const battery_condition_direction_t direction = is_battery_discharge_task_selected()
+      ? BATTERY_CONDITION_DISCHARGE : BATTERY_CONDITION_CHARGE;
+  const uint16_t selected_preset = lv_roller_get_selected(roller);
+
+  if (chemistry <= BATTERY_CHEMISTRY_LIHV && edited_task_mode == LITHIUM_TASK_STORAGE) {
+    settings->fields.lithium_storage_voltage_mv[chemistry] = lithium_storage_presets_mv[chemistry][selected_preset];
+  }
+  else if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID && edited_task_mode < LEAD_ACID_TASK_DISCHARGE) {
+    settings->fields.lead_acid_charge_preset_index[edited_task_mode] = (uint8_t)selected_preset;
+  }
+  else if (chemistry <= BATTERY_CHEMISTRY_LEAD_ACID) {
+    settings->fields.condition_preset_index_by_chemistry[chemistry][direction] = (uint8_t)selected_preset;
+  }
+
+  load_condition_preset_and_update_label(1);
+  stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+  lv_obj_set_event_cb(roller, NULL);
+  lv_obj_del(roller);
+  stock_charge_setting_widgets->roller_open = 0;
+  stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
+
+  const uint8_t task_mode = settings->fields.task.task_mode;
+  if (charge_condition_warning_required(chemistry, task_mode)) {
+    uint8_t factory_preset = default_primary_settings.fields.condition_preset_index_by_chemistry[chemistry][BATTERY_CONDITION_CHARGE];
+    if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID && task_mode != LEAD_ACID_TASK_NORMAL_CHARGE) {
+      /* Stock uses the generic Pb charge row plus five 10 mV steps for AGM and Cold Charge. */
+      factory_preset += 5;
+    }
+    stock_charge_setting_widgets->cutoff_warning = update_cutoffvoltagewarning_dialog(
+        charge_setting_screen_root, charge_condition_presets_mv[chemistry][factory_preset]);
+  }
+}
+
+bool charge_condition_warning_required(battery_chemistry_t chemistry, uint8_t task_mode)
+{
+  if (is_battery_discharge_task_selected() || stock_charge_setting_widgets->cutoff_warning != NULL) {
+    return false;
+  }
+
+  const primary_settings_record_t *settings = &STOCK_PRIMARY_SETTINGS;
+  if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID) {
+    return task_mode < LEAD_ACID_TASK_DISCHARGE &&
+        settings->fields.lead_acid_charge_preset_index[task_mode] >
+            default_primary_settings.fields.lead_acid_charge_preset_index[task_mode];
+  }
+  if (chemistry > BATTERY_CHEMISTRY_NICD ||
+      (chemistry <= BATTERY_CHEMISTRY_LIHV && task_mode == LITHIUM_TASK_STORAGE) ||
+      (chemistry >= BATTERY_CHEMISTRY_NIMH && task_mode >= NICKEL_TASK_DISCHARGE)) {
+    return false;
+  }
+  return settings->fields.condition_preset_index_by_chemistry[chemistry][BATTERY_CONDITION_CHARGE] >
+      default_primary_settings.fields.condition_preset_index_by_chemistry[chemistry][BATTERY_CONDITION_CHARGE];
+}
+
+void cycle_count_roller_event_cb(lv_obj_t *cycle_count_roller, lv_event_t event)
+{
+  if (event == LV_EVENT_PRESSED) {
+    uint8_t cycle_count = (uint8_t)(lv_roller_get_selected(cycle_count_roller) + 1);
+    STOCK_PRIMARY_SETTINGS.fields.cycle_count = cycle_count;
+    lv_label_set_text_fmt(stock_charge_setting_widgets->cycle_count_label, "%d", (int)cycle_count);
+    stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+    lv_obj_set_event_cb(cycle_count_roller, NULL);
+    lv_obj_del(cycle_count_roller);
+    stock_charge_setting_widgets->roller_open = 0;
+    stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
+  }
+}
+
+void task_mode_roller_event_cb(lv_obj_t *task_mode_roller, lv_event_t event)
+{
+  battery_task_settings_prefix_t *const task = &STOCK_PRIMARY_SETTINGS.fields.task;
+  uint8_t chemistry = task->chemistry;
+
+  if (event == LV_EVENT_PRESSED) {
+    task->task_mode = (uint8_t)lv_roller_get_selected(task_mode_roller);
+    task->remembered_task_modes[chemistry] = task->task_mode;
     select_localized_task_mode_table();
-    lv_label_set_text_fmt((lv_obj_t *)(*task_mode_value_label_slot_08022d88),&DAT_08022d84,
-                 *(undefined4 *)
-                  (*localized_task_mode_table_slot_08022d80 + (uint)*(byte *)(DAT_08022d7c + 2) * 0x14 +
-                  (uint)*(byte *)(DAT_08022d7c + 0xb) * 4));
-    *DAT_08022d90 = *DAT_08022d8c;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022d94 = 0;
+    lv_label_set_text_fmt(stock_charge_setting_widgets->task_mode_label, "%s",
+                          (*stock_task_mode_label_table)[task->chemistry][task->task_mode]);
+    stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+    lv_obj_set_event_cb(task_mode_roller, NULL);
+    lv_obj_del(task_mode_roller);
+    stock_charge_setting_widgets->roller_open = 0;
     refresh_charge_setting_row_opacity();
     load_condition_preset_and_update_label(1);
     clear_charge_setting_screen();
     initialize_charge_setting_screen();
   }
-  return;
 }
 
-void battery_type_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void battery_type_roller_event_cb(lv_obj_t *battery_type_roller, lv_event_t event)
 {
-  int iVar1;
-  undefined1 uVar2;
-
-  if (param_2 == 0) {
-    uVar2 = lv_roller_get_selected(param_1);
-    iVar1 = DAT_08022de8;
-    *(undefined1 *)(DAT_08022de8 + 2) = uVar2;
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022df4),&DAT_08022df0,
-                 *(undefined4 *)(DAT_08022dec + (uint)*(byte *)(iVar1 + 2) * 4));
-    *DAT_08022dfc = *DAT_08022df8;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022e00 = 0;
-    *DAT_08022e04 = 0;
+  static const char *const *const stock_battery_type_names = (const char *const *)(uintptr_t)0x20001C18u;
+  if (event == LV_EVENT_PRESSED) {
+    uint8_t chemistry = (uint8_t)lv_roller_get_selected(battery_type_roller);
+    STOCK_PRIMARY_SETTINGS.fields.task.chemistry = chemistry;
+    lv_label_set_text_fmt(stock_charge_setting_widgets->battery_type_label, "%s", stock_battery_type_names[chemistry]);
+    stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+    lv_obj_set_event_cb(battery_type_roller, NULL);
+    lv_obj_del(battery_type_roller);
+    stock_charge_setting_widgets->roller_open = 0;
+    stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
     clear_charge_setting_screen();
     initialize_charge_setting_screen();
   }
-  return;
 }
 
-void discharge_current_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void discharge_current_roller_event_cb(lv_obj_t *current_roller, lv_event_t event)
 {
-  int iVar1;
-  short sVar2;
-  int iVar3;
-  uint uVar4;
+  primary_settings_record_t *const settings = &STOCK_PRIMARY_SETTINGS;
+  uint8_t chemistry = settings->fields.task.chemistry;
 
-  uVar4 = (uint)*(byte *)(DAT_08022ea8 + 2);
-  if (param_2 == 0) {
-    sVar2 = lv_roller_get_selected(param_1);
-    iVar1 = DAT_08022ea8;
-    *(short *)(DAT_08022ea8 + 0x3c) = sVar2 * 100 + 100;
-    iVar3 = iVar1 + 0x2c;
-    *(undefined2 *)(iVar3 + uVar4 * 2) = *(undefined2 *)(iVar1 + 0x3c);
-    if (2000 < *(ushort *)(iVar3 + uVar4 * 2)) {
-      *(undefined2 *)(DAT_08022ea8 + 0x2c + uVar4 * 2) = 2000;
-      *(undefined2 *)(DAT_08022ea8 + 0x3c) = 2000;
+  if (event == LV_EVENT_PRESSED) {
+    uint16_t selected_index = lv_roller_get_selected(current_roller);
+    uint16_t discharge_current_ma = (uint16_t)(100 + selected_index * CHARGE_SETTING_CURRENT_ROLLER_STEP_MA);
+    if (discharge_current_ma > CHARGE_SETTING_DISCHARGE_COMMIT_MAX_MA) {
+      discharge_current_ma = CHARGE_SETTING_DISCHARGE_COMMIT_MAX_MA;
     }
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022eb4),s__d__dA_08022eac,*(ushort *)(DAT_08022ea8 + 0x3c) / 1000,
-                 ((uint)*(ushort *)(DAT_08022ea8 + 0x3c) % 1000) / 100);
-    *DAT_08022ebc = *DAT_08022eb8;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022ec0 = 0;
-    *DAT_08022ec4 = 0;
+    settings->fields.task_discharge_current_ma = discharge_current_ma;
+    settings->fields.discharge_current_by_chemistry_ma[chemistry] = discharge_current_ma;
+    lv_label_set_text_fmt(stock_charge_setting_widgets->discharge_current_label, "%d.%dA",
+                          discharge_current_ma / 1000, discharge_current_ma % 1000 / 100);
+    stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+    lv_obj_set_event_cb(current_roller, NULL);
+    lv_obj_del(current_roller);
+    stock_charge_setting_widgets->roller_open = 0;
+    stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
   }
-  return;
 }
 
-void cycle_delay_roller_event_cb(lv_obj_t *param_1,int param_2)
-
+void cycle_delay_roller_event_cb(lv_obj_t *delay_roller, lv_event_t event)
 {
-  char cVar1;
-
-  if (param_2 == 0) {
-    cVar1 = lv_roller_get_selected(param_1);
-    *(char *)(DAT_08022f18 + 0x19) = cVar1 + '\n';
-    lv_label_set_text_fmt((lv_obj_t *)(*DAT_08022f2c),s__d__s_08022f23 + 1,*(undefined1 *)(DAT_08022f18 + 0x19),
-                 *(undefined4 *)(_DAT_08022f20 + (uint)*(byte *)*DAT_08022f1c * 4));
-    *DAT_08022f34 = *DAT_08022f30;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_08022f38 = 0;
-    *DAT_08022f3c = 0;
+  if (event == LV_EVENT_PRESSED) {
+    uint8_t cycle_delay_minutes = (uint8_t)(lv_roller_get_selected(delay_roller) + 10);
+    STOCK_PRIMARY_SETTINGS.fields.cycle_delay_minutes = cycle_delay_minutes;
+    lv_label_set_text_fmt(stock_charge_setting_widgets->cycle_delay_label, "%d %s",
+                          (int)cycle_delay_minutes,
+                          localized_minute_unit(STOCK_SECONDARY_SETTINGS.fields.language_index));
+    stock_charge_setting_widgets->key_target = stock_charge_setting_widgets->list;
+    lv_obj_set_event_cb(delay_roller, NULL);
+    lv_obj_del(delay_roller);
+    stock_charge_setting_widgets->roller_open = 0;
+    stock_charge_setting_widgets->editor_id = CHARGE_SETTING_EDITOR_NONE;
   }
-  return;
 }
 
 /* 0x08029D8C - Dispatch keypad actions for the System Info screen. */
 void handle_system_info_input(void)
 
 {
-  if (((*DAT_08029dbc == '\x06') && (*DAT_08029dc0 != '\0')) &&
-     ((*DAT_08029dc0 == '\x04' || (*DAT_08029dc0 == '\a')))) {
-    (**(code **)(DAT_08029dc4 + 0x1c))();
-    *DAT_08029dbc = '\x04';
+  if (((active_screen_id == B6NEO_SCREEN_SYSTEM_INFO) && (keypad_action != B6NEO_KEY_NONE)) &&
+     ((keypad_action == B6NEO_KEY_PC15_TAP || (keypad_action == B6NEO_KEY_PC15_HOLD)))) {
+    pop_screen_and_request_transition();
+    active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
   }
   return;
 }
 
-void output_validation_fault_event_cb(lv_obj_t *param_1,int param_2)
-
+void output_validation_fault_event_cb(lv_obj_t *message_box, lv_event_t event)
 {
-  if ((param_1 == *DAT_0802a338) && (param_2 == 0)) {
-    lv_mbox_start_auto_close(param_1,0);
-    *DAT_0802a340 = *DAT_0802a33c;
-    param_1->event_cb = 0;
-    lv_obj_del(param_1);
-    *DAT_0802a344 = 0;
-    *DAT_0802a348 = 0;
-    if (*DAT_0802a34c != '\0') {
-      *DAT_0802a34c = '\0';
+  if (event != LV_EVENT_PRESSED) {
+    return;
+  }
+
+  if (message_box == stock_dc_power_widgets->output_validation_dialog) {
+    lv_mbox_start_auto_close(message_box, 0);
+    close_dc_power_editor(message_box);
+    if (stock_charger_control->fault_code != CHARGER_FAULT_NONE) {
+      stock_charger_control->fault_code = CHARGER_FAULT_NONE;
     }
   }
-  return;
 }
 
-#endif
+/* 0x0801B7E0 - Forward selection to its row, open an editor, or leave the menu. */
+void task_parameters_menu_event_cb(lv_obj_t *widget, lv_event_t event)
+{
+  task_parameters_menu_t *const menu = stock_task_parameters_menu;
+  if (event >= LV_EVENT_DELETE) {
+    return;
+  }
+  if (widget == menu->list) {
+    lv_event_send(lv_list_get_btn_selected(menu->list), LV_EVENT_REFRESH, NULL);
+    return;
+  }
+  for (task_parameters_row_t row = TASK_PARAMETERS_ROW_SAFETY_TIMER; row < TASK_PARAMETERS_ROW_BACK; ++row) {
+    if (widget == stock_task_parameters_rows[row]) {
+      open_task_parameters_roller(row);
+      menu->editor_id = (uint8_t)row + 1;
+      return;
+    }
+  }
+  if (widget == stock_task_parameters_rows[TASK_PARAMETERS_ROW_BACK] && event == LV_EVENT_REFRESH) {
+    pop_screen_and_request_transition();
+    active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+    STOCK_SETTINGS_SAVE_PENDING = 1;
+  }
+}
+
+/* 0x080221C0 - A zero-minute choice disables the Safety Timer. */
+void safety_timer_roller_event_cb(lv_obj_t *roller, lv_event_t event)
+{
+  if (event == LV_EVENT_PRESSED) {
+    const uint16_t minutes = lv_roller_get_selected(roller);
+    STOCK_SECONDARY_SETTINGS.fields.safety_timer_minutes = minutes;
+    STOCK_SECONDARY_SETTINGS.fields.safety_timer_enabled = minutes != 0;
+    close_task_parameter_roller(roller, TASK_PARAMETERS_ROW_SAFETY_TIMER);
+  }
+}
+
+/* 0x080222A0 - Capacity choices are in 100 mAh steps, with zero meaning off. */
+void capacity_limit_roller_event_cb(lv_obj_t *roller, lv_event_t event)
+{
+  if (event == LV_EVENT_PRESSED) {
+    const uint16_t capacity_mah = (uint16_t)(lv_roller_get_selected(roller) * CAPACITY_ROLLER_STEP_MAH);
+    STOCK_SECONDARY_SETTINGS.fields.capacity_limit_mah = capacity_mah;
+    STOCK_SECONDARY_SETTINGS.fields.capacity_limit_enabled = capacity_mah != 0;
+    close_task_parameter_roller(roller, TASK_PARAMETERS_ROW_CAPACITY);
+  }
+}
+
+/* 0x08022440 - Trickle Charge On selects a fixed 100 mA. */
+void trickle_charge_roller_event_cb(lv_obj_t *roller, lv_event_t event)
+{
+  if (event == LV_EVENT_PRESSED) {
+    STOCK_SECONDARY_SETTINGS.fields.trickle_charge_current_ma = lv_roller_get_selected(roller) ? 100 : 0;
+    close_task_parameter_roller(roller, TASK_PARAMETERS_ROW_TRICKLE_CHARGE);
+  }
+}
+
+/* 0x080225BC - Save the Holding Voltage toggle. */
+void holding_voltage_roller_event_cb(lv_obj_t *roller, lv_event_t event)
+{
+  if (event == LV_EVENT_PRESSED) {
+    STOCK_SECONDARY_SETTINGS.fields.holding_voltage_enabled = lv_roller_get_selected(roller) != 0;
+    close_task_parameter_roller(roller, TASK_PARAMETERS_ROW_HOLDING_VOLTAGE);
+  }
+}
+
+void refresh_task_parameter_value_label(task_parameters_row_t row)
+{
+  if ((unsigned)row >= TASK_PARAMETERS_ROW_BACK) {
+    return;
+  }
+  const secondary_settings_record_t *const settings = &STOCK_SECONDARY_SETTINGS;
+  const uint8_t language = preference_language_index();
+  lv_obj_t *const label = stock_task_parameters_menu->value_labels[row];
+
+  switch (row) {
+  case TASK_PARAMETERS_ROW_SAFETY_TIMER:
+    if (settings->fields.safety_timer_minutes && settings->fields.safety_timer_enabled) {
+      lv_label_set_text_fmt(label, "%d%s", (int)settings->fields.safety_timer_minutes, localized_minute_unit(language));
+    }
+    else {
+      lv_label_set_text(label, task_limit_disabled_labels[language]);
+    }
+    break;
+  case TASK_PARAMETERS_ROW_CAPACITY:
+    if (settings->fields.capacity_limit_mah && settings->fields.capacity_limit_enabled) {
+      lv_label_set_text_fmt(label, "%dmAh ", (int)settings->fields.capacity_limit_mah);
+    }
+    else {
+      lv_label_set_text(label, task_limit_disabled_labels[language]);
+    }
+    break;
+  case TASK_PARAMETERS_ROW_TRICKLE_CHARGE:
+    lv_label_set_text(label, on_off_labels[language][settings->fields.trickle_charge_current_ma != 0]);
+    break;
+  case TASK_PARAMETERS_ROW_HOLDING_VOLTAGE:
+    lv_label_set_text(label, on_off_labels[language][settings->fields.holding_voltage_enabled != 0]);
+    break;
+  default:
+    break;
+  }
+}
+
+static void close_task_parameter_roller(lv_obj_t *roller, task_parameters_row_t row)
+{
+  refresh_task_parameter_value_label(row);
+  stock_task_parameters_menu->key_target = stock_task_parameters_menu->list;
+  lv_obj_set_event_cb(roller, NULL);
+  lv_obj_del(roller);
+  stock_task_parameters_menu->editor_id = TASK_PARAMETERS_EDITOR_NONE;
+}
+
+static uint8_t preference_language_index(void)
+{
+  uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+  return language < sizeof(preference_level_labels) / sizeof(preference_level_labels[0]) ? language : 0;
+}
+
+static void close_preference_roller(lv_obj_t *roller)
+{
+  stock_preference_widgets->key_target = stock_preference_widgets->list;
+  lv_obj_set_event_cb(roller, NULL);
+  lv_obj_del(roller);
+  stock_preference_widgets->editor_id = PREFERENCE_EDITOR_NONE;
+  stock_preference_widgets->roller_open = 0;
+}
+
+static void close_dc_power_editor(lv_obj_t *editor)
+{
+  stock_dc_power_widgets->key_target = stock_dc_power_widgets->list;
+  lv_obj_set_event_cb(editor, NULL);
+  lv_obj_del(editor);
+  stock_dc_power_widgets->roller_open = 0;
+  stock_dc_power_widgets->editor_id = DC_POWER_EDITOR_NONE;
+}
+
+static void close_dc_input_roller(lv_obj_t *roller)
+{
+  stock_dc_input_widgets->key_target = stock_dc_input_widgets->list;
+  lv_obj_set_event_cb(roller, NULL);
+  lv_obj_del(roller);
+  dc_input_editor = DC_INPUT_EDITOR_CLOSED;
+}

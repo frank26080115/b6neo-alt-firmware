@@ -11,36 +11,80 @@
 
 #include "calibration.h"
 
+#include <string.h>
+
+#include "b6neo_hardware.h"
 #include "charge_mgnt.h"
 #include "middle/adc.h"
 #include "middle/flash_nvm.h"
 #include "middle/pwm.h"
+#include "misc_io.h"
+#include "misc_utils.h"
 #include "screens.h"
+#include "stm32f1xx_hal_gpio.h"
+
+#define STOCK_FACTORY_CALIBRATION_ADDRESS 0x0807F800u
+#define STOCK_ACTIVE_CALIBRATION_ADDRESS 0x0807FC00u
+
+/* Stock RW initializer at 0x200001A0. The 14 coefficients match the fallback at 0x08040818. */
+#define STOCK_ADC_COEFFICIENT_BITS \
+  { 0x3DD2BD3Cu, 0x3DD2BD3Cu, 0x3DD49518u, 0x3DD49518u, \
+    0x3DD182AAu, 0x3DCCCCCDu, 0x3F167A10u, 0x3F0F1412u, \
+    0x3DD53261u, 0x3EF9641Fu, 0x3F800000u, 0x3F800000u, \
+    0x47000000u, 0x3F800000u }
+
+adc_calibration_record_t adc_calibration_table = {
+  .coefficient_bits = STOCK_ADC_COEFFICIENT_BITS,
+  .check_bits = 0,
+};
+
+/* Recovered RW block at 0x20002D70. The editor refreshes its references on entry. */
+voltage_calibration_editor_t voltage_calibration_editor = {
+  .reference_mv = {4200, 4200, 4200, 4200, 4200, 4200, 25200},
+};
+
+_Static_assert(sizeof(adc_calibration_record_t) == 0x3C, "Stock calibration record size");
+_Static_assert(sizeof(float) == sizeof(uint32_t), "Calibration checks require binary32");
+_Static_assert(sizeof(voltage_calibration_editor_t) == 16, "Stock calibration editor size");
+
+/* The qualifying check and both sampling flows reuse the count at 0x200001E4.
+ * The three range counters occupy 0x200001E5-0x200001E7 in stock RAM. */
+typedef struct {
+  uint8_t sample_count;
+  uint8_t output_range_failure_count;
+  uint8_t input_range_failure_count;
+  uint8_t cell_range_failure_count;
+  uint32_t capture_started_ms; /* 0x200001E8 */
+  uint16_t measured_at_8v_mv;    /* 0x200001EC */
+  uint16_t measured_at_16v_mv;   /* 0x200001EE */
+  uint16_t measured_at_24v_mv;   /* 0x200001F0 */
+  uint16_t measured_at_27v_mv;   /* 0x200001F2 */
+} calibration_capture_t;
+
+static calibration_capture_t calibration_capture;
+static uint32_t last_calibration_service_ms; /* 0x200001F4 */
+/* Zero-initialized ADC accumulation buffer at 0x20003620. */
+static uint32_t calibration_sample_sums[10];
 
 /* Stock v2.17 decompilation copied here for porting review.
  * Resolve the ADC inputs, output controls, and float comparisons when porting
  * the calibration flow. Both records occupy one erase page, and the stock
  * factory writer passes 120 bytes for a record whose reader uses 60.
  */
-#if 0
 
 /* 0x0800F3C4 - Every five HAL ticks, advance the selected calibration state machine if one is active. */
 void service_calibration_5ms(void)
 
 {
-  int iVar1;
-  undefined4 uVar2;
-
-  iVar1 = elapsed_hal_ticks(*last_calibration_tick_ptr_0800f3f8);
-  if (4 < iVar1) {
+  const int32_t elapsed_ms = elapsed_hal_ticks(last_calibration_service_ms);
+  if (elapsed_ms >= 5) {
     if (*calibration_mode_ptr_0800f3fc == '\x01') {
       step_factory_calibration();
     }
     else if (*calibration_mode_ptr_0800f3fc == '\x02') {
       step_voltage_calibration();
     }
-    uVar2 = HAL_GetTick();
-    *last_calibration_tick_ptr_0800f3f8 = uVar2;
+    last_calibration_service_ms = HAL_GetTick();
   }
   return;
 }
@@ -49,25 +93,26 @@ void service_calibration_5ms(void)
 void step_factory_calibration(void)
 
 {
-  byte *pbVar1;
   byte bVar2;
-  int iVar3;
+  int calibration_input_status;
+  int32_t capture_elapsed_ms;
   undefined4 uVar4;
   undefined4 uVar5;
   uint uVar6;
   char cVar7;
   char cVar8;
   undefined8 uVar9;
-  undefined4 local_58 [15];
+  undefined4 expected_coefficient_bits [ADC_CALIBRATION_COEFFICIENT_COUNT];
 
   switch(*calibration_step_ptr_0800ee5c) {
+  /* Qualify the fixture readings before accumulating the baseline. */
   case 0:
-    *gpiob_brr_addr_0800ee60 = 0x20;
-    iVar3 = qualify_calibration_voltage_inputs(1);
-    if (iVar3 == 1) {
-      *DAT_0800ee64 = 0;
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+    calibration_input_status = qualify_calibration_voltage_inputs(1);
+    if (calibration_input_status == 1) {
+      calibration_capture.sample_count = 0;
       for (uVar6 = 0; uVar6 < 10; uVar6 = uVar6 + 1 & 0xff) {
-        *(undefined4 *)(DAT_0800ee68 + uVar6 * 4) = 0;
+        calibration_sample_sums[uVar6] = 0;
       }
       *calibration_step_ptr_0800ee5c = 1;
     }
@@ -75,246 +120,241 @@ void step_factory_calibration(void)
   default:
     break;
   case 1:
-    gpiob_brr_addr_0800ee60[-1] = 0x20;
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     for (uVar6 = 0; uVar6 < 9; uVar6 = uVar6 + 1 & 0xff) {
-      *(int *)(DAT_0800ee68 + uVar6 * 4) =
-           *(int *)(DAT_0800ee68 + uVar6 * 4) + *(int *)(DAT_0800ee6c + uVar6 * 4);
+      calibration_sample_sums[uVar6] =
+           calibration_sample_sums[uVar6] + *(int *)(DAT_0800ee6c + uVar6 * 4);
     }
-    *(int *)(DAT_0800ee68 + 0x24) = *(int *)(DAT_0800ee68 + 0x24) + *(int *)(DAT_0800ee6c + 0x24);
-    pbVar1 = DAT_0800ee64;
-    *DAT_0800ee64 = *DAT_0800ee64 + 1;
-    if (199 < *pbVar1) {
-      uVar5 = uint32_to_float32(*(uint *)(DAT_0800ee68 + 0x1c) / 200);
+    calibration_sample_sums[9] = calibration_sample_sums[9] + *(int *)(DAT_0800ee6c + 0x24);
+    ++calibration_capture.sample_count;
+    if (calibration_capture.sample_count >= 200) {
+      uVar5 = uint32_to_float32(calibration_sample_sums[7] / 200);
       uVar5 = soft_float32_divide(DAT_0800ee70,uVar5);
-      *(undefined4 *)(DAT_0800ee74 + 0x1c) = uVar5;
-      uVar5 = uint32_to_float32(*(uint *)(DAT_0800ee68 + 0x24) / 200);
-      *(undefined4 *)(DAT_0800ee74 + 0x30) = uVar5;
-      uVar5 = uint32_to_float32(*(uint *)(DAT_0800ee68 + 0x18) / 200);
+      adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN] = uVar5;
+      uVar5 = uint32_to_float32(calibration_sample_sums[9] / 200);
+      adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_ZERO] = uVar5;
+      uVar5 = uint32_to_float32(calibration_sample_sums[6] / 200);
       uVar5 = soft_float32_divide(DAT_0800ee78,uVar5);
-      *(undefined4 *)(DAT_0800ee74 + 0x18) = uVar5;
+      adc_calibration_table.coefficient_bits[ADC_CAL_INPUT_VOLTAGE_GAIN] = uVar5;
       for (uVar6 = 0; uVar6 < 6; uVar6 = uVar6 + 1 & 0xff) {
-        uVar5 = uint32_to_float32(*(uint *)(DAT_0800ee68 + uVar6 * 4) / 200);
+        uVar5 = uint32_to_float32(calibration_sample_sums[uVar6] / 200);
         uVar5 = soft_float32_divide(DAT_0800ee7c,uVar5);
-        *(undefined4 *)(DAT_0800ee74 + uVar6 * 4) = uVar5;
+        adc_calibration_table.coefficient_bits[uVar6] = uVar5;
       }
       *calibration_status_code_ptr_0800ee80 = 1;
       *calibration_step_ptr_0800ee5c = 2;
-      *DAT_0800ee64 = 0;
+      calibration_capture.sample_count = 0;
     }
     break;
   case 2:
-    if ((*(ushort *)(DAT_0800ee84 + 0x30) < 0x1389) && (*DAT_0800ee88 == '\x06')) {
+    if ((*(ushort *)(DAT_0800ee84 + 0x30) <= 5000) && (keypad_action == B6NEO_KEY_PA10_HOLD)) {
       *calibration_status_code_ptr_0800ee80 = 2;
       *calibration_step_ptr_0800ee5c = 3;
       seed_output_pwm_from_voltage_ratio(8000,DAT_0800ee84 + 0x54,0);
       start_output_pwm_channels();
-      *gpiob_brr_addr_0800ee60 = 0x20;
-      uVar5 = HAL_GetTick();
-      *DAT_0800ee8c = uVar5;
-      *(undefined4 *)(DAT_0800ee68 + 0x18) = 0;
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+      calibration_capture.capture_started_ms = HAL_GetTick();
+      calibration_sample_sums[6] = 0;
     }
     break;
+  /* Measure the settled output at successive PWM voltage targets. */
   case 3:
-    iVar3 = elapsed_hal_ticks(*DAT_0800ee8c);
-    if (((99 < iVar3) && (6000 < *(ushort *)(DAT_0800ee84 + 0x30))) &&
+    capture_elapsed_ms = elapsed_hal_ticks(calibration_capture.capture_started_ms);
+    if (((capture_elapsed_ms >= 100) && (6000 < *(ushort *)(DAT_0800ee84 + 0x30))) &&
        (*(ushort *)(DAT_0800ee84 + 0x30) < 10000)) {
       uVar5 = uint32_to_float32(*(undefined4 *)(DAT_0800ee6c + 0x1c));
-      uVar5 = soft_float32_multiply(uVar5,*(undefined4 *)(DAT_0800ee74 + 0x1c));
-      uVar4 = uint32_to_float32(*(undefined4 *)(DAT_0800ee68 + 0x18));
+      uVar5 = soft_float32_multiply(uVar5,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
+      uVar4 = uint32_to_float32(calibration_sample_sums[6]);
       soft_float32_add(uVar4,uVar5);
       uVar5 = float32_to_uint32();
-      *(undefined4 *)(DAT_0800ee68 + 0x18) = uVar5;
-      *DAT_0800ee64 = *DAT_0800ee64 + 1;
+      calibration_sample_sums[6] = uVar5;
+      calibration_capture.sample_count = calibration_capture.sample_count + 1;
     }
-    iVar3 = elapsed_hal_ticks(*DAT_0800ee8c);
-    if (999 < iVar3) {
-      if (*DAT_0800ee64 < 0x15) {
+    capture_elapsed_ms = elapsed_hal_ticks(calibration_capture.capture_started_ms);
+    if (capture_elapsed_ms >= 1000) {
+      if (calibration_capture.sample_count <= 20) {
         *calibration_status_code_ptr_0800ee80 = 0xf;
         *calibration_step_ptr_0800ee5c = 0xf;
       }
       else {
-        *DAT_0800ee90 = (short)(*(uint *)(DAT_0800ee68 + 0x18) / (uint)*DAT_0800ee64);
-        *(undefined4 *)(DAT_0800ee68 + 0x18) = 0;
+        calibration_capture.measured_at_8v_mv = (short)(calibration_sample_sums[6] / (uint)calibration_capture.sample_count);
+        calibration_sample_sums[6] = 0;
         *calibration_status_code_ptr_0800ee80 = 3;
         *calibration_step_ptr_0800ee5c = 4;
         seed_output_pwm_from_voltage_ratio(16000,DAT_0800ee84 + 0x54,0);
         start_output_pwm_channels();
-        uVar5 = HAL_GetTick();
-        *DAT_0800ee8c = uVar5;
+        calibration_capture.capture_started_ms = HAL_GetTick();
       }
-      *DAT_0800ee64 = 0;
+      calibration_capture.sample_count = 0;
     }
     break;
   case 4:
-    iVar3 = elapsed_hal_ticks(*DAT_0800ee8c);
-    if (((99 < iVar3) && (14000 < *(ushort *)(DAT_0800ee84 + 0x30))) &&
+    capture_elapsed_ms = elapsed_hal_ticks(calibration_capture.capture_started_ms);
+    if (((capture_elapsed_ms >= 100) && (14000 < *(ushort *)(DAT_0800ee84 + 0x30))) &&
        (*(ushort *)(DAT_0800ee84 + 0x30) < 18000)) {
       uVar5 = uint32_to_float32(*(undefined4 *)(DAT_0800ee6c + 0x1c));
-      uVar5 = soft_float32_multiply(uVar5,*(undefined4 *)(DAT_0800ee74 + 0x1c));
-      uVar4 = uint32_to_float32(*(undefined4 *)(DAT_0800ee68 + 0x18));
+      uVar5 = soft_float32_multiply(uVar5,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
+      uVar4 = uint32_to_float32(calibration_sample_sums[6]);
       soft_float32_add(uVar4,uVar5);
       uVar5 = float32_to_uint32();
-      *(undefined4 *)(DAT_0800ee68 + 0x18) = uVar5;
-      *DAT_0800ee64 = *DAT_0800ee64 + 1;
+      calibration_sample_sums[6] = uVar5;
+      calibration_capture.sample_count = calibration_capture.sample_count + 1;
     }
-    iVar3 = elapsed_hal_ticks(*DAT_0800ee8c);
-    if (999 < iVar3) {
-      if (*DAT_0800ee64 < 0x15) {
+    capture_elapsed_ms = elapsed_hal_ticks(calibration_capture.capture_started_ms);
+    if (capture_elapsed_ms >= 1000) {
+      if (calibration_capture.sample_count <= 20) {
         *calibration_status_code_ptr_0800ee80 = 0x10;
         *calibration_step_ptr_0800ee5c = 0xf;
       }
       else {
-        *DAT_0800ee94 = (short)(*(uint *)(DAT_0800ee68 + 0x18) / (uint)*DAT_0800ee64);
-        *(undefined4 *)(DAT_0800ee68 + 0x18) = 0;
+        calibration_capture.measured_at_16v_mv = (short)(calibration_sample_sums[6] / (uint)calibration_capture.sample_count);
+        calibration_sample_sums[6] = 0;
         *calibration_status_code_ptr_0800ee80 = 3;
         *calibration_step_ptr_0800ee5c = 5;
         seed_output_pwm_from_voltage_ratio(24000,DAT_0800ee84 + 0x54,0);
         start_output_pwm_channels();
-        uVar5 = HAL_GetTick();
-        *DAT_0800ee8c = uVar5;
+        calibration_capture.capture_started_ms = HAL_GetTick();
       }
-      *DAT_0800ee64 = 0;
+      calibration_capture.sample_count = 0;
     }
     break;
   case 5:
-    iVar3 = elapsed_hal_ticks(*DAT_0800ee8c);
-    if (((99 < iVar3) && (22000 < *(ushort *)(DAT_0800ee84 + 0x30))) &&
+    capture_elapsed_ms = elapsed_hal_ticks(calibration_capture.capture_started_ms);
+    if (((capture_elapsed_ms >= 100) && (22000 < *(ushort *)(DAT_0800ee84 + 0x30))) &&
        (*(ushort *)(DAT_0800ee84 + 0x30) < 26000)) {
       uVar5 = uint32_to_float32(*(undefined4 *)(DAT_0800ee6c + 0x1c));
-      uVar5 = soft_float32_multiply(uVar5,*(undefined4 *)(DAT_0800ee74 + 0x1c));
-      uVar4 = uint32_to_float32(*(undefined4 *)(DAT_0800ee68 + 0x18));
+      uVar5 = soft_float32_multiply(uVar5,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
+      uVar4 = uint32_to_float32(calibration_sample_sums[6]);
       soft_float32_add(uVar4,uVar5);
       uVar5 = float32_to_uint32();
-      *(undefined4 *)(DAT_0800ee68 + 0x18) = uVar5;
-      *DAT_0800ee64 = *DAT_0800ee64 + 1;
+      calibration_sample_sums[6] = uVar5;
+      calibration_capture.sample_count = calibration_capture.sample_count + 1;
     }
-    iVar3 = elapsed_hal_ticks(*DAT_0800ee8c);
-    if (999 < iVar3) {
-      if (*DAT_0800ee64 < 0x15) {
+    capture_elapsed_ms = elapsed_hal_ticks(calibration_capture.capture_started_ms);
+    if (capture_elapsed_ms >= 1000) {
+      if (calibration_capture.sample_count <= 20) {
         *calibration_status_code_ptr_0800ee80 = 0xf;
         *calibration_step_ptr_0800ee5c = 0xf;
       }
       else {
-        *DAT_0800ee98 = (short)(*(uint *)(DAT_0800ee68 + 0x18) / (uint)*DAT_0800ee64);
-        *(undefined4 *)(DAT_0800ee68 + 0x18) = 0;
+        calibration_capture.measured_at_24v_mv = (short)(calibration_sample_sums[6] / (uint)calibration_capture.sample_count);
+        calibration_sample_sums[6] = 0;
         *calibration_status_code_ptr_0800ee80 = 3;
         *calibration_step_ptr_0800ee5c = 6;
         seed_output_pwm_from_voltage_ratio(27000,DAT_0800ee84 + 0x54,0);
         start_output_pwm_channels();
-        uVar5 = HAL_GetTick();
-        *DAT_0800ee8c = uVar5;
+        calibration_capture.capture_started_ms = HAL_GetTick();
       }
-      *DAT_0800ee64 = 0;
+      calibration_capture.sample_count = 0;
     }
     break;
   case 6:
-    iVar3 = elapsed_hal_ticks(*DAT_0800f1b0);
-    if (((99 < iVar3) && (25000 < *(ushort *)(DAT_0800f1b4 + 0x30))) &&
+    capture_elapsed_ms = elapsed_hal_ticks(calibration_capture.capture_started_ms);
+    if (((capture_elapsed_ms >= 100) && (25000 < *(ushort *)(DAT_0800f1b4 + 0x30))) &&
        (*(ushort *)(DAT_0800f1b4 + 0x30) < 29000)) {
       uVar5 = uint32_to_float32(*(undefined4 *)(DAT_0800f1b8 + 0x1c));
-      uVar5 = soft_float32_multiply(uVar5,*(undefined4 *)(DAT_0800f1bc + 0x1c));
-      uVar4 = uint32_to_float32(DAT_0800f1c0[6]);
+      uVar5 = soft_float32_multiply(uVar5,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
+      uVar4 = uint32_to_float32(calibration_sample_sums[6]);
       soft_float32_add(uVar4,uVar5);
       uVar6 = float32_to_uint32();
-      DAT_0800f1c0[6] = uVar6;
-      *DAT_0800f1c4 = *DAT_0800f1c4 + 1;
+      calibration_sample_sums[6] = uVar6;
+      calibration_capture.sample_count = calibration_capture.sample_count + 1;
     }
-    iVar3 = elapsed_hal_ticks(*DAT_0800f1b0);
-    if (999 < iVar3) {
-      if (*DAT_0800f1c4 < 0x15) {
+    capture_elapsed_ms = elapsed_hal_ticks(calibration_capture.capture_started_ms);
+    if (capture_elapsed_ms >= 1000) {
+      if (calibration_capture.sample_count <= 20) {
         *calibration_status_code_ptr_0800f1e0 = 0x10;
         *calibration_step_ptr_0800f1e4 = 0xf;
       }
       else {
-        *DAT_0800f1c8 = (ushort)(DAT_0800f1c0[6] / (uint)*DAT_0800f1c4);
-        DAT_0800f1c0[6] = 0;
-        uVar5 = int32_to_float32((uint)*DAT_0800f1cc - (uint)*DAT_0800f1d0);
+        calibration_capture.measured_at_27v_mv = (ushort)(calibration_sample_sums[6] / (uint)calibration_capture.sample_count);
+        calibration_sample_sums[6] = 0;
+        uVar5 = int32_to_float32((uint)calibration_capture.measured_at_16v_mv - (uint)calibration_capture.measured_at_8v_mv);
         uVar5 = soft_float32_divide(uVar5,DAT_0800f1d4);
-        *(undefined4 *)(DAT_0800f1bc + 0x28) = uVar5;
-        cVar8 = (uint)*DAT_0800f1d8 <= (uint)*DAT_0800f1c8;
-        uVar5 = int32_to_float32((uint)*DAT_0800f1c8 - (uint)*DAT_0800f1d8);
+        adc_calibration_table.coefficient_bits[10] = uVar5;
+        cVar8 = (uint)calibration_capture.measured_at_24v_mv <= (uint)calibration_capture.measured_at_27v_mv;
+        uVar5 = int32_to_float32((uint)calibration_capture.measured_at_27v_mv - (uint)calibration_capture.measured_at_24v_mv);
         uVar5 = soft_float32_divide(uVar5,DAT_0800f1dc);
-        iVar3 = DAT_0800f1bc;
-        *(undefined4 *)(DAT_0800f1bc + 0x2c) = uVar5;
-        compare_float32_reversed_flags(*(undefined4 *)(iVar3 + 0x28),0x3f800000);
+            adc_calibration_table.coefficient_bits[11] = uVar5;
+        compare_float32_reversed_flags(adc_calibration_table.coefficient_bits[10],0x3f800000);
         if (cVar8 == '\0') {
-          uVar5 = soft_float32_subtract(0x40000000,*(undefined4 *)(DAT_0800f1bc + 0x28));
-          *(undefined4 *)(DAT_0800f1bc + 0x28) = uVar5;
+          uVar5 = soft_float32_subtract(0x40000000,adc_calibration_table.coefficient_bits[10]);
+          adc_calibration_table.coefficient_bits[10] = uVar5;
         }
-        compare_float32_reversed_flags(*(undefined4 *)(DAT_0800f1bc + 0x2c),0x3f800000);
+        compare_float32_reversed_flags(adc_calibration_table.coefficient_bits[11],0x3f800000);
         if (cVar8 == '\0') {
-          uVar5 = soft_float32_subtract(0x40000000,*(undefined4 *)(DAT_0800f1bc + 0x2c));
-          *(undefined4 *)(DAT_0800f1bc + 0x2c) = uVar5;
+          uVar5 = soft_float32_subtract(0x40000000,adc_calibration_table.coefficient_bits[11]);
+          adc_calibration_table.coefficient_bits[11] = uVar5;
         }
         *calibration_status_code_ptr_0800f1e0 = 3;
         *calibration_step_ptr_0800f1e4 = 7;
-        *gpiob_bsrr_addr_0800f1e8 = 0x20;
+        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
       }
-      *DAT_0800f1c4 = 0;
+      calibration_capture.sample_count = 0;
     }
     break;
   case 7:
-    if (*DAT_0800f1ec == '\x06') {
+    if (keypad_action == B6NEO_KEY_PA10_HOLD) {
       *calibration_status_code_ptr_0800f1e0 = 5;
       *calibration_step_ptr_0800f1e4 = 8;
-      *DAT_0800f1c4 = 0;
-      *DAT_0800f1c0 = 0;
-      *DAT_0800f1ec = '\0';
+      calibration_capture.sample_count = 0;
+      calibration_sample_sums[0] = 0;
+      keypad_action = B6NEO_KEY_NONE;
     }
     break;
   case 8:
     uVar5 = uint32_to_float32(*(undefined4 *)(DAT_0800f1b8 + 0x24));
-    uVar5 = soft_float32_subtract(uVar5,*(undefined4 *)(DAT_0800f1bc + 0x30));
-    uVar4 = uint32_to_float32(*DAT_0800f1c0);
+    uVar5 = soft_float32_subtract(uVar5,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_ZERO]);
+    uVar4 = uint32_to_float32(calibration_sample_sums[0]);
     soft_float32_add(uVar4,uVar5);
     uVar6 = float32_to_uint32();
-    *DAT_0800f1c0 = uVar6;
-    bVar2 = *DAT_0800f1c4 + 1;
-    *DAT_0800f1c4 = bVar2;
-    cVar8 = 199 < bVar2;
-    if (199 < bVar2) {
-      uVar5 = uint32_to_float32(*DAT_0800f1c0 / 200);
+    calibration_sample_sums[0] = uVar6;
+    bVar2 = calibration_capture.sample_count + 1;
+    calibration_capture.sample_count = bVar2;
+    cVar8 = bVar2 >= 200;
+    if (bVar2 >= 200) {
+      uVar5 = uint32_to_float32(calibration_sample_sums[0] / 200);
       uVar5 = soft_float32_multiply(uVar5,*(undefined4 *)(DAT_0800f1f0 + 0x24));
       compare_float32_flags(uVar5,DAT_0800f1f4);
       if (cVar8 == '\0') {
-        uVar5 = uint32_to_float32(*DAT_0800f1c0 / 200);
+        uVar5 = uint32_to_float32(calibration_sample_sums[0] / 200);
         uVar5 = soft_float32_multiply(uVar5,*(undefined4 *)(DAT_0800f1f0 + 0x24));
         compare_float32_reversed_flags(uVar5,DAT_0800f1f8);
         if (cVar8 == '\0') {
-          uVar5 = uint32_to_float32(*DAT_0800f1c0 / 200);
+          uVar5 = uint32_to_float32(calibration_sample_sums[0] / 200);
           uVar5 = soft_float32_divide(DAT_0800f1fc,uVar5);
-          *(undefined4 *)(DAT_0800f1bc + 0x24) = uVar5;
+          adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_GAIN] = uVar5;
           *calibration_status_code_ptr_0800f1e0 = 6;
           *calibration_step_ptr_0800f1e4 = 0xe;
-          *DAT_0800f1c4 = 0;
+          calibration_capture.sample_count = 0;
           stop_charger_output_and_clear_mode();
           return;
         }
       }
       *calibration_status_code_ptr_0800f1e0 = 0x12;
       *calibration_step_ptr_0800f1e4 = 0x12;
-      *DAT_0800f1c4 = 0;
+      calibration_capture.sample_count = 0;
       stop_charger_output_and_clear_mode();
     }
     break;
+  /* Save coefficients and compare both flash records with the captured values. */
   case 0xe:
-    *(undefined4 *)(DAT_0800f1bc + 0x38) = 0;
+    adc_calibration_table.check_bits = 0;
     for (uVar6 = 0; uVar6 < 0xe; uVar6 = uVar6 + 1 & 0xff) {
-      uVar5 = soft_float32_add(*(undefined4 *)(DAT_0800f1bc + 0x38),
-                           *(undefined4 *)(DAT_0800f1bc + uVar6 * 4));
-      *(undefined4 *)(DAT_0800f1bc + 0x38) = uVar5;
+      uVar5 = soft_float32_add(adc_calibration_table.check_bits,
+                           adc_calibration_table.coefficient_bits[uVar6]);
+      adc_calibration_table.check_bits = uVar5;
     }
-    uVar9 = float32_to_float64(*(undefined4 *)(DAT_0800f1bc + 0x38));
+    uVar9 = float32_to_float64(adc_calibration_table.check_bits);
     soft_float64_add((int)uVar9,(int)((ulonglong)uVar9 >> 0x20),DAT_0800f200,DAT_0800f204);
     uVar5 = float64_to_float32();
-    iVar3 = DAT_0800f1bc;
-    *(undefined4 *)(DAT_0800f1bc + 0x38) = uVar5;
-    copy_memory_bytes(local_58,iVar3,0x38);
+    adc_calibration_table.check_bits = uVar5;
+    memcpy(expected_coefficient_bits, adc_calibration_table.coefficient_bits, sizeof(adc_calibration_table.coefficient_bits));
     write_factory_calibration_record();
     load_factory_calibration_table(0xe);
     cVar8 = '\0';
     for (uVar6 = 0; cVar7 = uVar6 == 0xe, uVar6 < 0xe; uVar6 = uVar6 + 1 & 0xff) {
-      compare_float32_reversed_flags(local_58[uVar6],*(undefined4 *)(DAT_0800f1bc + uVar6 * 4));
+      compare_float32_reversed_flags(expected_coefficient_bits[uVar6],adc_calibration_table.coefficient_bits[uVar6]);
       if (cVar7 == '\0') {
         cVar8 = cVar8 + '\x01';
       }
@@ -324,7 +364,7 @@ void step_factory_calibration(void)
       load_calibration_table(0xe);
       cVar8 = '\0';
       for (uVar6 = 0; cVar7 = uVar6 == 0xe, uVar6 < 0xe; uVar6 = uVar6 + 1 & 0xff) {
-        compare_float32_reversed_flags(local_58[uVar6],*(undefined4 *)(DAT_0800f1bc + uVar6 * 4));
+        compare_float32_reversed_flags(expected_coefficient_bits[uVar6],adc_calibration_table.coefficient_bits[uVar6]);
         if (cVar7 == '\0') {
           cVar8 = cVar8 + '\x01';
         }
@@ -354,7 +394,6 @@ void step_factory_calibration(void)
 void step_voltage_calibration(void)
 
 {
-  byte *pbVar1;
   char cVar2;
   int iVar3;
   undefined4 uVar4;
@@ -366,64 +405,62 @@ void step_voltage_calibration(void)
 
   cVar2 = *calibration_step_ptr_08029d58;
   if (cVar2 == '\0') {
-    *gpiob_brr_addr_08029d5c = 0x20;
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
     iVar3 = qualify_calibration_voltage_inputs(0);
     if (iVar3 == 1) {
-      *DAT_08029d60 = 0;
+      calibration_capture.sample_count = 0;
       for (uVar6 = 0; uVar6 < 10; uVar6 = uVar6 + 1 & 0xff) {
-        *(undefined4 *)(DAT_08029d64 + uVar6 * 4) = 0;
+        calibration_sample_sums[uVar6] = 0;
       }
       *calibration_step_ptr_08029d58 = '\x01';
     }
     stop_charger_output_and_clear_mode();
   }
   else if (cVar2 == '\x01') {
-    gpiob_brr_addr_08029d5c[-1] = 0x20;
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     for (uVar6 = 0; uVar6 < 9; uVar6 = uVar6 + 1 & 0xff) {
-      *(int *)(DAT_08029d64 + uVar6 * 4) =
-           *(int *)(DAT_08029d64 + uVar6 * 4) + *(int *)(DAT_08029d68 + uVar6 * 4);
+      calibration_sample_sums[uVar6] =
+           calibration_sample_sums[uVar6] + *(int *)(DAT_08029d68 + uVar6 * 4);
     }
-    *(int *)(DAT_08029d64 + 0x24) = *(int *)(DAT_08029d64 + 0x24) + *(int *)(DAT_08029d68 + 0x24);
-    pbVar1 = DAT_08029d60;
-    *DAT_08029d60 = *DAT_08029d60 + 1;
-    if (199 < *pbVar1) {
-      if (*(char *)(DAT_08029d6c + 0xa7) == '\0') {
+    calibration_sample_sums[9] = calibration_sample_sums[9] + *(int *)(DAT_08029d68 + 0x24);
+    ++calibration_capture.sample_count;
+    if (calibration_capture.sample_count >= 200) {
+      if (stock_charger_runtime->voltage_calibration_mode == VOLTAGE_CALIBRATION_CELLS) {
         for (uVar6 = 0; uVar6 < 6; uVar6 = uVar6 + 1 & 0xff) {
-          uVar5 = uint32_to_float32(*(uint *)(DAT_08029d64 + uVar6 * 4) / 200);
-          uVar4 = uint32_to_float32(*(undefined2 *)(DAT_08029d70 + uVar6 * 2));
+          uVar5 = uint32_to_float32(calibration_sample_sums[uVar6] / 200);
+          uVar4 = uint32_to_float32(voltage_calibration_editor.reference_mv[uVar6]);
           uVar5 = soft_float32_divide(uVar4,uVar5);
-          *(undefined4 *)(DAT_08029d74 + uVar6 * 4) = uVar5;
+          adc_calibration_table.coefficient_bits[uVar6] = uVar5;
         }
       }
       else {
-        uVar5 = uint32_to_float32(*(uint *)(DAT_08029d64 + 0x1c) / 200);
-        uVar4 = uint32_to_float32(*(undefined2 *)(DAT_08029d70 + 0xc));
+        uVar5 = uint32_to_float32(calibration_sample_sums[7] / 200);
+        uVar4 = uint32_to_float32(voltage_calibration_editor.reference_mv[6]);
         uVar5 = soft_float32_divide(uVar4,uVar5);
-        *(undefined4 *)(DAT_08029d74 + 0x1c) = uVar5;
+        adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN] = uVar5;
       }
       *calibration_status_code_ptr_08029d78 = 1;
       *calibration_step_ptr_08029d58 = '\x0e';
-      *DAT_08029d60 = 0;
+      calibration_capture.sample_count = 0;
     }
   }
   else if (cVar2 == '\x0e') {
-    *(undefined4 *)(DAT_08029d74 + 0x38) = 0;
+    adc_calibration_table.check_bits = 0;
     for (uVar6 = 0; uVar6 < 0xe; uVar6 = uVar6 + 1 & 0xff) {
-      uVar5 = soft_float32_add(*(undefined4 *)(DAT_08029d74 + 0x38),
-                           *(undefined4 *)(DAT_08029d74 + uVar6 * 4));
-      *(undefined4 *)(DAT_08029d74 + 0x38) = uVar5;
+      uVar5 = soft_float32_add(adc_calibration_table.check_bits,
+                           adc_calibration_table.coefficient_bits[uVar6]);
+      adc_calibration_table.check_bits = uVar5;
     }
-    uVar8 = float32_to_float64(*(undefined4 *)(DAT_08029d74 + 0x38));
+    uVar8 = float32_to_float64(adc_calibration_table.check_bits);
     soft_float64_add((int)uVar8,(int)((ulonglong)uVar8 >> 0x20),DAT_08029d7c,DAT_08029d80);
     uVar5 = float64_to_float32();
-    iVar3 = DAT_08029d74;
-    *(undefined4 *)(DAT_08029d74 + 0x38) = uVar5;
-    copy_memory_bytes(local_58,iVar3,0x38);
+    adc_calibration_table.check_bits = uVar5;
+    memcpy(local_58, adc_calibration_table.coefficient_bits, sizeof(adc_calibration_table.coefficient_bits));
     write_active_calibration_record();
     load_calibration_table(0xe);
     cVar2 = '\0';
     for (uVar6 = 0; cVar7 = uVar6 == 0xe, uVar6 < 0xe; uVar6 = uVar6 + 1 & 0xff) {
-      compare_float32_reversed_flags(local_58[uVar6],*(undefined4 *)(DAT_08029d74 + uVar6 * 4));
+      compare_float32_reversed_flags(local_58[uVar6],adc_calibration_table.coefficient_bits[uVar6]);
       if (cVar7 == '\0') {
         cVar2 = cVar2 + '\x01';
       }
@@ -464,71 +501,49 @@ void reset_calibration_state_and_stop_output(void)
   return;
 }
 
-/* 0x0801BE14 - Load and validate the factory record from 0x0807F800 into the live table.
- * Read 60 bytes. Validate the stored check value (float sum of 14 coefficients
- * plus 8.888888, rounded to float) and an erased-byte heuristic. On failure,
- * copy the 14 built-in coefficients from 0x08040818.
- * The Thumb comparison uses condition flags, which Ghidra renders as stale cVar5. */
-void load_factory_calibration_table(uint param_1)
+static void load_calibration_record(uint32_t flash_address, unsigned coefficient_count);
 
+/* 0x0801BE14 - Load and validate the factory record into the live table. */
+void load_factory_calibration_table(unsigned coefficient_count)
 {
-  int iVar1;
-  uint uVar2;
-  undefined4 uVar3;
-  uint uVar4;
-  char cVar5;
-  undefined8 uVar6;
-
-  iVar1 = adc_calibration_table_addr_0801be9c;
-  uVar3 = 0;
-  uVar4 = 0;
-  copy_flash_halfwords(adc_calibration_table_addr_0801be9c,factory_calibration_flash_addr_0801bea0,0x3c);
-  for (uVar2 = 0; cVar5 = uVar2 == param_1, (int)uVar2 < (int)param_1; uVar2 = uVar2 + 1 & 0xff) {
-    uVar3 = soft_float32_add(uVar3,*(undefined4 *)(adc_calibration_table_addr_0801be9c + uVar2 * 4));
-    if (*(char *)(iVar1 + uVar2) == -1) {
-      uVar4 = uVar4 + 1 & 0xff;
-    }
-  }
-  uVar6 = float32_to_float64(uVar3);
-  soft_float64_add((int)uVar6,(int)((ulonglong)uVar6 >> 0x20),DAT_0801bea4,DAT_0801bea8);
-  uVar3 = float64_to_float32();
-  compare_float32_reversed_flags(*(undefined4 *)(adc_calibration_table_addr_0801be9c + param_1 * 4),uVar3);
-  if ((cVar5 == '\0') || ((int)param_1 / 2 <= (int)uVar4)) {
-    copy_memory_bytes(adc_calibration_table_addr_0801be9c,built_in_adc_calibration_defaults_addr_0801beac,param_1 << 2);
-  }
-  return;
+  load_calibration_record(STOCK_FACTORY_CALIBRATION_ADDRESS, coefficient_count);
 }
 
-/* Load and validate the active record at 0x0807FC00 into the live table.
- * Uses the same 60-byte record and fallback checks as the factory reader. */
-void load_calibration_table(uint param_1)
-
+/* 0x0801C040 - Load and validate the active record into the live table. */
+void load_calibration_table(unsigned coefficient_count)
 {
-  int iVar1;
-  uint uVar2;
-  undefined4 uVar3;
-  uint uVar4;
-  char cVar5;
-  undefined8 uVar6;
+  load_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, coefficient_count);
+}
 
-  iVar1 = adc_calibration_table_addr_0801c0c8;
-  uVar3 = 0;
-  uVar4 = 0;
-  copy_flash_halfwords(adc_calibration_table_addr_0801c0c8,active_calibration_flash_addr_0801c0cc,0x3c);
-  for (uVar2 = 0; cVar5 = uVar2 == param_1, (int)uVar2 < (int)param_1; uVar2 = uVar2 + 1 & 0xff) {
-    uVar3 = soft_float32_add(uVar3,*(undefined4 *)(adc_calibration_table_addr_0801c0c8 + uVar2 * 4));
-    if (*(char *)(iVar1 + uVar2) == -1) {
-      uVar4 = uVar4 + 1 & 0xff;
+static void load_calibration_record(uint32_t flash_address, unsigned coefficient_count)
+{
+  static const uint32_t default_coefficients[] = STOCK_ADC_COEFFICIENT_BITS;
+  uint8_t *record_bytes = (uint8_t *)&adc_calibration_table;
+  uint16_t record_halfwords[sizeof(adc_calibration_table) / sizeof(uint16_t)];
+  unsigned erased_prefix_bytes = 0;
+  float coefficient_sum = 0.0f;
+  float stored_check;
+
+  copy_flash_halfwords(record_halfwords, (const uint16_t *)(uintptr_t)flash_address,
+                       sizeof(record_halfwords));
+  memcpy(&adc_calibration_table, record_halfwords, sizeof(adc_calibration_table));
+  for (unsigned index = 0; index < coefficient_count; ++index) {
+    float coefficient;
+    memcpy(&coefficient, &adc_calibration_table.coefficient_bits[index], sizeof(coefficient));
+    coefficient_sum += coefficient;
+    /* The erased-data heuristic scans the first 14 bytes for the stock call count. */
+    if (record_bytes[index] == UINT8_MAX) {
+      ++erased_prefix_bytes;
     }
   }
-  uVar6 = float32_to_float64(uVar3);
-  soft_float64_add((int)uVar6,(int)((ulonglong)uVar6 >> 0x20),DAT_0801c0d0,DAT_0801c0d4);
-  uVar3 = float64_to_float32();
-  compare_float32_reversed_flags(*(undefined4 *)(adc_calibration_table_addr_0801c0c8 + param_1 * 4),uVar3);
-  if ((cVar5 == '\0') || ((int)param_1 / 2 <= (int)uVar4)) {
-    copy_memory_bytes(adc_calibration_table_addr_0801c0c8,built_in_adc_calibration_defaults_addr_0801c0d8,param_1 << 2);
+
+  size_t coefficient_bytes = coefficient_count * sizeof(float);
+  memcpy(&stored_check, record_bytes + coefficient_bytes, sizeof(stored_check));
+  /* The Thumb branch checks the comparison flags before applying the erased-data check. */
+  float computed_check = (float)((double)coefficient_sum + 8.888888);
+  if (stored_check != computed_check || erased_prefix_bytes >= coefficient_count / 2) {
+    memcpy(adc_calibration_table.coefficient_bits, default_coefficients, coefficient_bytes);
   }
-  return;
 }
 
 /* 0x080238BC - Write the factory calibration record at 0x0807F800.
@@ -537,11 +552,8 @@ void load_calibration_table(uint param_1)
 void write_factory_calibration_record(void)
 
 {
-  undefined1 uVar1;
-
-  uVar1 = write_internal_flash_halfwords(adc_calibration_table_addr_080238d4,factory_calibration_flash_addr_080238d0,0x3c);
-  *calibration_flash_write_status_ptr_080238d8 = uVar1;
-  return;
+  flash_write_status = write_internal_flash_halfwords(
+      (int)(uintptr_t)&adc_calibration_table, STOCK_FACTORY_CALIBRATION_ADDRESS, 0x3C);
 }
 
 /* 0x08023994 - Save the live calibration table to the active record at 0x0807FC00.
@@ -549,71 +561,69 @@ void write_factory_calibration_record(void)
 void write_active_calibration_record(void)
 
 {
-  undefined1 uVar1;
-
-  uVar1 = write_internal_flash_halfwords(adc_calibration_table_addr_080239ac,active_calibration_flash_addr_080239a8,0x1e);
-  *calibration_flash_write_status_ptr_080239b0 = uVar1;
-  return;
+  flash_write_status = write_internal_flash_halfwords(
+      (int)(uintptr_t)&adc_calibration_table, STOCK_ACTIVE_CALIBRATION_ADDRESS,
+      sizeof(adc_calibration_table) / sizeof(uint16_t));
 }
 
 /* 0x0801C0DC - Qualify calibration voltages before collecting reference samples.
  * Require 101 consecutive passes. Track cell, output and input range failures
  * separately. At 100 failures of one type, publish calibration code 10, 11 or
  * 12 respectively, clear the active calibration mode and reset the counters. */
-bool qualify_calibration_voltage_inputs(undefined4 param_1)
+bool qualify_calibration_voltage_inputs(undefined4 factory_mode)
 
 {
-  byte bVar1;
-  int iVar2;
+  uint8_t pass_count;
+  int range_status;
 
-  iVar2 = check_calibration_voltage_ranges(param_1);
-  if (iVar2 == 1) {
-    *DAT_0801c1b4 = *DAT_0801c1b4 + 1;
+  range_status = check_calibration_voltage_ranges(factory_mode);
+  if (range_status == 1) {
+    calibration_capture.cell_range_failure_count = calibration_capture.cell_range_failure_count + 1;
   }
-  else if (iVar2 == 2) {
-    *DAT_0801c1b8 = *DAT_0801c1b8 + 1;
+  else if (range_status == 2) {
+    calibration_capture.output_range_failure_count = calibration_capture.output_range_failure_count + 1;
   }
-  else if (iVar2 == 3) {
-    *DAT_0801c1bc = *DAT_0801c1bc + 1;
+  else if (range_status == 3) {
+    calibration_capture.input_range_failure_count = calibration_capture.input_range_failure_count + 1;
   }
-  if (iVar2 == 0) {
-    *calibration_consecutive_pass_count_ptr_0801c1c0 = *calibration_consecutive_pass_count_ptr_0801c1c0 + 1;
+  if (range_status == 0) {
+    calibration_capture.sample_count = calibration_capture.sample_count + 1;
   }
   else {
-    *calibration_consecutive_pass_count_ptr_0801c1c0 = 0;
-    if (*DAT_0801c1b4 < 100) {
-      if (*DAT_0801c1b8 < 100) {
-        if (99 < *DAT_0801c1bc) {
+    calibration_capture.sample_count = 0;
+    if (calibration_capture.cell_range_failure_count < 100) {
+      if (calibration_capture.output_range_failure_count < 100) {
+        if (calibration_capture.input_range_failure_count >= 100) {
           *calibration_status_code_ptr_0801c1c4 = 0xc;
           *calibration_mode_ptr_0801c1c8 = 0;
-          *DAT_0801c1b4 = 0;
-          *DAT_0801c1b8 = 0;
-          *DAT_0801c1bc = 0;
+          calibration_capture.cell_range_failure_count = 0;
+          calibration_capture.output_range_failure_count = 0;
+          calibration_capture.input_range_failure_count = 0;
         }
       }
       else {
         *calibration_status_code_ptr_0801c1c4 = 0xb;
         *calibration_mode_ptr_0801c1c8 = 0;
-        *DAT_0801c1b4 = 0;
-        *DAT_0801c1b8 = 0;
-        *DAT_0801c1bc = 0;
+        calibration_capture.cell_range_failure_count = 0;
+        calibration_capture.output_range_failure_count = 0;
+        calibration_capture.input_range_failure_count = 0;
       }
     }
     else {
       *calibration_status_code_ptr_0801c1c4 = 10;
       *calibration_mode_ptr_0801c1c8 = 0;
-      *DAT_0801c1b4 = 0;
-      *DAT_0801c1b8 = 0;
-      *DAT_0801c1bc = 0;
+      calibration_capture.cell_range_failure_count = 0;
+      calibration_capture.output_range_failure_count = 0;
+      calibration_capture.input_range_failure_count = 0;
     }
   }
-  bVar1 = *calibration_consecutive_pass_count_ptr_0801c1c0;
-  if (100 < bVar1) {
-    *DAT_0801c1b4 = 0;
-    *DAT_0801c1b8 = 0;
-    *DAT_0801c1bc = 0;
+  pass_count = calibration_capture.sample_count;
+  if (100 < pass_count) {
+    calibration_capture.cell_range_failure_count = 0;
+    calibration_capture.output_range_failure_count = 0;
+    calibration_capture.input_range_failure_count = 0;
   }
-  return 100 < bVar1;
+  return 100 < pass_count;
 }
 
 /* 0x0800E7E4 - Check calibration voltage ranges using scaled ADC readings.
@@ -660,7 +670,7 @@ undefined4 check_calibration_voltage_ranges(int param_1)
     }
   }
   if ((param_1 == 0) &&
-     (cVar3 = *(char *)(DAT_0800e938 + 0xa7) != '\0', *(char *)(DAT_0800e938 + 0xa7) == '\x01')) {
+     (cVar3 = stock_charger_runtime->voltage_calibration_mode != VOLTAGE_CALIBRATION_CELLS, stock_charger_runtime->voltage_calibration_mode == VOLTAGE_CALIBRATION_PACK)) {
     uVar1 = uint32_to_float32(*(undefined4 *)(scaled_adc1_samples_addr_0800e920 + 0x1c));
     uVar1 = soft_float32_multiply(uVar1,*(undefined4 *)(factory_adc_scale_table_addr_0800e924 + 0x1c));
     compare_float32_flags(uVar1,DAT_0800e930);
@@ -674,7 +684,7 @@ undefined4 check_calibration_voltage_ranges(int param_1)
   }
   else {
 LAB_0800e8c0:
-    if (*(char *)(DAT_0800e938 + 0xa7) == '\0') {
+    if (stock_charger_runtime->voltage_calibration_mode == VOLTAGE_CALIBRATION_CELLS) {
       for (uVar2 = 0; cVar3 = 5 < uVar2, uVar2 < 6; uVar2 = uVar2 + 1 & 0xff) {
         uVar1 = uint32_to_float32(*(undefined4 *)(scaled_adc1_samples_addr_0800e920 + uVar2 * 4));
         uVar1 = soft_float32_multiply(uVar1,*(undefined4 *)(factory_adc_scale_table_addr_0800e924 + uVar2 * 4));
@@ -699,159 +709,161 @@ LAB_0800e8c0:
 undefined4 handle_voltage_calibration_keys(void)
 
 {
-  byte *pbVar1;
-  int iVar2;
-  undefined4 uVar3;
+  undefined4 input_handled;
   
-  iVar2 = DAT_08025d74;
-  pbVar1 = DAT_08025d70;
-  if ((*DAT_08025d60 == '\n') && (*DAT_08025d64 != '\0')) {
-    if (*(char *)(DAT_08025d68 + 0xa7) == '\0') {
-      switch(*DAT_08025d64) {
-      case '\x02':
-        if ((*calibration_edit_active_ptr_08025d6c == '\x01') && (*DAT_08025d70 < 6)) {
-          if (*(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) == 0) {
-            *(undefined2 *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) = 0x10cc;
+  if ((active_screen_id == B6NEO_SCREEN_VOLTAGE_CALIBRATION) && (keypad_action != B6NEO_KEY_NONE)) {
+    if (stock_charger_runtime->voltage_calibration_mode == VOLTAGE_CALIBRATION_CELLS) {
+      switch (keypad_action) {
+      case B6NEO_KEY_PC14_TAP:
+        if ((voltage_calibration_editor.editing_value == '\x01') && (voltage_calibration_editor.selected_item < 6)) {
+          if (voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] == 0) {
+            voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] = 4300;
           }
           else {
-            *(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) =
-                 *(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) + -1;
+            voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] =
+                 voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] + -1;
           }
         }
         break;
-      case '\x03':
-        if (*calibration_edit_active_ptr_08025d6c == '\0') {
-          *DAT_08025d70 = *DAT_08025d70 + 1;
-          if (7 < *pbVar1) {
-            *pbVar1 = 0;
+      case B6NEO_KEY_PA10_TAP:
+        if (voltage_calibration_editor.editing_value == '\0') {
+          voltage_calibration_editor.selected_item = voltage_calibration_editor.selected_item + 1;
+          if (7 < voltage_calibration_editor.selected_item) {
+            voltage_calibration_editor.selected_item = 0;
           }
         }
-        else if ((*DAT_08025d70 < 6) &&
-                (*(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) =
-                      *(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) + 1,
-                0x10cc < *(ushort *)(iVar2 + (uint)*DAT_08025d70 * 2))) {
-          *(undefined2 *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) = 0;
+        else if ((voltage_calibration_editor.selected_item < 6) &&
+                (voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] =
+                      voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] + 1,
+                voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] > 4300)) {
+          voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] = 0;
         }
         break;
-      case '\x04':
-        if (*DAT_08025d70 < 6) {
-          *calibration_edit_active_ptr_08025d6c = *calibration_edit_active_ptr_08025d6c == '\0';
+      case B6NEO_KEY_PC15_TAP:
+        if (voltage_calibration_editor.selected_item < 6) {
+          voltage_calibration_editor.editing_value = voltage_calibration_editor.editing_value == '\0';
         }
-        else if (*DAT_08025d70 == 7) {
-          (**(code **)(DAT_08025d7c + 0x1c))();
-          *DAT_08025d60 = '\x02';
-          if (*(char *)(DAT_08025d7c + 0xb) != '\x02') {
-            *(undefined1 *)(DAT_08025d7c + 0xb) = 2;
+        else if (voltage_calibration_editor.selected_item == 7) {
+          pop_screen_and_request_transition();
+          active_screen_id = B6NEO_SCREEN_CELL_MONITOR;
+          if (get_requested_screen_id() != B6NEO_SCREEN_CELL_MONITOR) {
+            set_requested_screen_id(B6NEO_SCREEN_CELL_MONITOR);
           }
           reset_calibration_state_and_stop_output();
         }
         break;
-      case '\x05':
-        if ((*calibration_edit_active_ptr_08025d6c == '\x01') && (*DAT_08025d70 < 6)) {
-          if (*(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) == 0) {
-            *(undefined2 *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) = 0x10cc;
+      case B6NEO_KEY_PC14_HOLD:
+        if ((voltage_calibration_editor.editing_value == '\x01') && (voltage_calibration_editor.selected_item < 6)) {
+          if (voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] == 0) {
+            voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] = 4300;
           }
           else {
-            *(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) =
-                 *(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) + -1;
+            voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] =
+                 voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] + -1;
           }
-          *keypad_hold_rearm_request_ptr_08025d78 = 1;
+          keypad_hold_rearm_request = 1;
         }
         break;
-      case '\x06':
-        if ((*calibration_edit_active_ptr_08025d6c == '\x01') && (*DAT_08025d70 < 6)) {
-          *(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) =
-               *(short *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) + 1;
-          if (0x10cc < *(ushort *)(iVar2 + (uint)*DAT_08025d70 * 2)) {
-            *(undefined2 *)(DAT_08025d74 + (uint)*DAT_08025d70 * 2) = 0;
+      case B6NEO_KEY_PA10_HOLD:
+        if ((voltage_calibration_editor.editing_value == '\x01') && (voltage_calibration_editor.selected_item < 6)) {
+          voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] =
+               voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] + 1;
+          if (voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] > 4300) {
+            voltage_calibration_editor.reference_mv[voltage_calibration_editor.selected_item] = 0;
           }
-          *keypad_hold_rearm_request_ptr_08025d78 = 1;
+          keypad_hold_rearm_request = 1;
         }
         break;
-      case '\a':
-        if (*DAT_08025d70 == 6) {
-          *calibration_edit_active_ptr_08025d6c = *calibration_edit_active_ptr_08025d6c == '\0';
+      case B6NEO_KEY_PC15_HOLD:
+        if (voltage_calibration_editor.selected_item == 6) {
+          voltage_calibration_editor.editing_value = voltage_calibration_editor.editing_value == '\0';
           *calibration_mode_ptr_08025d80 = 2;
           *calibration_status_code_ptr_08025d84 = 9;
           *calibration_step_ptr_08025d88 = 0;
           stop_charger_output_and_clear_mode();
         }
+        break;
+      default:
+        break;
       }
     }
-    else if (*(char *)(DAT_08025d68 + 0xa7) == '\x01') {
-      switch(*DAT_08025d64) {
-      case '\x02':
-        if ((*calibration_edit_active_ptr_08025d6c == '\x01') && (*DAT_08025d70 == 0)) {
-          if (*(short *)(DAT_08025d74 + 0xc) == 0) {
-            *(undefined2 *)(DAT_08025d74 + 0xc) = 0x64c8;
+    else if (stock_charger_runtime->voltage_calibration_mode == VOLTAGE_CALIBRATION_PACK) {
+      switch (keypad_action) {
+      case B6NEO_KEY_PC14_TAP:
+        if ((voltage_calibration_editor.editing_value == '\x01') && (voltage_calibration_editor.selected_item == 0)) {
+          if (voltage_calibration_editor.reference_mv[6] == 0) {
+            voltage_calibration_editor.reference_mv[6] = 25800;
           }
           else {
-            *(short *)(DAT_08025d74 + 0xc) = *(short *)(DAT_08025d74 + 0xc) + -1;
+            voltage_calibration_editor.reference_mv[6] = voltage_calibration_editor.reference_mv[6] + -1;
           }
         }
         break;
-      case '\x03':
-        if (*calibration_edit_active_ptr_08025d6c == '\0') {
-          *DAT_08025d70 = *DAT_08025d70 + 1;
-          if (2 < *pbVar1) {
-            *pbVar1 = 0;
+      case B6NEO_KEY_PA10_TAP:
+        if (voltage_calibration_editor.editing_value == '\0') {
+          voltage_calibration_editor.selected_item = voltage_calibration_editor.selected_item + 1;
+          if (2 < voltage_calibration_editor.selected_item) {
+            voltage_calibration_editor.selected_item = 0;
           }
         }
-        else if ((*DAT_08025d70 == 0) &&
-                (*(short *)(DAT_08025d74 + 0xc) = *(short *)(DAT_08025d74 + 0xc) + 1,
-                0x64c8 < *(ushort *)(iVar2 + 0xc))) {
-          *(undefined2 *)(DAT_08025d74 + 0xc) = 0;
+        else if ((voltage_calibration_editor.selected_item == 0) &&
+                (voltage_calibration_editor.reference_mv[6] = voltage_calibration_editor.reference_mv[6] + 1,
+                voltage_calibration_editor.reference_mv[6] > 25800)) {
+          voltage_calibration_editor.reference_mv[6] = 0;
         }
         break;
-      case '\x04':
-        if (*DAT_08025d70 == 0) {
-          *calibration_edit_active_ptr_08025d6c = *calibration_edit_active_ptr_08025d6c == '\0';
+      case B6NEO_KEY_PC15_TAP:
+        if (voltage_calibration_editor.selected_item == 0) {
+          voltage_calibration_editor.editing_value = voltage_calibration_editor.editing_value == '\0';
         }
-        else if (*DAT_08025d70 == 2) {
-          (**(code **)(DAT_08025d7c + 0x1c))();
-          *DAT_08025d60 = '\x02';
-          if (*(char *)(DAT_08025d7c + 0xb) != '\x02') {
-            *(undefined1 *)(DAT_08025d7c + 0xb) = 2;
+        else if (voltage_calibration_editor.selected_item == 2) {
+          pop_screen_and_request_transition();
+          active_screen_id = B6NEO_SCREEN_CELL_MONITOR;
+          if (get_requested_screen_id() != B6NEO_SCREEN_CELL_MONITOR) {
+            set_requested_screen_id(B6NEO_SCREEN_CELL_MONITOR);
           }
           reset_calibration_state_and_stop_output();
         }
         break;
-      case '\x05':
-        if ((*calibration_edit_active_ptr_08025d6c == '\x01') && (*DAT_08025d70 == 0)) {
-          if (*(short *)(DAT_08025d74 + 0xc) == 0) {
-            *(undefined2 *)(DAT_08025d74 + 0xc) = 0x64c8;
+      case B6NEO_KEY_PC14_HOLD:
+        if ((voltage_calibration_editor.editing_value == '\x01') && (voltage_calibration_editor.selected_item == 0)) {
+          if (voltage_calibration_editor.reference_mv[6] == 0) {
+            voltage_calibration_editor.reference_mv[6] = 25800;
           }
           else {
-            *(short *)(DAT_08025d74 + 0xc) = *(short *)(DAT_08025d74 + 0xc) + -2;
+            voltage_calibration_editor.reference_mv[6] = voltage_calibration_editor.reference_mv[6] + -2;
           }
-          *keypad_hold_rearm_request_ptr_08025d78 = 1;
+          keypad_hold_rearm_request = 1;
         }
         break;
-      case '\x06':
-        if ((*calibration_edit_active_ptr_08025d6c == '\x01') && (*DAT_08025d70 == 0)) {
-          *(short *)(DAT_08025d74 + 0xc) = *(short *)(DAT_08025d74 + 0xc) + 2;
-          if (0x64c8 < *(ushort *)(iVar2 + 0xc)) {
-            *(undefined2 *)(DAT_08025d74 + 0xc) = 0;
+      case B6NEO_KEY_PA10_HOLD:
+        if ((voltage_calibration_editor.editing_value == '\x01') && (voltage_calibration_editor.selected_item == 0)) {
+          voltage_calibration_editor.reference_mv[6] = voltage_calibration_editor.reference_mv[6] + 2;
+          if (voltage_calibration_editor.reference_mv[6] > 25800) {
+            voltage_calibration_editor.reference_mv[6] = 0;
           }
-          *keypad_hold_rearm_request_ptr_08025d78 = 1;
+          keypad_hold_rearm_request = 1;
         }
         break;
-      case '\a':
-        if (*DAT_08025d70 == 1) {
-          *calibration_edit_active_ptr_08025d6c = *calibration_edit_active_ptr_08025d6c == '\0';
+      case B6NEO_KEY_PC15_HOLD:
+        if (voltage_calibration_editor.selected_item == 1) {
+          voltage_calibration_editor.editing_value = voltage_calibration_editor.editing_value == '\0';
           *calibration_mode_ptr_08025d80 = 2;
           *calibration_status_code_ptr_08025d84 = 9;
           *calibration_step_ptr_08025d88 = 0;
           stop_charger_output_and_clear_mode();
         }
+        break;
+      default:
+        break;
       }
     }
-    uVar3 = 1;
+    input_handled = 1;
   }
   else {
-    uVar3 = 0;
+    input_handled = 0;
   }
-  return uVar3;
+  return input_handled;
 }
 
 /* 0x08024D4C - Show six cell readings, input/output voltage, output current and calibration status. */
@@ -919,21 +931,21 @@ void handle_calibration_and_output_debug_input(void)
 
   pbVar2 = output_debug_selected_control_ptr_0800ea50;
   pcVar1 = output_debug_mode_ptr_0800ea44;
-  if (*DAT_0800ea3c == '\t') {
-    switch(*DAT_0800ea40) {
-    case 2:
-    case 5:
+  if (active_screen_id == B6NEO_SCREEN_CALIBRATE) {
+    switch (keypad_action) {
+    case B6NEO_KEY_PC14_TAP:
+    case B6NEO_KEY_PC14_HOLD:
       if (*output_debug_mode_ptr_0800ea44 == '\x01') {
         decrease_output_debug_setting();
       }
       break;
-    case 3:
-    case 6:
+    case B6NEO_KEY_PA10_TAP:
+    case B6NEO_KEY_PA10_HOLD:
       if (*output_debug_mode_ptr_0800ea44 == '\x01') {
         increase_output_debug_setting();
       }
       break;
-    case 4:
+    case B6NEO_KEY_PC15_TAP:
       if (*output_debug_mode_ptr_0800ea44 == '\x01') {
         if ((*DAT_0800ea48 == '\0') && (*DAT_0800ea4c == '\0')) {
           *output_debug_selected_control_ptr_0800ea50 = *output_debug_selected_control_ptr_0800ea50 + 1;
@@ -953,16 +965,16 @@ void handle_calibration_and_output_debug_input(void)
         stop_charger_output_and_clear_mode();
       }
       break;
-    case 7:
-      (**(code **)(DAT_0800ea60 + 0x1c))();
-      *DAT_0800ea3c = '\x01';
-      if (*(char *)(DAT_0800ea60 + 0xb) != '\x01') {
-        *(undefined1 *)(DAT_0800ea60 + 0xb) = 1;
+    case B6NEO_KEY_PC15_HOLD:
+      pop_screen_and_request_transition();
+      active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
+      if (get_requested_screen_id() != B6NEO_SCREEN_MAIN_CHARGER) {
+        set_requested_screen_id(B6NEO_SCREEN_MAIN_CHARGER);
       }
       reset_calibration_state_and_stop_output();
       break;
     /* Switch Calibrate/Debug. Entering Debug clears PWM and the PB5 enable. */
-    case 10:
+    case B6NEO_KEY_PC15_PC14_HOLD:
       *output_debug_mode_ptr_0800ea44 = *output_debug_mode_ptr_0800ea44 == '\0';
       if (*pcVar1 == '\x01') {
         set_output_pwm_period_profile(0);
@@ -970,6 +982,9 @@ void handle_calibration_and_output_debug_input(void)
         *debug_pwm_enabled_flag_ptr_0800ea64 = 0;
         *debug_relay_enabled_flag_ptr_0800ea68 = 0;
       }
+      break;
+    default:
+      break;
     }
   }
   return;
@@ -984,13 +999,15 @@ void decrease_output_debug_setting(void)
     if (10 < *debug_bu_ccr2_value_ptr_080133a4) {
       *debug_bu_ccr2_value_ptr_080133a4 = *debug_bu_ccr2_value_ptr_080133a4 - 1;
     }
-    *(uint *)(*output_tim1_handle_ptr_080133a8 + 0x38) = (uint)*debug_bu_ccr2_value_ptr_080133a4;
+    __HAL_TIM_SET_COMPARE(stock_output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL,
+                          *debug_bu_ccr2_value_ptr_080133a4);
     break;
   case 1:
     if (10 < *debug_bo_ccr1_value_ptr_080133ac) {
       *debug_bo_ccr1_value_ptr_080133ac = *debug_bo_ccr1_value_ptr_080133ac - 1;
     }
-    *(uint *)(*output_tim1_handle_ptr_080133a8 + 0x34) = (uint)*debug_bo_ccr1_value_ptr_080133ac;
+    __HAL_TIM_SET_COMPARE(stock_output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL,
+                          *debug_bo_ccr1_value_ptr_080133ac);
     break;
   case 2:
     if (3000 < *debug_voltage_setpoint_mv_ptr_080133b0) {
@@ -1006,7 +1023,7 @@ void decrease_output_debug_setting(void)
     break;
   case 4:
     *debug_relay_enabled_flag_ptr_080133c4 = 0;
-    *gpiob_brr_addr_080133c8 = 0x20;
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
   }
   return;
 }
@@ -1020,16 +1037,18 @@ void increase_output_debug_setting(void)
     if (*debug_bu_ccr2_value_ptr_0801348c < *DAT_08013490) {
       *debug_bu_ccr2_value_ptr_0801348c = *debug_bu_ccr2_value_ptr_0801348c + 1;
     }
-    *(uint *)(*output_tim1_handle_ptr_08013494 + 0x38) = (uint)*debug_bu_ccr2_value_ptr_0801348c;
+    __HAL_TIM_SET_COMPARE(stock_output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL,
+                          *debug_bu_ccr2_value_ptr_0801348c);
     break;
   case 1:
     if (*debug_bo_ccr1_value_ptr_08013498 < *DAT_08013490) {
       *debug_bo_ccr1_value_ptr_08013498 = *debug_bo_ccr1_value_ptr_08013498 + 1;
     }
-    *(uint *)(*output_tim1_handle_ptr_08013494 + 0x34) = (uint)*debug_bo_ccr1_value_ptr_08013498;
+    __HAL_TIM_SET_COMPARE(stock_output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL,
+                          *debug_bo_ccr1_value_ptr_08013498);
     break;
   case 2:
-    if ((*debug_voltage_setpoint_mv_ptr_0801349c < 30000) && (*(ushort *)(DAT_080134a0 + 0x30) < 0x733c)) {
+    if ((*debug_voltage_setpoint_mv_ptr_0801349c < 30000) && (*(ushort *)(DAT_080134a0 + 0x30) < 29500)) {
       *debug_voltage_setpoint_mv_ptr_0801349c = *debug_voltage_setpoint_mv_ptr_0801349c + 500;
     }
     seed_output_pwm_from_voltage_ratio(*debug_voltage_setpoint_mv_ptr_0801349c,DAT_080134a0 + 0x54,0);
@@ -1042,9 +1061,7 @@ void increase_output_debug_setting(void)
     break;
   case 4:
     *debug_relay_enabled_flag_ptr_080134b0 = 1;
-    *gpiob_bsrr_addr_080134b4 = 0x20;
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
   }
   return;
 }
-
-#endif

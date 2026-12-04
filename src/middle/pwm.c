@@ -8,17 +8,39 @@
 
 #include "middle/pwm.h"
 
+#include "stm32f1xx_hal.h"
+#include "stm32f1xx_hal_tim.h"
+
+#include "b6neo_hardware.h"
+#include "charge_mgnt.h"
+
 /* Stock v2.17 routines retained for porting review. */
-#if 0
+
+/* The stock RW image initializes both ARR-related fields to 1439 and both
+ * compare shadows to zero. Charge feedback and calibration read the same RAM. */
+uint16_t *const stock_output_pwm_ccr2 = (uint16_t *)(uintptr_t)0x20000016;
+uint16_t *const stock_output_pwm_ccr1 = (uint16_t *)(uintptr_t)0x20000018;
+uint16_t *const stock_output_pwm_period_ticks = (uint16_t *)(uintptr_t)0x2000002C;
+uint16_t *const stock_output_pwm_compare_limit = (uint16_t *)(uintptr_t)0x2000002E;
+
+/* TIM1's stock handle is shared with the board initializer. */
+TIM_HandleTypeDef *const stock_output_pwm_timer = (TIM_HandleTypeDef *)(uintptr_t)0x20002ED4;
+static uint16_t startup_pwm_transition_voltage_mv = 0; /* Stock 0x2000012C. */
+
+enum
+{
+  OUTPUT_PWM_TIMER_CLOCK_HZ = 72000000,
+  OUTPUT_PWM_COMPARE_HEADROOM_TICKS = 30,
+};
 
 /* 0x0803F830 - Start TIM1 channels 1 and 2 and their complementary outputs. */
 void start_output_pwm_channels(void)
 
 {
-  HAL_TIMEx_PWMN_Start(DAT_0803f854,0);
-  HAL_TIM_PWM_Start(DAT_0803f854,0);
-  HAL_TIM_PWM_Start(DAT_0803f854,4);
-  HAL_TIMEx_PWMN_Start(DAT_0803f854,4);
+  HAL_TIMEx_PWMN_Start(stock_output_pwm_timer,B6NEO_BOOST_PWM_CHANNEL);
+  HAL_TIM_PWM_Start(stock_output_pwm_timer,B6NEO_BOOST_PWM_CHANNEL);
+  HAL_TIM_PWM_Start(stock_output_pwm_timer,B6NEO_BUCK_PWM_CHANNEL);
+  HAL_TIMEx_PWMN_Start(stock_output_pwm_timer,B6NEO_BUCK_PWM_CHANNEL);
   return;
 }
 
@@ -26,7 +48,7 @@ void start_output_pwm_channels(void)
 void disable_pb5_and_clear_output_pwm(void)
 
 {
-  *gpiob_brr_addr_0803f82c = 0x20;
+  HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
   clear_output_pwm_compares();
   return;
 }
@@ -35,63 +57,65 @@ void disable_pb5_and_clear_output_pwm(void)
 void set_output_pwm_period_profile(int profile)
 
 {
+  uint32_t auto_reload;
+
   if (profile == 0) {
-    *(uint *)(*DAT_0803ff28 + 0x2c) = DAT_0803ff24 / 50000 - 1;
-    DAT_0803ff28[3] = DAT_0803ff24 / 50000 - 1;
-    *DAT_0803ff2c = (short)(DAT_0803ff24 / 50000) + -0x1f;
-    *DAT_0803ff30 = (short)(DAT_0803ff24 / 50000) + -1;
+    auto_reload = OUTPUT_PWM_TIMER_CLOCK_HZ / 50000 - 1;
   }
   else if (profile == 1) {
-    *(undefined4 *)(*DAT_0803ff28 + 0x2c) = 0x1c1f;
-    DAT_0803ff28[3] = 0x1c1f;
-    *DAT_0803ff2c = 0x1c01;
-    *DAT_0803ff30 = 0x1c1f;
+    auto_reload = 0x1c1f;
   }
   else if (profile == 2) {
-    *(undefined4 *)(*DAT_0803ff28 + 0x2c) = 0x167;
-    DAT_0803ff28[3] = 0x167;
-    *DAT_0803ff2c = 0x149;
-    *DAT_0803ff30 = 0x167;
+    auto_reload = 0x167;
   }
-  return;
+  else {
+    return;
+  }
+  __HAL_TIM_SET_AUTORELOAD(stock_output_pwm_timer, auto_reload);
+  *stock_output_pwm_compare_limit = (uint16_t)(auto_reload - OUTPUT_PWM_COMPARE_HEADROOM_TICKS);
+  *stock_output_pwm_period_ticks = (uint16_t)auto_reload;
 }
 
 /* 0x0803FE14 - Write TIM1 CCR1 and CCR2 and save software copies of the compares. */
-void write_output_pwm_compares(uint param_1,uint param_2,uint param_3)
+void write_output_pwm_compares(uint mode,uint mode_0_command,uint mode_1_or_2_command)
 
 {
-  if (param_1 == 0) {
-    param_1 = param_2;
-    if ((int)(uint)*DAT_0803fe74 < (int)param_2) {
-      param_1 = (uint)*DAT_0803fe74;
+  uint32_t ccr1 = mode_0_command;
+  uint32_t ccr2 = mode;
+  uint32_t compare_limit = *stock_output_pwm_compare_limit;
+
+  if (mode == 0) {
+    ccr2 = mode_0_command;
+    if ((int)compare_limit < (int)mode_0_command) {
+      ccr2 = compare_limit;
     }
-    param_2 = (uint)*DAT_0803fe74;
+    ccr1 = compare_limit;
   }
-  else if (param_1 == 1) {
-    if ((int)(uint)*DAT_0803fe74 < (int)param_3) {
-      param_3 = (uint)*DAT_0803fe74;
+  else if (mode == 1) {
+    if ((int)compare_limit < (int)mode_1_or_2_command) {
+      mode_1_or_2_command = compare_limit;
     }
-    param_1 = (uint)*DAT_0803fe74;
-    param_2 = *DAT_0803fe78 - param_3 & 0xffff;
+    ccr2 = compare_limit;
+    ccr1 = (*stock_output_pwm_period_ticks - mode_1_or_2_command) & 0xffff;
   }
-  else if (param_1 == 2) {
-    param_1 = 0;
-    param_2 = param_3;
+  else if (mode == 2) {
+    ccr2 = 0;
+    ccr1 = mode_1_or_2_command;
   }
-  *(uint *)(*DAT_0803fe7c + 0x34) = param_2;
-  *(uint *)(*DAT_0803fe7c + 0x38) = param_1;
-  *DAT_0803fe80 = (short)param_1;
-  *DAT_0803fe84 = (short)param_2;
-  return;
+
+  __HAL_TIM_SET_COMPARE(stock_output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, ccr1);
+  __HAL_TIM_SET_COMPARE(stock_output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, ccr2);
+  *stock_output_pwm_ccr2 = (uint16_t)ccr2;
+  *stock_output_pwm_ccr1 = (uint16_t)ccr1;
 }
 
 /* 0x0803F7F8 - Zero TIM1 CCR1 and CCR2, then generate an update with TIM1_EGR.UG. */
 void clear_output_pwm_compares(void)
 
 {
-  *(undefined4 *)(*DAT_0803f818 + 0x34) = 0;
-  *(undefined4 *)(*DAT_0803f818 + 0x38) = 0;
-  *(uint *)(*DAT_0803f818 + 0x14) = *(uint *)(*DAT_0803f818 + 0x14) | 1;
+  __HAL_TIM_SET_COMPARE(stock_output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, 0);
+  __HAL_TIM_SET_COMPARE(stock_output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, 0);
+  SET_BIT(stock_output_pwm_timer->Instance->EGR, TIM_EGR_UG);
   return;
 }
 
@@ -99,84 +123,80 @@ void clear_output_pwm_compares(void)
 void stop_output_pwm_channels(void)
 
 {
-  HAL_TIM_PWM_Stop(DAT_0801e668,4);
-  HAL_TIMEx_PWMN_Stop(DAT_0801e668,4);
-  HAL_TIM_PWM_Stop(DAT_0801e668,0);
-  HAL_TIMEx_PWMN_Stop(DAT_0801e668,0);
+  HAL_TIM_PWM_Stop(stock_output_pwm_timer,B6NEO_BUCK_PWM_CHANNEL);
+  HAL_TIMEx_PWMN_Stop(stock_output_pwm_timer,B6NEO_BUCK_PWM_CHANNEL);
+  HAL_TIM_PWM_Stop(stock_output_pwm_timer,B6NEO_BOOST_PWM_CHANNEL);
+  HAL_TIMEx_PWMN_Stop(stock_output_pwm_timer,B6NEO_BOOST_PWM_CHANNEL);
   return;
 }
 
 /* 0x080119E4 - Calculate initial PWM compares from requested output mV and measured input mV. */
-undefined4 seed_output_pwm_from_voltage_ratio(uint param_1,ushort *param_2,undefined4 param_3)
+undefined4 seed_output_pwm_from_voltage_ratio(uint requested_output_mv,ushort *initial_compare,undefined4 profile)
 
 {
-  ushort *puVar1;
-  ushort uVar2;
-  ushort uVar3;
-  ushort uVar4;
+  ushort transition_voltage_mv;
+  ushort mode_0_command;
+  ushort mode_1_command;
   undefined4 uVar5;
   undefined4 uVar6;
   undefined4 uVar7;
   undefined4 uVar8;
 
-  uVar3 = 0;
-  uVar4 = 0;
-  set_output_pwm_period_profile(param_3);
-  uVar5 = uint32_to_float32(*(undefined2 *)(DAT_08011b4c + 8));
-  uVar6 = uint32_to_float32(*DAT_08011b50);
-  uVar7 = uint32_to_float32(*DAT_08011b54);
+  mode_0_command = 0;
+  mode_1_command = 0;
+  set_output_pwm_period_profile(profile);
+  uVar5 = uint32_to_float32(stock_charger_input_status->input_voltage_mv);
+  uVar6 = uint32_to_float32(*stock_output_pwm_period_ticks);
+  uVar7 = uint32_to_float32(*stock_output_pwm_compare_limit);
   uVar6 = soft_float32_divide(uVar7,uVar6);
   soft_float32_multiply(uVar6,uVar5);
-  uVar2 = float32_to_uint32();
-  puVar1 = DAT_08011b58;
-  *DAT_08011b58 = uVar2;
-  if ((int)param_1 < (int)(uint)*puVar1) {
+  transition_voltage_mv = float32_to_uint32();
+  startup_pwm_transition_voltage_mv = transition_voltage_mv;
+  if ((int)requested_output_mv < (int)(uint)startup_pwm_transition_voltage_mv) {
     uVar5 = 0;
-    uVar6 = uint32_to_float32(param_1);
-    uVar7 = uint32_to_float32(*DAT_08011b50);
-    uVar8 = int32_to_float32((uint)*DAT_08011b50 - (uint)*DAT_08011b54);
+    uVar6 = uint32_to_float32(requested_output_mv);
+    uVar7 = uint32_to_float32(*stock_output_pwm_period_ticks);
+    uVar8 = int32_to_float32((uint)*stock_output_pwm_period_ticks - (uint)*stock_output_pwm_compare_limit);
     uVar7 = soft_float32_divide(uVar8,uVar7);
     uVar7 = soft_float32_reverse_subtract(uVar7,0x3f800000);
     soft_float32_multiply(uVar7,uVar6);
-    uVar3 = float32_to_uint32();
-    *DAT_08011b58 = uVar3;
-    uVar6 = uint32_to_float32(*DAT_08011b50);
-    uVar7 = uint32_to_float32(*(undefined2 *)(DAT_08011b4c + 8));
-    uVar8 = uint32_to_float32(*DAT_08011b58);
+    mode_0_command = float32_to_uint32();
+    startup_pwm_transition_voltage_mv = mode_0_command;
+    uVar6 = uint32_to_float32(*stock_output_pwm_period_ticks);
+    uVar7 = uint32_to_float32(stock_charger_input_status->input_voltage_mv);
+    uVar8 = uint32_to_float32(startup_pwm_transition_voltage_mv);
     uVar7 = soft_float32_divide(uVar8,uVar7);
     soft_float32_multiply(uVar7,uVar6);
-    uVar3 = float32_to_uint32();
-    if (uVar3 < 0x1e) {
-      uVar3 = 0x1e;
+    mode_0_command = float32_to_uint32();
+    if (mode_0_command < 30) {
+      mode_0_command = 30;
     }
-    else if (*DAT_08011b54 < uVar3) {
-      uVar3 = *DAT_08011b54;
+    else if (*stock_output_pwm_compare_limit < mode_0_command) {
+      mode_0_command = *stock_output_pwm_compare_limit;
     }
-    *param_2 = uVar3;
+    *initial_compare = mode_0_command;
   }
   else {
     uVar5 = 1;
-    if (((int)(*DAT_08011b58 - 0x32) <= (int)param_1) &&
-       ((int)param_1 <= (int)(*DAT_08011b58 + 0x32))) {
-      param_1 = (uint)(ushort)(*DAT_08011b58 + 100);
+    if (((int)(startup_pwm_transition_voltage_mv - 50) <= (int)requested_output_mv) &&
+       ((int)requested_output_mv <= (int)(startup_pwm_transition_voltage_mv + 50))) {
+      requested_output_mv = (uint)(ushort)(startup_pwm_transition_voltage_mv + 100);
     }
-    uVar6 = uint32_to_float32(*DAT_08011b50);
-    uVar7 = uint32_to_float32(param_1);
-    uVar8 = uint32_to_float32(*DAT_08011b58);
+    uVar6 = uint32_to_float32(*stock_output_pwm_period_ticks);
+    uVar7 = uint32_to_float32(requested_output_mv);
+    uVar8 = uint32_to_float32(startup_pwm_transition_voltage_mv);
     uVar7 = soft_float32_divide(uVar8,uVar7);
     uVar7 = soft_float32_reverse_subtract(uVar7,0x3f800000);
     soft_float32_multiply(uVar7,uVar6);
-    uVar4 = float32_to_uint32();
-    if (uVar4 < 0x1e) {
-      uVar3 = 0x1e;
+    mode_1_command = float32_to_uint32();
+    if (mode_1_command < 30) {
+      mode_0_command = 30;
     }
-    else if (*DAT_08011b54 < uVar4) {
-      uVar3 = *DAT_08011b54;
+    else if (*stock_output_pwm_compare_limit < mode_1_command) {
+      mode_0_command = *stock_output_pwm_compare_limit;
     }
-    *param_2 = uVar4;
+    *initial_compare = mode_1_command;
   }
-  write_output_pwm_compares(uVar5,uVar3,uVar4);
+  write_output_pwm_compares(uVar5,mode_0_command,mode_1_command);
   return uVar5;
 }
-
-#endif

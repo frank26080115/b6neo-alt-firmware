@@ -8,42 +8,63 @@
 
 #include "middle/lcd.h"
 
+#include "b6neo_hardware.h"
+#include "charge_mgnt.h"
+#include "init.h"
+#include "nvm_config.h"
+#include "usb_pd.h"
+
+enum
+{
+  LCD_CONTROLLER_ID_83 = 0x83,
+  LCD_CONTROLLER_ID_98 = 0x98,
+  LCD_BACKLIGHT_WAITING = 0,
+  LCD_BACKLIGHT_LIT = 1,
+  LCD_BACKLIGHT_DIMMED = 2,
+  LCD_BACKLIGHT_PWM_PERIOD = 199,
+};
+
+char lcd_backlight_state;        /* Stock 0x20000190. */
+static uint8_t lcd_controller_id; /* Stock 0x20000191. */
+
+static void lcd_delay_ms(uint32_t delay_ms);
+static uint8_t lcd_read_controller_id(void);
+static void lcd_set_bus_input(void);
+static void lcd_set_bus_output(void);
+static void lcd_read_data8(uint8_t *out_byte);
+static void lcd_write_data16(uint16_t value);
+static void lcd_write_data8(uint8_t value);
+static void lcd_write_command(uint8_t command);
+static void lcd_write_rect_pixels(int x_start, int y_start, int x_end, int y_end,
+                                  const uint16_t *pixel_buffer);
+static void lcd_write_pixel_buffer(const uint16_t *pixel_buffer, uint16_t pixel_count);
+
 /* Stock v2.17 routines retained for porting review. */
-#if 0
 
 void lcd_reset_and_init(void)
-
 {
-  undefined4 *puVar1;
-  char *pcVar2;
-  char cVar3;
-
-  puVar1 = gpiob_bsrr_addr_08019388;
-  *gpiob_bsrr_addr_08019388 = 0x8000;
-  puVar1[1] = 0x1000;
+  /* After sleep-out, read the controller ID to select the command table. */
+  HAL_GPIO_WritePin(B6NEO_LCD_READ_STROBE_PORT, B6NEO_LCD_READ_STROBE_PIN, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(B6NEO_LCD_RESET_PORT, B6NEO_LCD_RESET_PIN, GPIO_PIN_RESET);
   lcd_delay_ms(100);
-  *gpiob_bsrr_addr_08019388 = 0x1000;
+  HAL_GPIO_WritePin(B6NEO_LCD_RESET_PORT, B6NEO_LCD_RESET_PIN, GPIO_PIN_SET);
   lcd_delay_ms(100);
   lcd_write_command(0x11);
-  lcd_delay_ms(0x78);
-  cVar3 = lcd_read_controller_id();
-  pcVar2 = literal_lcd_controller_id_ptr;
-  *literal_lcd_controller_id_ptr = cVar3;
-  if (*pcVar2 == -0x7d) {
+  lcd_delay_ms(120);
+  lcd_controller_id = lcd_read_controller_id();
+  if (lcd_controller_id == LCD_CONTROLLER_ID_83) {
     lcd_init_panel_id_83();
   }
-  else if (*literal_lcd_controller_id_ptr == -0x68) {
+  else if (lcd_controller_id == LCD_CONTROLLER_ID_98) {
     lcd_init_panel_id_98();
   }
-  return;
 }
 
-void lcd_lvgl_flush(undefined4 display_driver,undefined2 *area,undefined4 pixel_buffer)
-
+void lcd_lvgl_flush(lv_disp_drv_t *display_driver, const lv_area_t *area, lv_color_t *pixels)
 {
-  lcd_write_rect_pixels(*area,area[1],area[2],area[3],pixel_buffer);
+  _Static_assert(sizeof(lv_color_t) == sizeof(uint16_t), "LCD requires LVGL RGB565");
+  lcd_write_rect_pixels(area->x1, area->y1, area->x2, area->y2, (const uint16_t *)pixels);
   lv_disp_flush_ready(display_driver);
-  return;
 }
 
 void lcd_fill_rect_color(uint x_start,uint y_start,int x_end_exclusive,int y_end_exclusive,undefined4 rgb565)
@@ -60,54 +81,55 @@ void lcd_fill_rect_color(uint x_start,uint y_start,int x_end_exclusive,int y_end
   return;
 }
 
-void lcd_write_rect_pixels(int x_start,int y_start,int x_end,int y_end,undefined4 pixel_buffer)
+static void lcd_write_rect_pixels(int x_start, int y_start, int x_end, int y_end,
+                                  const uint16_t *pixel_buffer)
 
 {
-  *gpiob_brr_addr_080192e4 = 0x800;
+  WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BRR, B6NEO_LCD_CHIP_SELECT_PIN);
   lcd_set_write_window(x_start,y_start,x_end,y_end);
   lcd_write_pixel_buffer(pixel_buffer,((x_end - x_start) + 1U & 0xffff) * ((y_end - y_start) + 1U & 0xffff) &
                        0xffff);
-  gpiob_brr_addr_080192e4[-1] = 0x800;
+  WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BSRR, B6NEO_LCD_CHIP_SELECT_PIN);
   return;
 }
 
 void lcd_set_write_window(undefined4 x_start,undefined4 y_start,undefined4 x_end,undefined4 y_end)
 
 {
-  if (*literal_lcd_id_for_window_ptr == -0x7d) {
+  if (lcd_controller_id == LCD_CONTROLLER_ID_83) {
     lcd_set_window_panel_id_83(x_start,y_start,x_end,y_end);
   }
-  else if (*literal_lcd_id_for_window_ptr == -0x68) {
+  else if (lcd_controller_id == LCD_CONTROLLER_ID_98) {
     lcd_set_window_panel_id_98(x_start,y_start,x_end,y_end);
   }
   return;
 }
 
 /* Service LCD backlight startup and input-power transitions. */
-void lcd_service_backlight(char *param_1)
+void lcd_service_backlight(char *backlight_state)
 
 {
-  uint uVar1;
+  uint32_t now_ms;
 
-  uVar1 = HAL_GetTick();
-  if (((2000 < uVar1) && (*param_1 == '\0')) &&
-     ((8000 < *(ushort *)(DAT_0801e044 + 8) ||
-      (((*(ushort *)(DAT_0801e044 + 8) < 0x1d4c && (*(char *)(DAT_0801e048 + 0x4a) != '\0')) &&
-       (1 < *(byte *)(DAT_0801e048 + 2))))))) {
-    HAL_TIM_PWM_Start(DAT_0801e04c,0);
+  now_ms = HAL_GetTick();
+  if (((2000 < now_ms) && (*backlight_state == LCD_BACKLIGHT_WAITING)) &&
+     ((stock_charger_input_status->input_voltage_mv > B6NEO_INPUT_PRESENT_THRESHOLD_MV ||
+      (((stock_charger_input_status->input_voltage_mv < B6NEO_INPUT_ABSENT_THRESHOLD_MV && (stock_charger_runtime->balance_connected != 0)) &&
+       (1 < stock_charger_runtime->detected_series_cells)))))) {
+    HAL_TIM_PWM_Start(&lcd_backlight_pwm_timer, B6NEO_LCD_BACKLIGHT_CHANNEL);
     lcd_apply_saved_backlight_brightness();
-    *param_1 = '\x01';
+    *backlight_state = LCD_BACKLIGHT_LIT;
   }
-  if (((*(ushort *)(DAT_0801e044 + 8) < 0x1d4c) && (*DAT_0801e050 == '\x01')) &&
-     (*param_1 == '\x01')) {
+  if (((stock_charger_input_status->input_voltage_mv < B6NEO_INPUT_ABSENT_THRESHOLD_MV) && (input_transition_state == INPUT_TRANSITION_MAIN_SUPPLY_PRESENT)) &&
+     (*backlight_state == LCD_BACKLIGHT_LIT)) {
     lcd_set_backlight_duty_percent(0);
-    *param_1 = '\x02';
-    *DAT_0801e054 = 0x14;
+    *backlight_state = LCD_BACKLIGHT_DIMMED;
+    restart_dc_input_startup_window();
   }
-  else if ((8000 < *(ushort *)(DAT_0801e044 + 8)) && (*param_1 == '\x02')) {
+  else if ((stock_charger_input_status->input_voltage_mv > B6NEO_INPUT_PRESENT_THRESHOLD_MV) && (*backlight_state == LCD_BACKLIGHT_DIMMED)) {
     lcd_apply_saved_backlight_brightness();
-    *param_1 = '\x01';
-    *DAT_0801e054 = 0x14;
+    *backlight_state = LCD_BACKLIGHT_LIT;
+    restart_dc_input_startup_window();
   }
   return;
 }
@@ -116,34 +138,26 @@ void lcd_service_backlight(char *param_1)
 void lcd_apply_saved_backlight_brightness(void)
 
 {
-  if (*(char *)(DAT_0800d148 + 0x18) == '\0') {
+  if (STOCK_SECONDARY_SETTINGS.fields.lcd_brightness == '\0') {
     lcd_set_backlight_duty_percent(0x14);
   }
-  else if (*(char *)(DAT_0800d148 + 0x18) == '\x01') {
+  else if (STOCK_SECONDARY_SETTINGS.fields.lcd_brightness == '\x01') {
     lcd_set_backlight_duty_percent(0x32);
   }
-  else if (*(char *)(DAT_0800d148 + 0x18) == '\x02') {
+  else if (STOCK_SECONDARY_SETTINGS.fields.lcd_brightness == '\x02') {
     lcd_set_backlight_duty_percent(0x5a);
   }
   return;
 }
 
 /* Set LCD backlight brightness through TIM4 CCR1. */
-void lcd_set_backlight_duty_percent(undefined4 param_1)
 
+void lcd_set_backlight_duty_percent(uint32_t duty_percent)
 {
-  ushort uVar1;
-  undefined4 uVar2;
-  undefined4 uVar3;
-
-  DAT_0800d110[3] = 199;
-  uVar2 = uint32_to_float32(param_1);
-  uVar3 = uint32_to_float32(DAT_0800d110[3]);
-  uVar2 = soft_float32_multiply(uVar3,uVar2);
-  soft_float32_divide(uVar2,DAT_0800d114);
-  uVar1 = float32_to_uint32();
-  *(uint *)(*DAT_0800d110 + 0x34) = (uint)uVar1;
-  return;
+  lcd_backlight_pwm_timer.Init.Period = LCD_BACKLIGHT_PWM_PERIOD;
+  float scaled_duty = (float)lcd_backlight_pwm_timer.Init.Period * (float)duty_percent;
+  uint16_t compare = (uint16_t)(uint32_t)(scaled_duty / 100.0f);
+  __HAL_TIM_SET_COMPARE(&lcd_backlight_pwm_timer, B6NEO_LCD_BACKLIGHT_CHANNEL, compare);
 }
 
 void lcd_init_panel_id_83(void)
@@ -390,24 +404,22 @@ void lcd_set_window_panel_id_98(undefined4 x_start,undefined4 y_start,undefined4
   return;
 }
 
-uint lcd_read_controller_id(void)
-
+static uint8_t lcd_read_controller_id(void)
 {
-  uint local_8;
+  uint8_t controller_id = 0;
 
-  local_8 = 0;
   lcd_write_command(0xda);
   lcd_set_bus_input();
   lcd_delay_ms(1);
-  lcd_read_data8(&local_8);
-  lcd_read_data8(&local_8);
-  lcd_read_data8(&local_8);
+  lcd_read_data8(&controller_id);
+  lcd_read_data8(&controller_id);
+  lcd_read_data8(&controller_id);
   lcd_delay_ms(1);
   lcd_set_bus_output();
-  return local_8 & 0xff;
+  return controller_id;
 }
 
-void lcd_write_pixel_buffer(undefined2 *pixel_buffer,uint pixel_count)
+static void lcd_write_pixel_buffer(const uint16_t *pixel_buffer, uint16_t pixel_count)
 
 {
   bool bVar1;
@@ -422,116 +434,78 @@ void lcd_write_pixel_buffer(undefined2 *pixel_buffer,uint pixel_count)
   return;
 }
 
-void lcd_set_bus_input(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
-
+static void lcd_set_bus_input(void)
 {
-  int iVar1;
-  undefined4 local_14;
-  undefined4 local_10;
-  undefined4 local_c;
-  undefined4 local_8;
+  GPIO_InitTypeDef data_pins = {
+    .Pin = B6NEO_LCD_DATA_MASK,
+    .Mode = GPIO_MODE_INPUT,
+    .Pull = GPIO_NOPULL,
+  };
 
-  iVar1 = DAT_08019424;
-  local_c = 0;
-  local_8 = 0;
-  *(uint *)(DAT_08019424 + 0x18) = *(uint *)(DAT_08019424 + 0x18) | 0x10;
-  local_14 = 0x3fc0;
-  local_10 = 0;
-  HAL_GPIO_Init(DAT_08019428,&local_14,param_3,param_4,*(uint *)(iVar1 + 0x18) & 0x10);
-  return;
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  HAL_GPIO_Init(B6NEO_LCD_DATA_PORT, &data_pins);
 }
 
-void lcd_set_bus_output(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
-
+static void lcd_set_bus_output(void)
 {
-  int iVar1;
-  undefined4 local_14;
-  undefined4 local_10;
-  undefined4 local_c;
-  undefined4 local_8;
+  GPIO_InitTypeDef data_pins = {
+    .Pin = B6NEO_LCD_DATA_MASK,
+    .Mode = GPIO_MODE_OUTPUT_PP,
+    .Pull = GPIO_NOPULL,
+    .Speed = GPIO_SPEED_FREQ_HIGH,
+  };
 
-  iVar1 = DAT_08019470;
-  local_c = 0;
-  *(uint *)(DAT_08019470 + 0x18) = *(uint *)(DAT_08019470 + 0x18) | 0x10;
-  local_14 = 0x3fc0;
-  local_10 = 1;
-  local_8 = 3;
-  HAL_GPIO_Init(DAT_08019474,&local_14,param_3,param_4,*(uint *)(iVar1 + 0x18) & 0x10);
-  return;
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  HAL_GPIO_Init(B6NEO_LCD_DATA_PORT, &data_pins);
 }
 
-void lcd_read_data8(undefined1 *out_byte)
-
+static void lcd_read_data8(uint8_t *out_byte)
 {
-  undefined4 *puVar1;
-
-  *gpiob_brr_addr_080193d8 = 0x800;
-  *gpiod_bsrr_addr_080193dc = 4;
-  puVar1 = gpiob_brr_addr_080193d8;
-  gpiob_brr_addr_080193d8[-1] = 8;
-  *puVar1 = 0x8000;
+  WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BRR, B6NEO_LCD_CHIP_SELECT_PIN);
+  WRITE_REG(B6NEO_LCD_WRITE_STROBE_PORT->BSRR, B6NEO_LCD_WRITE_STROBE_PIN);
+  WRITE_REG(B6NEO_LCD_REGISTER_SELECT_PORT->BSRR, B6NEO_LCD_REGISTER_SELECT_PIN);
+  WRITE_REG(B6NEO_LCD_READ_STROBE_PORT->BRR, B6NEO_LCD_READ_STROBE_PIN);
   lcd_delay_ms(1);
-  *out_byte = (char)((*(uint *)(DAT_080193e0 + 8) & 0x3fff) >> 6);
+  *out_byte = (uint8_t)(READ_BIT(B6NEO_LCD_DATA_PORT->IDR, B6NEO_LCD_DATA_MASK)
+                        >> B6NEO_LCD_DATA_SHIFT);
   lcd_delay_ms(1);
-  puVar1 = gpiob_brr_addr_080193d8 + -1;
-  *puVar1 = 0x8000;
-  *puVar1 = 0x800;
-  return;
+  WRITE_REG(B6NEO_LCD_READ_STROBE_PORT->BSRR, B6NEO_LCD_READ_STROBE_PIN);
+  WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BSRR, B6NEO_LCD_CHIP_SELECT_PIN);
 }
 
-void lcd_write_data16(int value)
-
+static void lcd_write_data16(uint16_t value)
 {
-  undefined1 extraout_r3;
-
-  lcd_write_data8(value >> 8);
-  lcd_write_data8(extraout_r3);
-  return;
+  lcd_write_data8((uint8_t)(value >> 8));
+  lcd_write_data8((uint8_t)value);
 }
 
-void lcd_write_data8(int value)
-
+/* Keep the stock parallel-bus write sequence on the pixel path. The two ODR
+ * updates touch the data lanes and leave the other GPIOC pins alone. */
+static void lcd_write_data8(uint8_t value)
 {
-  undefined4 *puVar1;
-  int iVar2;
-
-  puVar1 = gpiob_bsrr_addr_080194c4;
-  *gpiob_bsrr_addr_080194c4 = 8;
-  puVar1[1] = 0x800;
-  iVar2 = DAT_080194c8;
-  *(uint *)(DAT_080194c8 + 0xc) = *(uint *)(DAT_080194c8 + 0xc) & 0xc03f;
-  *(uint *)(iVar2 + 0xc) = *(uint *)(iVar2 + 0xc) | value << 6;
-  puVar1 = gpiod_brr_addr_080194cc;
-  *gpiod_brr_addr_080194cc = 4;
-  puVar1[-1] = 4;
-  *gpiob_bsrr_addr_080194c4 = 0x800;
-  return;
+  WRITE_REG(B6NEO_LCD_REGISTER_SELECT_PORT->BSRR, B6NEO_LCD_REGISTER_SELECT_PIN);
+  WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BRR, B6NEO_LCD_CHIP_SELECT_PIN);
+  CLEAR_BIT(B6NEO_LCD_DATA_PORT->ODR, B6NEO_LCD_DATA_MASK);
+  SET_BIT(B6NEO_LCD_DATA_PORT->ODR, (uint32_t)value << B6NEO_LCD_DATA_SHIFT);
+  WRITE_REG(B6NEO_LCD_WRITE_STROBE_PORT->BRR, B6NEO_LCD_WRITE_STROBE_PIN);
+  WRITE_REG(B6NEO_LCD_WRITE_STROBE_PORT->BSRR, B6NEO_LCD_WRITE_STROBE_PIN);
+  WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BSRR, B6NEO_LCD_CHIP_SELECT_PIN);
 }
 
-void lcd_write_command(int command)
-
+static void lcd_write_command(uint8_t command)
 {
-  undefined4 *puVar1;
-  int iVar2;
-
-  puVar1 = gpiob_brr_addr_08019508;
-  *gpiob_brr_addr_08019508 = 8;
-  *puVar1 = 0x800;
-  iVar2 = DAT_0801950c;
-  *(uint *)(DAT_0801950c + 0xc) = *(uint *)(DAT_0801950c + 0xc) & 0xc03f;
-  *(uint *)(iVar2 + 0xc) = *(uint *)(iVar2 + 0xc) | command << 6;
-  puVar1 = gpiod_brr_addr_08019510;
-  *gpiod_brr_addr_08019510 = 4;
-  puVar1[-1] = 4;
-  gpiob_brr_addr_08019508[-1] = 0x800;
-  return;
+  WRITE_REG(B6NEO_LCD_REGISTER_SELECT_PORT->BRR, B6NEO_LCD_REGISTER_SELECT_PIN);
+  WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BRR, B6NEO_LCD_CHIP_SELECT_PIN);
+  CLEAR_BIT(B6NEO_LCD_DATA_PORT->ODR, B6NEO_LCD_DATA_MASK);
+  SET_BIT(B6NEO_LCD_DATA_PORT->ODR, (uint32_t)command << B6NEO_LCD_DATA_SHIFT);
+  WRITE_REG(B6NEO_LCD_WRITE_STROBE_PORT->BRR, B6NEO_LCD_WRITE_STROBE_PIN);
+  WRITE_REG(B6NEO_LCD_WRITE_STROBE_PORT->BSRR, B6NEO_LCD_WRITE_STROBE_PIN);
+  WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BSRR, B6NEO_LCD_CHIP_SELECT_PIN);
 }
 
-void lcd_delay_ms(undefined4 delay_ms)
-
+static void lcd_delay_ms(uint32_t delay_ms)
 {
   HAL_Delay(delay_ms);
-  return;
 }
 
 /* 0x0802C486 - Empty firmware hook called from lv_port_disp_init before the display buffers and driver are registered. */
@@ -540,5 +514,3 @@ void lv_port_disp_hardware_init_stub(void)
 {
   return;
 }
-
-#endif

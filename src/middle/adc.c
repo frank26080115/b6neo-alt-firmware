@@ -8,204 +8,209 @@
 
 #include "middle/adc.h"
 
+#include <stdbool.h>
+#include <stddef.h>
+
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
+#include "init.h"
+#include "misc_utils.h"
 
-#if 0
+enum
+{
+  ADC_SHARED_IRQ_PRIORITY = 1,
+  ADC_MUX_SETTLING_PASSES = 100,
+  ADC_MUX_SETTLING_SPINS = 8,
+  ADC_MUX_SELECT_LOW_BIT = 1,
+  ADC_MUX_SELECT_HIGH_BIT = 2,
+};
+
+_Static_assert(sizeof(adc_scan_entry_t) == 8, "stock ADC schedule entry size");
+_Static_assert(offsetof(adc_scan_progress_t, scaled_result) == 4, "stock ADC result offset");
+_Static_assert(offsetof(adc_scan_progress_t, cleared_on_start_08) == 8, "stock ADC cleared halfword offset");
+_Static_assert(offsetof(adc_scan_progress_t, adc_channel) == 10, "stock ADC channel offset");
+
+/* Shared stock zero-initialized RAM used by the ADC, charger and calibration routines. */
+ADC_HandleTypeDef *const stock_adc1_handle = (ADC_HandleTypeDef *)(uintptr_t)0x20002DDC;
+ADC_HandleTypeDef *const stock_adc2_handle = (ADC_HandleTypeDef *)(uintptr_t)0x20002E0C;
+adc_scan_progress_t *const stock_adc1_scan_progress = (adc_scan_progress_t *)(uintptr_t)0x200034B8;
+uint32_t *const stock_adc1_scaled_results = (uint32_t *)(uintptr_t)0x200034D0;
+uint16_t *const stock_adc1_dma_samples = (uint16_t *)(uintptr_t)0x2000350C;
+static DMA_HandleTypeDef *const stock_adc1_dma_handle = (DMA_HandleTypeDef *)(uintptr_t)0x20002E3C;
+
+/* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
+ * mux and ADC selection, and output current is sampled three times per scan. */
+static const adc_scan_entry_t adc1_scan_schedule[ADC1_SCAN_ENTRY_COUNT] = {
+  {.mux_select = 0, .adc_channel = 3,  .result_slot = 0},
+  {.mux_select = 0, .adc_channel = 1,  .result_slot = 1},
+  {.mux_select = 0, .adc_channel = 2,  .result_slot = ADC1_RESULT_CELL_3},
+  {.mux_select = 2, .adc_channel = 2,  .result_slot = 3},
+  {.mux_select = 2, .adc_channel = 2,  .result_slot = 3},
+  {.mux_select = 2, .adc_channel = 2,  .result_slot = 3},
+  {.mux_select = 3, .adc_channel = 2,  .result_slot = 4},
+  {.mux_select = 3, .adc_channel = 2,  .result_slot = 4},
+  {.mux_select = 3, .adc_channel = 2,  .result_slot = 4},
+  {.mux_select = 1, .adc_channel = 2,  .result_slot = 5},
+  {.mux_select = 1, .adc_channel = 2,  .result_slot = 5},
+  {.mux_select = 1, .adc_channel = 2,  .result_slot = 5},
+  {.mux_select = 0, .adc_channel = 4,  .result_slot = ADC1_RESULT_OUTPUT_CURRENT},
+  {.mux_select = 0, .adc_channel = 5,  .result_slot = ADC1_RESULT_INPUT_VOLTAGE},
+  {.mux_select = 0, .adc_channel = 11, .result_slot = ADC1_RESULT_THERMISTOR},
+  {.mux_select = 0, .adc_channel = 7,  .result_slot = ADC1_RESULT_OUTPUT_VOLTAGE},
+  {.mux_select = 0, .adc_channel = 4,  .result_slot = ADC1_RESULT_OUTPUT_CURRENT},
+  {.mux_select = 0, .adc_channel = 6,  .result_slot = ADC1_RESULT_AUX_ANALOG},
+  {.mux_select = 0, .adc_channel = 4,  .result_slot = ADC1_RESULT_OUTPUT_CURRENT},
+  {.mux_select = 0, .adc_channel = 10, .result_slot = ADC1_RESULT_POLARITY_SENSE},
+};
+
+static void wait_for_adc_mux_settling(uint32_t settling_passes);
+static void select_cell_voltage_mux_channel(uint8_t mux_position);
 
 /* 0x0800CB48 - Disable both ADCs, calibrate ADC1 twice, start ADC1 DMA,
  * then calibrate ADC2 twice. The caller starts ADC2 separately. */
 void calibrate_adcs_and_start_adc1_dma(void)
-
 {
-  int iVar1;
-
-  *(uint *)(*DAT_0800cba8 + 8) = *(uint *)(*DAT_0800cba8 + 8) & 0xfffffffe;
-  *(uint *)(*DAT_0800cbac + 8) = *(uint *)(*DAT_0800cbac + 8) & 0xfffffffe;
-  iVar1 = HAL_ADCEx_Calibration_Start(DAT_0800cba8);
-  if (iVar1 != 0) {
+  __HAL_ADC_DISABLE(stock_adc1_handle);
+  __HAL_ADC_DISABLE(stock_adc2_handle);
+  if (HAL_ADCEx_Calibration_Start(stock_adc1_handle) != HAL_OK) {
     fatal_error_handler();
   }
-  iVar1 = HAL_ADCEx_Calibration_Start(DAT_0800cba8);
-  if (iVar1 != 0) {
+  if (HAL_ADCEx_Calibration_Start(stock_adc1_handle) != HAL_OK) {
     fatal_error_handler();
   }
-  HAL_ADC_Start_DMA(DAT_0800cba8,DAT_0800cbb0,0x24);
-  iVar1 = HAL_ADCEx_Calibration_Start(DAT_0800cbac);
-  if (iVar1 != 0) {
+  HAL_ADC_Start_DMA(stock_adc1_handle, (uint32_t *)(void *)stock_adc1_dma_samples,
+                    ADC1_DMA_TRANSFER_SAMPLES);
+  if (HAL_ADCEx_Calibration_Start(stock_adc2_handle) != HAL_OK) {
     fatal_error_handler();
   }
-  iVar1 = HAL_ADCEx_Calibration_Start(DAT_0800cbac);
-  if (iVar1 != 0) {
+  if (HAL_ADCEx_Calibration_Start(stock_adc2_handle) != HAL_OK) {
     fatal_error_handler();
   }
-  return;
 }
 
 /* Enable the ADC clocks and analog GPIO, link the ADC1 DMA channel and configure the shared ADC IRQ. */
-void HAL_ADC_MspInit(int *param_1)
-
+void HAL_ADC_MspInit(ADC_HandleTypeDef *adc)
 {
-  undefined4 *puVar1;
-  int iVar2;
-  undefined4 local_18;
-  undefined4 local_14;
-  undefined4 local_10;
-  undefined4 local_c;
-  
-  iVar2 = DAT_08014cd0;
-  local_10 = 0;
-  local_c = 0;
-  if (*param_1 == DAT_08014ccc) {
-    *(uint *)(DAT_08014cd0 + 0x18) = *(uint *)(DAT_08014cd0 + 0x18) | 0x200;
-    *(uint *)(iVar2 + 0x18) = *(uint *)(iVar2 + 0x18) | 0x10;
-    *(uint *)(iVar2 + 0x18) = *(uint *)(iVar2 + 0x18) | 4;
-    local_18 = 3;
-    local_14 = 3;
-    HAL_GPIO_Init(DAT_08014cd4,&local_18);
-    local_18 = 0xfe;
-    local_14 = 3;
-    HAL_GPIO_Init(DAT_08014cd8,&local_18);
-    puVar1 = DAT_08014ce0;
-    *DAT_08014ce0 = DAT_08014cdc;
-    puVar1[1] = 0;
-    puVar1 = DAT_08014ce0;
-    DAT_08014ce0[2] = 0;
-    puVar1[3] = 0x80;
-    puVar1[4] = 0x100;
-    puVar1[5] = 0x400;
-    puVar1[6] = 0;
-    puVar1[7] = 0x2000;
-    iVar2 = HAL_DMA_Init();
-    if (iVar2 != 0) {
+  GPIO_InitTypeDef analog_pins = { .Mode = GPIO_MODE_ANALOG, .Pull = GPIO_NOPULL };
+
+  if (adc->Instance == B6NEO_SCAN_ADC) {
+    __HAL_RCC_ADC1_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    analog_pins.Pin = B6NEO_POLARITY_SENSE_PIN | B6NEO_TEMPERATURE_SENSE_PIN;
+    HAL_GPIO_Init(B6NEO_POLARITY_SENSE_PORT, &analog_pins);
+    analog_pins.Pin = B6NEO_CELL_1_SENSE_PIN | B6NEO_CELL_2_SENSE_PIN | B6NEO_CELL_MUX_SENSE_PIN |
+                      B6NEO_OUTPUT_CURRENT_SENSE_PIN | B6NEO_INPUT_VOLTAGE_SENSE_PIN |
+                      B6NEO_AUX_ANALOG_SENSE_PIN | B6NEO_OUTPUT_VOLTAGE_SENSE_PIN;
+    HAL_GPIO_Init(B6NEO_CELL_1_SENSE_PORT, &analog_pins);
+
+    stock_adc1_dma_handle->Instance = B6NEO_SCAN_ADC_DMA_CHANNEL;
+    stock_adc1_dma_handle->Init = (DMA_InitTypeDef){
+      .Direction = DMA_PERIPH_TO_MEMORY,
+      .PeriphInc = DMA_PINC_DISABLE,
+      .MemInc = DMA_MINC_ENABLE,
+      .PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD,
+      .MemDataAlignment = DMA_MDATAALIGN_HALFWORD,
+      .Mode = DMA_NORMAL,
+      .Priority = DMA_PRIORITY_HIGH,
+    };
+    if (HAL_DMA_Init(stock_adc1_dma_handle) != HAL_OK) {
       fatal_error_handler();
     }
-    puVar1 = DAT_08014ce0;
-    param_1[8] = (int)DAT_08014ce0;
-    puVar1[9] = param_1;
-    HAL_NVIC_SetPriority(0x12,1);
-    HAL_NVIC_EnableIRQ(0x12);
+    __HAL_LINKDMA(adc, DMA_Handle, *stock_adc1_dma_handle);
   }
-  else if (*param_1 == DAT_08014ce4) {
-    *(uint *)(DAT_08014cd0 + 0x18) = *(uint *)(DAT_08014cd0 + 0x18) | 0x400;
-    *(uint *)(iVar2 + 0x18) = *(uint *)(iVar2 + 0x18) | 4;
-    local_18 = 0xc0;
-    local_14 = 3;
-    HAL_GPIO_Init(DAT_08014cd8,&local_18);
-    HAL_NVIC_SetPriority(0x12,1);
-    HAL_NVIC_EnableIRQ(0x12);
+  else if (adc->Instance == B6NEO_FAST_OUTPUT_VOLTAGE_ADC) {
+    __HAL_RCC_ADC2_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    analog_pins.Pin = B6NEO_AUX_ANALOG_SENSE_PIN | B6NEO_OUTPUT_VOLTAGE_SENSE_PIN;
+    HAL_GPIO_Init(B6NEO_OUTPUT_VOLTAGE_SENSE_PORT, &analog_pins);
   }
-  return;
+  else {
+    return;
+  }
+  HAL_NVIC_SetPriority(ADC1_2_IRQn, ADC_SHARED_IRQ_PRIORITY, ADC_SHARED_IRQ_PRIORITY);
+  HAL_NVIC_EnableIRQ(ADC1_2_IRQn);
 }
 
-uint average_middle_half_adc_samples(int param_1,uint param_2)
-
+uint16_t average_middle_half_adc_samples(uint16_t *samples, uint8_t sample_count)
 {
-  uint uVar1;
-  uint uVar2;
-
-  uVar2 = 0;
-  sort_u16_descending(param_1,param_2 & 0xff);
-  for (uVar1 = (param_2 + ((uint)((int)param_2 >> 0x1f) >> 0x1e) & 0x3ff) >> 2;
-      (int)uVar1 < (int)(param_2 * 3 + ((uint)((int)(param_2 * 3) >> 0x1f) >> 0x1e)) >> 2;
-      uVar1 = uVar1 + 1 & 0xff) {
-    uVar2 = uVar2 + *(ushort *)(param_1 + uVar1 * 2);
+  if (sample_count < 2) {
+    return 0;
   }
-  return uVar2 / (uint)((int)param_2 / 2) & 0xffff;
+  uint32_t middle_samples_sum = 0;
+  uint16_t first_middle_index = sample_count / 4u;
+  uint16_t past_middle_index = sample_count * 3u / 4u;
+
+  /* Sort in place so the first and last quartiles can be discarded. */
+  sort_u16_descending(samples, sample_count);
+  for (uint16_t sample_index = first_middle_index; sample_index < past_middle_index; ++sample_index) {
+    middle_samples_sum += samples[sample_index];
+  }
+  return (uint16_t)(middle_samples_sum / (sample_count / 2u));
 }
 
 void DMA1_Channel1_IRQHandler(void)
-
 {
-  HAL_DMA_IRQHandler(DAT_08012ad4);
-  return;
+  HAL_DMA_IRQHandler(stock_adc1_dma_handle);
 }
 
-void wait_for_adc_mux_settling(int param_1)
-
+/* The stock callback always advances the ADC1 scan, regardless of the supplied handle. */
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *adc)
 {
-  bool bVar1;
-  int local_8;
-
-  while (bVar1 = param_1 != 0, param_1 = param_1 + -1, bVar1) {
-    local_8 = 8;
-    do {
-      bVar1 = local_8 != 0;
-      local_8 = local_8 + -1;
-    } while (bVar1);
-  }
-  return;
-}
-
-/* The stock callback ignores the ADC handle supplied by HAL_ADC_IRQHandler. */
-void HAL_ADC_ConvCpltCallback(void)
-
-{
+  (void)adc;
   process_adc1_scan_and_update_measurements();
-  return;
 }
 
-void select_cell_voltage_mux_channel(int param_1)
-
+/* Reprogram rank 1 for the current scan entry and start the next acquisition. */
+void configure_and_start_next_adc_sample(ADC_HandleTypeDef *adc, adc_scan_progress_t *scan,
+                                        uint32_t sample_time)
 {
-  int iVar1;
+  const adc_scan_entry_t *entry = &adc1_scan_schedule[scan->entry_index];
+  bool use_scan_dma = adc == stock_adc1_handle;
 
-  iVar1 = DAT_08023188;
-  if (param_1 == 0) {
-    *(undefined4 *)(DAT_08023188 + 0x14) = 8;
-    *(undefined4 *)(iVar1 + 0x14) = 4;
+  scan->result_slot = entry->result_slot;
+  scan->scaled_result = 0;
+  scan->cleared_on_start_08 = 0;
+  scan->adc_channel = entry->adc_channel;
+  if (use_scan_dma) {
+    select_cell_voltage_mux_channel(entry->mux_select);
+    if (scan->result_slot > ADC1_RESULT_CELL_3 &&
+        scan->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY) {
+      wait_for_adc_mux_settling(ADC_MUX_SETTLING_PASSES);
+    }
   }
-  else if (param_1 == 1) {
-    *(undefined4 *)(DAT_08023188 + 0x14) = 8;
-    *(undefined4 *)(iVar1 + 0x10) = 4;
-  }
-  else if (param_1 == 2) {
-    *(undefined4 *)(DAT_08023188 + 0x10) = 8;
-    *(undefined4 *)(iVar1 + 0x14) = 4;
-  }
-  else if (param_1 == 3) {
-    *(undefined4 *)(DAT_08023188 + 0x10) = 8;
-    *(undefined4 *)(iVar1 + 0x10) = 4;
-  }
-  return;
-}
-
-void configure_and_start_next_adc_sample(int param_1,byte *param_2,undefined4 param_3)
-
-{
-  const adc_scan_entry_t *scan_table = (const adc_scan_entry_t *)(uintptr_t)DAT_08025734;
-  uint local_20 [3];
-
-  local_20[0] = 0;
-  local_20[1] = 0;
-  local_20[2] = 0;
-  param_2[1] = scan_table[*param_2].result_slot;
-  param_2[4] = 0;
-  param_2[5] = 0;
-  param_2[6] = 0;
-  param_2[7] = 0;
-  param_2[8] = 0;
-  param_2[9] = 0;
-  param_2[10] = scan_table[*param_2].adc_channel;
-  if (((param_1 == DAT_08025738) &&
-      (select_cell_voltage_mux_channel(scan_table[*param_2].mux_select), 2 < param_2[1])) &&
-     (*param_2 < 0xc)) {
-    wait_for_adc_mux_settling(100);
-  }
-  local_20[0] = scan_table[*param_2].adc_channel;
-  local_20[1] = 1;
-  if (*DAT_0802573c < 0xc) {
-    param_3 = 7;
-  }
-  local_20[2] = param_3;
-  HAL_ADC_ConfigChannel(param_1,local_20);
-  if (param_1 == DAT_08025738) {
-    HAL_ADC_Start_DMA(DAT_08025738,DAT_08025740,0x24);
+  /* Stock selects the long sample time using the shared ADC1 scan index. */
+  ADC_ChannelConfTypeDef channel_config = {
+    .Channel = entry->adc_channel,
+    .Rank = ADC_REGULAR_RANK_1,
+    .SamplingTime = stock_adc1_scan_progress->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY
+                  ? ADC_SAMPLETIME_239CYCLES_5 : sample_time,
+  };
+  HAL_ADC_ConfigChannel(adc, &channel_config);
+  if (use_scan_dma) {
+    HAL_ADC_Start_DMA(adc, (uint32_t *)(void *)stock_adc1_dma_samples, ADC1_DMA_TRANSFER_SAMPLES);
   }
   else {
-    HAL_ADC_Start_IT(param_1);
+    HAL_ADC_Start_IT(adc);
   }
-  return;
 }
 
-#endif
+static void wait_for_adc_mux_settling(uint32_t settling_passes)
+{
+  /* Keep the stock countdown observable so optimization retains the settling delay. */
+  while (settling_passes-- != 0u) {
+    volatile uint32_t spins_remaining = ADC_MUX_SETTLING_SPINS;
+    __NOP();
+    while (spins_remaining-- != 0u) {
+    }
+  }
+}
+
+static void select_cell_voltage_mux_channel(uint8_t mux_position)
+{
+  /* The stock writes the high select bit first. */
+  HAL_GPIO_WritePin(B6NEO_CELL_MUX_SELECT_PORT, B6NEO_CELL_MUX_SELECT_1_PIN,
+                    (mux_position & ADC_MUX_SELECT_HIGH_BIT) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(B6NEO_CELL_MUX_SELECT_PORT, B6NEO_CELL_MUX_SELECT_0_PIN,
+                    (mux_position & ADC_MUX_SELECT_LOW_BIT) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}

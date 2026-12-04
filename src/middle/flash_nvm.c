@@ -7,119 +7,120 @@
  */
 
 #include "middle/flash_nvm.h"
+#include "stm32f1xx_hal.h"
+
+#define STOCK_FLASH_END_ADDRESS 0x08080000u
+
+enum {
+  STOCK_FLASH_PAGE_BYTES = 0x800,
+  STOCK_FLASH_PAGE_HALFWORDS = STOCK_FLASH_PAGE_BYTES / sizeof(uint16_t),
+};
+
+uint8_t flash_write_status; /* Recovered startup value 0 at 0x200001F9. */
+
+/* Stock zero-initialized scratch at 0x20003648 and erase request at 0x20003E48. */
+static uint16_t flash_page_scratch[STOCK_FLASH_PAGE_HALFWORDS];
+static FLASH_EraseInitTypeDef flash_erase_request;
+
+static char program_flash_halfwords(int flash_address, int source_address, int halfword_count);
 
 /* Stock v2.17 decompilation copied here for porting review.
  * The stock erase path only snapshots half of a 2 KiB page before rewriting it.
  * Keep these routines out of the build until complete-page preservation and
  * range checks are in place. The HAL already supplies the flash primitives.
  */
-#if 0
 
 /* 0x080236EC - Write a count of halfwords, with page erase and rewrite when required. */
 /* The erase path copies 0x400 bytes into scratch but programs 0x400 halfwords.
  * Both calibration records are in the same firmware-defined 0x800-byte page.
  * Page preservation therefore depends on stale scratch for untouched bytes
  * in the upper half. This path is documented as observed in Thumb. */
-char write_internal_flash_halfwords(int param_1,uint param_2,uint param_3)
+char write_internal_flash_halfwords(int source_address, uint32_t flash_address, uint32_t halfword_count)
 
 {
-  undefined4 *puVar1;
-  char *pcVar2;
-  char cVar3;
-  uint uVar4;
-  uint uVar5;
-  uint uVar6;
-  uint uVar7;
-  undefined4 local_28;
+  uint32_t chunk_halfwords;
+  uint32_t halfword_index;
+  uint32_t page_number;
+  uint32_t page_offset_halfwords;
+  uint32_t erase_error_page = 0;
 
-  local_28 = 0;
-  if ((param_2 < 0x8000000) || (DAT_08023804 <= param_2)) {
-    return '\x01';
+  if (flash_address < FLASH_BASE || flash_address >= STOCK_FLASH_END_ADDRESS) {
+    return 1;
   }
   HAL_FLASH_Unlock();
-  uVar6 = param_2 + 0xf8000000 >> 0xb;
-  uVar7 = (param_2 & 0x7ff) >> 1;
-  uVar4 = 0x400 - uVar7;
-  if ((int)param_3 <= (int)(0x400 - uVar7)) {
-    uVar4 = param_3;
+  page_number = (flash_address - FLASH_BASE) / STOCK_FLASH_PAGE_BYTES;
+  page_offset_halfwords = (flash_address % STOCK_FLASH_PAGE_BYTES) / sizeof(uint16_t);
+  chunk_halfwords = STOCK_FLASH_PAGE_HALFWORDS - page_offset_halfwords;
+  if ((int)halfword_count <= (int)chunk_halfwords) {
+    chunk_halfwords = halfword_count;
   }
   do {
-    copy_flash_halfwords(DAT_08023808,uVar6 * 0x800 + 0x8000000,0x400);
-    puVar1 = DAT_0802380c;
-    uVar5 = 0;
-    while (((int)uVar5 < (int)uVar4 && (*(short *)(DAT_08023808 + (uVar7 + uVar5) * 2) == -1))) {
-      uVar5 = uVar5 + 1 & 0xffff;
+    uint32_t page_address = FLASH_BASE + page_number * STOCK_FLASH_PAGE_BYTES;
+    copy_flash_halfwords(flash_page_scratch, (const uint16_t *)(uintptr_t)page_address, 0x400);
+    halfword_index = 0;
+    while ((int)halfword_index < (int)chunk_halfwords &&
+           flash_page_scratch[page_offset_halfwords + halfword_index] == UINT16_MAX) {
+      halfword_index = (halfword_index + 1) & UINT16_MAX;
     }
-    if ((int)uVar5 < (int)uVar4) {
-      *DAT_0802380c = 0;
-      puVar1[2] = uVar6 * 0x800 + 0x8000000;
-      puVar1[3] = 1;
-      cVar3 = HAL_FLASHEx_Erase(DAT_0802380c,&local_28);
-      pcVar2 = DAT_08023810;
-      *DAT_08023810 = cVar3;
-      if (*pcVar2 != '\0') {
-code_r0x080237fa:
-        HAL_FLASH_Lock();
-        return *DAT_08023810;
+    if ((int)halfword_index < (int)chunk_halfwords) {
+      flash_erase_request.TypeErase = FLASH_TYPEERASE_PAGES;
+      flash_erase_request.PageAddress = page_address;
+      flash_erase_request.NbPages = 1;
+      flash_write_status = HAL_FLASHEx_Erase(&flash_erase_request, &erase_error_page);
+      if (flash_write_status != 0) {
+        break;
       }
-      for (uVar5 = 0; (int)uVar5 < (int)uVar4; uVar5 = uVar5 + 1 & 0xffff) {
-        *(undefined2 *)(DAT_08023808 + (uVar5 + uVar7) * 2) = *(undefined2 *)(param_1 + uVar5 * 2);
+      for (halfword_index = 0; (int)halfword_index < (int)chunk_halfwords;
+           halfword_index = (halfword_index + 1) & UINT16_MAX) {
+        flash_page_scratch[page_offset_halfwords + halfword_index] =
+            ((const uint16_t *)(uintptr_t)source_address)[halfword_index];
       }
-      cVar3 = program_flash_halfwords(uVar6 * 0x800 + 0x8000000,DAT_08023808,0x400);
-      pcVar2 = DAT_08023810;
-      *DAT_08023810 = cVar3;
-      cVar3 = *pcVar2;
+      flash_write_status = program_flash_halfwords(
+          page_address, (int)(uintptr_t)flash_page_scratch, STOCK_FLASH_PAGE_HALFWORDS);
     }
     else {
-      cVar3 = program_flash_halfwords(param_2,param_1,uVar4);
-      pcVar2 = DAT_08023810;
-      *DAT_08023810 = cVar3;
-      cVar3 = *pcVar2;
+      flash_write_status = program_flash_halfwords(flash_address, source_address, chunk_halfwords);
     }
-    if ((cVar3 != '\0') || (param_3 == uVar4)) goto code_r0x080237fa;
-    uVar6 = uVar6 + 1;
-    uVar7 = 0;
-    param_1 = param_1 + uVar4 * 2;
-    param_2 = param_2 + uVar4;
-    param_3 = param_3 - uVar4 & 0xffff;
-    if (param_3 < 0x401) {
-      uVar4 = param_3;
+    if (flash_write_status != 0 || halfword_count == chunk_halfwords) {
+      break;
     }
-    else {
-      uVar4 = 0x400;
-    }
-  } while( true );
+    ++page_number;
+    page_offset_halfwords = 0;
+    source_address += chunk_halfwords * sizeof(uint16_t);
+    /* The stock multi-page path advances this byte address by a halfword count. */
+    flash_address += chunk_halfwords;
+    halfword_count = (halfword_count - chunk_halfwords) & UINT16_MAX;
+    chunk_halfwords = halfword_count <= STOCK_FLASH_PAGE_HALFWORDS
+                         ? halfword_count
+                         : STOCK_FLASH_PAGE_HALFWORDS;
+  } while (1);
+
+  HAL_FLASH_Lock();
+  return flash_write_status;
 }
 
 /* 0x08023814 - Program a sequence of 16-bit values through HAL_FLASH_Program. */
-char program_flash_halfwords(int param_1,int param_2,int param_3)
+static char program_flash_halfwords(int flash_address, int source_address, int halfword_count)
 
 {
-  char *pcVar1;
-  char cVar2;
-  uint uVar3;
-
-  for (uVar3 = 0; (int)uVar3 < param_3; uVar3 = uVar3 + 1 & 0xffff) {
-    cVar2 = HAL_FLASH_Program(1,param_1,*(undefined2 *)(param_2 + uVar3 * 2),0);
-    pcVar1 = DAT_08023854;
-    *DAT_08023854 = cVar2;
-    param_1 = param_1 + 2;
-    if (*pcVar1 != '\0') break;
+  const uint16_t *source = (const uint16_t *)(uintptr_t)source_address;
+  for (uint32_t halfword_index = 0; (int)halfword_index < halfword_count;
+       halfword_index = (halfword_index + 1) & UINT16_MAX) {
+    flash_write_status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, flash_address,
+                                           source[halfword_index]);
+    flash_address += sizeof(uint16_t);
+    if (flash_write_status != 0) {
+      break;
+    }
   }
-  return *DAT_08023854;
+  return flash_write_status;
 }
 
-void copy_flash_halfwords(undefined2 *destination,undefined2 *source,int byte_count)
-
+void copy_flash_halfwords(uint16_t *destination, const uint16_t *source, int byte_count)
 {
-  undefined2 *puVar1;
-
-  puVar1 = (undefined2 *)((int)source + byte_count);
-  for (; source < puVar1; source = source + 1) {
+  /* Stock callers can pass an odd byte count, which reads the final whole halfword. */
+  const uintptr_t end_address = (uintptr_t)source + byte_count;
+  for (; (uintptr_t)source < end_address; ++source, ++destination) {
     *destination = *source;
-    destination = destination + 1;
   }
-  return;
 }
-
-#endif

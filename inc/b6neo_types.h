@@ -27,12 +27,28 @@ typedef enum
 /* Settings offset 0x0B has chemistry-specific values. */
 typedef enum
 {
+    LITHIUM_TASK_BALANCE_CHARGE = 0,
+    LITHIUM_TASK_CHARGE = 1,
+    LITHIUM_TASK_STORAGE = 2,
+    LITHIUM_TASK_DISCHARGE = 3,
+} lithium_task_mode_t;
+
+typedef enum
+{
     NICKEL_TASK_CHARGE = 0,
     NICKEL_TASK_REPEAK = 1,
     NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE = 2,
     NICKEL_TASK_CYCLE_DISCHARGE_THEN_CHARGE = 3,
     NICKEL_TASK_DISCHARGE = 4,
 } nickel_task_mode_t;
+
+typedef enum
+{
+    LEAD_ACID_TASK_NORMAL_CHARGE = 0,
+    LEAD_ACID_TASK_AGM_CHARGE = 1,
+    LEAD_ACID_TASK_COLD_CHARGE = 2,
+    LEAD_ACID_TASK_DISCHARGE = 3,
+} lead_acid_task_mode_t;
 
 /* Byte layout of the identified prefix at stock RAM address 0x20003358. */
 typedef struct
@@ -59,13 +75,40 @@ typedef struct
 /* Decoded USB-PD status from stock RAM at 0x20003F5A. The raw I2C block uses different offsets. */
 typedef struct
 {
-    uint8_t other_decoded_fields_00[0x1d];
+    uint8_t status_reg_00;
+    uint8_t unknown_01;
+    uint16_t scaled_reg_01;      /* +0x02. The register is multiplied by 50. */
+    uint16_t scaled_reg_02;
+    uint16_t scaled_reg_03;
+    uint16_t scaled_reg_04;
+    uint16_t scaled_reg_05;
+    uint16_t scaled_reg_06;      /* +0x0C. The register is multiplied by 100. */
+    uint16_t scaled_reg_07;
+    uint16_t scaled_reg_08;      /* +0x10. The register is multiplied by 50. */
+    uint16_t scaled_reg_09;      /* +0x12. The register is multiplied by 100. */
+    uint16_t scaled_reg_0a;
+    uint16_t scaled_reg_0b;      /* +0x16. The register is multiplied by 50. */
+    uint16_t scaled_reg_0c;      /* +0x18. The register is multiplied by 100. */
+    uint8_t status_reg_0d;
+    uint8_t unknown_1b;
+    uint8_t status_reg_0f;
     uint8_t status_reg_10;         /* +0x1d, raw I2C byte 0x10 */
     uint8_t status_reg_11;         /* +0x1e, raw I2C byte 0x11 */
-    uint8_t padding_1f;
+    uint8_t unknown_1f;
     uint16_t contract_voltage_mv; /* +0x20, raw I2C byte 0x13 * 100 mV */
     uint16_t contract_current_ma; /* +0x22, raw I2C byte 0x14 * 50 mA */
-    uint8_t other_decoded_fields_24[0x13];
+    uint16_t scaled_reg_15;      /* +0x24. The register is multiplied by 100. */
+    uint16_t scaled_reg_16;
+    uint16_t scaled_reg_17;      /* +0x28. The register is multiplied by 50. */
+    uint16_t scaled_reg_18;      /* +0x2A. The register is multiplied by 100. */
+    uint16_t scaled_reg_19;      /* +0x2C. The register is multiplied by 50. */
+    uint16_t scaled_reg_1a;
+    uint8_t status_reg_1b;
+    uint8_t unknown_31;
+    uint16_t packed_regs_1c_1d; /* The stock decoder ORs register 0x1C with 0x1D shifted left by 2. */
+    uint8_t status_reg_1e;
+    uint8_t status_reg_1f;
+    uint8_t control_reg_20;
 } usb_pd_input_status_t;
 
 /* Offsets in the raw status block read from register 0x00. */

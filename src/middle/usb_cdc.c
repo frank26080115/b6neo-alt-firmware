@@ -6,6 +6,7 @@
  */
 
 #include "middle/usb_cdc.h"
+#include "init.h"
 
 #include "b6neo_hardware.h"
 #include "stm32f1xx_hal.h"
@@ -448,162 +449,141 @@ void HAL_PCD_ResumeCallback(PCD_HandleTypeDef *pcd)
 /* Stock v2.17 PCD callbacks retained for porting review. The raw handle
  * offsets describe the stock layout. The suspend callback also shows
  * the original conditional Cortex-M sleep configuration. */
-#if 0
 
-void HAL_PCD_DataInStageCallback(int param_1,int param_2)
+void stock_HAL_PCD_DataInStageCallback(int pcd_handle_addr,int endpoint_number)
 
 {
-  USBD_LL_DataInStage(*(undefined4 *)(param_1 + 0x2e8),param_2,
-               *(undefined4 *)(param_1 + param_2 * 0x28 + 0x3c));
+  USBD_LL_DataInStage(*(undefined4 *)(pcd_handle_addr + 0x2e8),endpoint_number,
+               *(undefined4 *)(pcd_handle_addr + endpoint_number * 0x28 + 0x3c));
   return;
 }
 
-void HAL_PCD_DataOutStageCallback(int param_1,int param_2)
+void stock_HAL_PCD_DataOutStageCallback(int pcd_handle_addr,int endpoint_number)
 
 {
-  USBD_LL_DataOutStage(*(undefined4 *)(param_1 + 0x2e8),param_2,
-               *(undefined4 *)(param_1 + param_2 * 0x28 + 0x17c));
+  USBD_LL_DataOutStage(*(undefined4 *)(pcd_handle_addr + 0x2e8),endpoint_number,
+               *(undefined4 *)(pcd_handle_addr + endpoint_number * 0x28 + 0x17c));
   return;
 }
 
-void HAL_PCD_ResetCallback(int param_1)
+void stock_HAL_PCD_ResetCallback(int pcd_handle_addr)
 
 {
-  if (*(int *)(param_1 + 8) != 2) {
+  if (*(int *)(pcd_handle_addr + 8) != 2) {
     fatal_error_handler();
   }
-  USBD_LL_SetSpeed(*(undefined4 *)(param_1 + 0x2e8),1);
-  USBD_LL_Reset(*(undefined4 *)(param_1 + 0x2e8));
+  USBD_LL_SetSpeed(*(undefined4 *)(pcd_handle_addr + 0x2e8),1);
+  USBD_LL_Reset(*(undefined4 *)(pcd_handle_addr + 0x2e8));
   return;
 }
 
-void HAL_PCD_ResumeCallback(int param_1)
+void stock_HAL_PCD_ResumeCallback(int pcd_handle_addr)
 
 {
-  USBD_LL_Resume(*(undefined4 *)(param_1 + 0x2e8));
+  USBD_LL_Resume(*(undefined4 *)(pcd_handle_addr + 0x2e8));
   return;
 }
 
-void HAL_PCD_SOFCallback(int param_1)
+void stock_HAL_PCD_SOFCallback(int pcd_handle_addr)
 
 {
-  USBD_LL_SOF(*(undefined4 *)(param_1 + 0x2e8));
+  USBD_LL_SOF(*(undefined4 *)(pcd_handle_addr + 0x2e8));
   return;
 }
 
-void HAL_PCD_SetupStageCallback(int param_1)
+void stock_HAL_PCD_SetupStageCallback(int pcd_handle_addr)
 
 {
-  USBD_LL_SetupStage(*(undefined4 *)(param_1 + 0x2e8),param_1 + 0x2b0);
+  USBD_LL_SetupStage(*(undefined4 *)(pcd_handle_addr + 0x2e8),pcd_handle_addr + 0x2b0);
   return;
 }
 
-void HAL_PCD_SuspendCallback(int param_1)
+void stock_HAL_PCD_SuspendCallback(int pcd_handle_addr)
 
 {
-  USBD_LL_Suspend(*(undefined4 *)(param_1 + 0x2e8));
-  if (*(int *)(param_1 + 0x18) != 0) {
-    *scb_scr_addr_08017160 = *scb_scr_addr_08017160 | 6;
+  USBD_LL_Suspend(*(undefined4 *)(pcd_handle_addr + 0x2e8));
+  if (*(int *)(pcd_handle_addr + 0x18) != 0) {
+    SCB->SCR |= SCB_SCR_SLEEPDEEP_Msk | SCB_SCR_SLEEPONEXIT_Msk;
   }
   return;
 }
 
 /* Stock status values. The active CDC adapter uses the current middleware enum. */
-undefined4 usb_map_hal_to_device_status(int param_1)
+static uint32_t usb_map_hal_to_device_status(HAL_StatusTypeDef hal_status)
 
 {
-  undefined4 uVar1;
+  uint32_t usb_status;
 
-  if (param_1 == 0) {
-    uVar1 = 0;
+  if (hal_status == HAL_OK) {
+    usb_status = 0;
   }
-  else if (param_1 == 1) {
-    uVar1 = 2;
+  else if (hal_status == HAL_ERROR) {
+    usb_status = 2;
   }
-  else if (param_1 == 2) {
-    uVar1 = 1;
+  else if (hal_status == HAL_BUSY) {
+    usb_status = 1;
   }
-  else if (param_1 == 3) {
-    uVar1 = 2;
+  else if (hal_status == HAL_TIMEOUT) {
+    usb_status = 2;
   }
   else {
-    uVar1 = 2;
+    usb_status = 2;
   }
-  return uVar1;
+  return usb_status;
 }
 
-undefined4 USBD_LL_ClearStallEP(int param_1,undefined4 param_2)
+uint32_t stock_USBD_LL_ClearStallEP(int usb_device_addr,undefined4 endpoint_address)
 
 {
-  undefined4 uVar1;
-
-  uVar1 = HAL_PCD_EP_ClrStall(*(undefined4 *)(param_1 + 0x2c0),param_2);
-  uVar1 = usb_map_hal_to_device_status(uVar1);
-  return uVar1;
+  const HAL_StatusTypeDef hal_status = HAL_PCD_EP_ClrStall(*(undefined4 *)(usb_device_addr + 0x2c0),endpoint_address);
+  return usb_map_hal_to_device_status(hal_status);
 }
 
-undefined1 USBD_LL_IsStallEP(int param_1,uint param_2)
+undefined1 stock_USBD_LL_IsStallEP(int usb_device_addr,uint endpoint_address)
 
 {
   undefined1 uVar1;
 
-  if ((param_2 & 0x80) == 0x80) {
-    uVar1 = *(undefined1 *)(*(int *)(param_1 + 0x2c0) + (param_2 & 0x7f) * 0x28 + 0x2a);
+  if ((endpoint_address & 0x80) == 0x80) {
+    uVar1 = *(undefined1 *)(*(int *)(usb_device_addr + 0x2c0) + (endpoint_address & 0x7f) * 0x28 + 0x2a);
   }
   else {
-    uVar1 = *(undefined1 *)(*(int *)(param_1 + 0x2c0) + (param_2 & 0x7f) * 0x28 + 0x16a);
+    uVar1 = *(undefined1 *)(*(int *)(usb_device_addr + 0x2c0) + (endpoint_address & 0x7f) * 0x28 + 0x16a);
   }
   return uVar1;
 }
 
-undefined4 USBD_LL_OpenEP(int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+uint32_t stock_USBD_LL_OpenEP(int usb_device_addr,undefined4 endpoint_address,undefined4 max_packet_size,undefined4 endpoint_type)
 
 {
-  undefined4 uVar1;
-
-  uVar1 = HAL_PCD_EP_Open(*(undefined4 *)(param_1 + 0x2c0),param_2,param_4,param_3);
-  uVar1 = usb_map_hal_to_device_status(uVar1);
-  return uVar1;
+  const HAL_StatusTypeDef hal_status = HAL_PCD_EP_Open(*(undefined4 *)(usb_device_addr + 0x2c0),endpoint_address,endpoint_type,max_packet_size);
+  return usb_map_hal_to_device_status(hal_status);
 }
 
-undefined4 USBD_LL_PrepareReceive(int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+uint32_t stock_USBD_LL_PrepareReceive(int usb_device_addr,undefined4 endpoint_address,undefined4 transfer_buffer,undefined4 transfer_length)
 
 {
-  undefined4 uVar1;
-
-  uVar1 = HAL_PCD_EP_Receive(*(undefined4 *)(param_1 + 0x2c0),param_2,param_3,param_4);
-  uVar1 = usb_map_hal_to_device_status(uVar1);
-  return uVar1;
+  const HAL_StatusTypeDef hal_status = HAL_PCD_EP_Receive(*(undefined4 *)(usb_device_addr + 0x2c0),endpoint_address,transfer_buffer,transfer_length);
+  return usb_map_hal_to_device_status(hal_status);
 }
 
-undefined4 USBD_LL_SetUSBAddress(int param_1,undefined4 param_2)
+uint32_t stock_USBD_LL_SetUSBAddress(int usb_device_addr,undefined4 device_address)
 
 {
-  undefined4 uVar1;
-
-  uVar1 = HAL_PCD_SetAddress(*(undefined4 *)(param_1 + 0x2c0),param_2);
-  uVar1 = usb_map_hal_to_device_status(uVar1);
-  return uVar1;
+  const HAL_StatusTypeDef hal_status = HAL_PCD_SetAddress(*(undefined4 *)(usb_device_addr + 0x2c0),device_address);
+  return usb_map_hal_to_device_status(hal_status);
 }
 
-undefined4 USBD_LL_StallEP(int param_1,undefined4 param_2)
+uint32_t stock_USBD_LL_StallEP(int usb_device_addr,undefined4 endpoint_address)
 
 {
-  undefined4 uVar1;
-
-  uVar1 = HAL_PCD_EP_SetStall(*(undefined4 *)(param_1 + 0x2c0),param_2);
-  uVar1 = usb_map_hal_to_device_status(uVar1);
-  return uVar1;
+  const HAL_StatusTypeDef hal_status = HAL_PCD_EP_SetStall(*(undefined4 *)(usb_device_addr + 0x2c0),endpoint_address);
+  return usb_map_hal_to_device_status(hal_status);
 }
 
-undefined4 USBD_LL_Transmit(int param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+uint32_t stock_USBD_LL_Transmit(int usb_device_addr,undefined4 endpoint_address,undefined4 transfer_buffer,undefined4 transfer_length)
 
 {
-  undefined4 uVar1;
-
-  uVar1 = HAL_PCD_EP_Transmit(*(undefined4 *)(param_1 + 0x2c0),param_2,param_3,param_4);
-  uVar1 = usb_map_hal_to_device_status(uVar1);
-  return uVar1;
+  const HAL_StatusTypeDef hal_status = HAL_PCD_EP_Transmit(*(undefined4 *)(usb_device_addr + 0x2c0),endpoint_address,transfer_buffer,transfer_length);
+  return usb_map_hal_to_device_status(hal_status);
 }
-
-#endif

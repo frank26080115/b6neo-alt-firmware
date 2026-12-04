@@ -12,28 +12,189 @@
 
 #include "charge_mgnt.h"
 
+#include <stddef.h>
+
 #include "b6neo_common.h"
 #include "b6neo_hardware.h"
+#include "calibration.h"
+#include "init.h"
+#include "main.h"
 #include "middle/adc.h"
 #include "middle/pwm.h"
 #include "misc_io.h"
 #include "misc_utils.h"
+#include "nvm_config.h"
+#include "screens.h"
+#include "usb_pd.h"
 
-/* Stock v2.17 routines retained for porting review. */
-#if 0
+enum
+{
+  INPUT_POWER_RESERVE_MW = 2000,
+  DC_INPUT_CURRENT_LIMIT_MA = 12000,
+  DC_POWER_BUDGET_CEILING_MW = 200000,
+  USB_PD_POWER_BUDGET_CEILING_MW = 100000,
+  INPUT_PROTECTION_MAX_MV = 30000,
+  INPUT_PROTECTION_STEP_MV = 4000,
+  DC_INPUT_OVERVOLTAGE_SCANS = 20,
+  OUTPUT_PROTECTION_MAX_MV = 28500,
+  DC_OUTPUT_PROTECTION_MAX_MV = 34000,
+  DC_OUTPUT_OVERVOLTAGE_SCANS = 10,
+  NICKEL_VOLTAGE_COLLAPSE_SCANS = 10,
+  NICKEL_CYCLE_STATE_02 = 2,
+  NICKEL_CYCLE_STATE_04 = 4,
+  INTERNAL_OVERTEMPERATURE_TENTHS = 901,
+  INTERNAL_OVERTEMPERATURE_SAMPLE_LIMIT = 40,
+  BALANCE_DISCHARGE_ADJUSTMENT_LIMIT = 40,
+  BALANCE_DISCHARGE_BOOST_LIMIT = 56,
+  BALANCE_CHARGE_UTILIZATION_LIMIT = 44,
+  BALANCE_THERMAL_PENALTY_LIMIT = 44,
+  BALANCE_THERMAL_START_TENTHS = 600,
+  BALANCE_MIN_PWM_THRESHOLD = 10,
+  BALANCE_MAX_PWM_THRESHOLD = 90,
+  BALANCE_MODE_OFF = 0,
+  BALANCE_MODE_EQUALIZE = 1,
+  BALANCE_MODE_ABOVE_TARGET = 2,
+  BALANCE_MODE_SCAN_CELL = 5,
+};
+
+/* Stock fault snapshots group a type tag with the reading and limit. */
+typedef struct
+{
+  uint16_t kind;
+  uint16_t reading;
+  uint16_t limit;
+} charger_fault_snapshot_t;
+
+enum
+{
+  FAULT_SNAPSHOT_NONE = 0,
+  FAULT_SNAPSHOT_FAST_OUTPUT_OVERVOLTAGE = 2,
+  FAULT_SNAPSHOT_OUTPUT_CURRENT_03 = 3,
+  FAULT_SNAPSHOT_OUTPUT_CURRENT_04 = 4,
+  FAULT_SNAPSHOT_SCAN_OUTPUT_OVERVOLTAGE = 5,
+};
+
+/* The controller carries its current error and the two preceding samples. */
+static incremental_pid_state_t dc_power_pid = {
+  .increment_limit = 5,
+  .proportional_gain = 30,
+  .integral_gain = 15,
+  .derivative_gain = 10,
+}; /* Stock 0x20000130. */
+
+/* Minimum cell voltage for normal equalization, indexed by chemistry. */
+static const uint16_t balance_minimum_cell_mv[] = {
+  4000, 4000, 3500, 4000, 4000, 4000, 4000,
+}; /* Stock ROM 0x080406FC. */
+static uint8_t balance_pwm_phase;             /* Stock 0x200000D4. */
+static uint8_t balance_scan_step;             /* Stock 0x200000D5. */
+static uint8_t balance_requested_cell_mask;   /* Stock 0x200000D0. */
+static uint8_t balance_output_cell_mask;      /* Stock 0x200000A4. */
+
+static uint8_t balance_timer_tick_count;           /* Stock 0x200000A1. */
+static uint8_t skip_balance_cell_scan;             /* Stock 0x20000014. */
+static uint8_t input_overvoltage_scan_count;       /* Stock 0x20000081. */
+static uint8_t output_overvoltage_scan_count;      /* Stock 0x20000082. */
+static uint8_t nickel_voltage_collapse_scan_count; /* Stock 0x20000083. */
+static uint16_t nickel_pre_cycle_output_voltage_mv; /* Stock 0x20000084. */
+static charger_fault_snapshot_t fault_snapshot;     /* Stock 0x20000068/6A/6C. */
+static uint8_t overtemperature_sample_count;        /* Stock 0x20000182. */
+static uint8_t charge_feedback_phase;             /* Stock 0x20000021. */
+static uint32_t charger_power_budget_mw = USB_PD_POWER_BUDGET_CEILING_MW; /* 0x20000028. */
+static uint32_t cached_usb_pd_power_budget_mw;    /* Stock 0x20000184. */
+static bool usb_pd_power_budget_cached;           /* Stock 0x20000178. */
+static uint32_t power_limited_discharge_current_ma; /* Stock 0x200000BC. */
+static uint32_t balance_discharge_duty_boost;       /* Stock 0x200000C4. */
+static int32_t balance_discharge_threshold_trim;   /* Stock 0x200000B8. */
+static uint16_t balance_discharge_current_offset_ma; /* Stock 0x200000CA, wraps as a halfword. */
+static uint16_t balance_compensated_current_ma;      /* Stock 0x200000C8. */
+static uint16_t balance_charge_current_utilization; /* Stock 0x200000D2. */
+
+int32_t usb_pd_contract_power_mw;                   /* Stock 0x2000017C. */
+volatile uint8_t input_transition_state;            /* Stock 0x20002B45. */
+
+_Static_assert(offsetof(charger_runtime_measurements_t, cells) == 0x08, "stock cell readings offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, voltage_calibration_mode) == 0xA7, "stock voltage calibration mode offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, output_voltage_mv) == 0x30, "stock output voltage offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, displayed_output_current_ma) == 0x3A, "stock current readout offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, elapsed_seconds) == 0x40, "stock elapsed time offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, balance_connected) == 0x4A, "stock balance status offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, displayed_pack_voltage_mv) == 0x4E, "stock pack estimate offset");
+
+/* Keep partial ports and remaining address-based users on the same stock RAM. */
+charger_runtime_measurements_t *const stock_charger_runtime =
+    (charger_runtime_measurements_t *)(uintptr_t)0x200033E4;
+volatile charger_input_status_t *const stock_charger_input_status =
+    (volatile charger_input_status_t *)(uintptr_t)0x200035C8;
+volatile charger_control_status_t *const stock_charger_control =
+    (volatile charger_control_status_t *)(uintptr_t)0x2000348C;
+_Static_assert(offsetof(charger_input_status_t, control_field_04) == 0x04, "stock control link offset");
+_Static_assert(offsetof(charger_input_status_t, control_field_0e) == 0x14, "stock second control link offset");
+_Static_assert(offsetof(charger_control_status_t, input_voltage_mv) == 0x08, "stock voltage link offset");
+_Static_assert(offsetof(charger_control_status_t, temperature_tenths) == 0x0C, "stock temperature offset");
+_Static_assert(offsetof(charger_control_status_t, unknown_0e) == 0x0E, "stock control halfword offset");
+_Static_assert(offsetof(charger_control_status_t, input_power_limit_w) == 0x14, "stock power limit link offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, temperature_power_derating_mw) == 0x58, "stock derating offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, nickel_cell_count_estimate) == 0x8C, "stock nickel estimate offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, pack_resistance_mohm) == 0x96, "stock pack resistance offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, cell_resistance_mohm) == 0x98, "stock cell resistance offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, balance_pwm_threshold_percent) == 0xA4, "stock balance PWM offset");
+_Static_assert(offsetof(charger_input_status_t, input_voltage_mv) == 0x08, "stock input voltage offset");
+_Static_assert(offsetof(charger_input_status_t, temperature_tenths) == 0x10, "stock temperature link offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, housekeeping_seconds) == 0x3C, "stock housekeeping offset");
+_Static_assert(offsetof(charger_runtime_measurements_t, terminal_pack_voltage_mv) == 0x50, "stock terminal snapshot offset");
+_Static_assert(offsetof(nickel_cycle_history_t, discharge_capacity_mah) == 0x0A, "Stock cycle discharge capacity offset");
+_Static_assert(offsetof(nickel_cycle_history_t, charge_seconds) == 0x14, "Stock cycle charge time offset");
+_Static_assert(offsetof(nickel_cycle_history_t, discharge_seconds) == 0x28, "Stock cycle discharge time offset");
+
+nickel_cycle_history_t *const stock_nickel_cycle_history = (nickel_cycle_history_t *)(uintptr_t)0x2000358Cu;
+static uint8_t *const holding_output_pwm_seeded = (uint8_t *)(uintptr_t)0x200000B6u;
+static uint8_t *const nickel_cycle_recording_phase = (uint8_t *)(uintptr_t)0x20000100u;
+static uint8_t *const nickel_charge_cycle_number = (uint8_t *)(uintptr_t)0x20000101u;
+static uint8_t *const nickel_discharge_cycle_number = (uint8_t *)(uintptr_t)0x20000102u;
+
+static uint16_t *const stock_display_cell_mv = (uint16_t *)(uintptr_t)0x200034AC;
+
+/* Millisecond timestamps and counters begin at zero in stock RAM. */
+static uint32_t resistance_test_phase_started_ms; /* Stock 0x20000210. */
+static uint32_t discharge_relay_enabled_ms; /* Stock 0x200000F4. */
+static uint32_t low_current_started_ms; /* Stock 0x20000108. */
+static uint32_t dc_output_relay_enabled_ms; /* Stock 0x20000154. */
+static uint32_t lithium_storage_started_ms; /* Stock 0x200000F8. */
+static uint32_t lithium_mode_6_settling_started_ms; /* Stock 0x200000FC. */
+static uint32_t nickel_repeak_relay_enabled_ms; /* Stock 0x20000110. */
+static uint32_t nickel_cycle_relay_enabled_ms; /* Stock 0x20000114. */
+static uint32_t lead_acid_relay_enabled_ms; /* Stock 0x20000128. */
+static uint32_t last_battery_task_service_ms; /* Stock 0x20000060. */
+static uint32_t last_dc_output_service_ms; /* Stock 0x20000160. */
+static uint32_t last_pack_measurement_ms; /* Stock 0x20000054. */
+static uint32_t lithium_charge_relay_enabled_ms; /* Stock 0x200000EC. */
+static uint32_t last_power_service_ms; /* Stock 0x2000009C. */
+static uint16_t balance_connection_mismatch_ticks = 0;
+
+static void update_power_and_protection_state(void);
+static void check_session_capacity_and_time_limits(volatile charger_input_status_t *input,
+                                                   const secondary_settings_record_t *settings,
+                                                   const charger_runtime_measurements_t *runtime);
+static void check_internal_overtemperature(volatile charger_input_status_t *input);
+static void update_balance_discharge_duty(const volatile charger_control_status_t *control,
+                                           charger_runtime_measurements_t *runtime,
+                                           const primary_settings_record_t *settings);
+static void update_charger_power_budget(void);
+static uint32_t check_battery_task_faults(uint8_t *charger_runtime, uintptr_t task_settings,
+                                          int startup_check);
+static uint8_t update_cell_voltage_extrema_and_sum(charger_runtime_measurements_t *runtime);
+static uint32_t calibrated_adc_voltage_f32(unsigned result_slot, unsigned calibration_index);
+void calibrate_output_current_and_dispatch_feedback(void);
 
 /* 0x080402DC - Run the input, protection and power-budget service every 100 HAL ticks. */
 void service_power_and_protection_100ms(void)
 
 {
-  int iVar1;
-  undefined4 uVar2;
-
-  iVar1 = elapsed_hal_ticks(*last_power_service_tick_ptr_080402f8);
-  if (99 < iVar1) {
+  const int32_t elapsed_ms = elapsed_hal_ticks(last_power_service_ms);
+  if (elapsed_ms >= 100) {
     update_power_and_protection_state();
-    uVar2 = HAL_GetTick();
-    *last_power_service_tick_ptr_080402f8 = uVar2;
+    last_power_service_ms = HAL_GetTick();
   }
   return;
 }
@@ -60,20 +221,20 @@ void service_lithium_holding_voltage(char *holding_substate)
   else {
     bVar1 = *DAT_0802ca38;
     *DAT_0802ca38 = *DAT_0802ca38 + 1;
-    if (199 < bVar1) {
+    if (bVar1 >= 200) {
       *pbVar4 = 0;
       disable_pb5_and_clear_output_pwm();
       *puVar3 = 0xfe;
-      *DAT_0802ca3c = 0x10;
+      stock_charger_control->fault_code = 0x10;
     }
   }
   if (*holding_substate == '\0') {
     if (((puVar3[0x4a] == '\0') &&
         ((int)(uint)*(ushort *)(puVar3 + 0x4e) <
-         (int)((uint)*(byte *)(iVar6 + 1) * (*(ushort *)(iVar6 + 0x3e) - 0x14)))) ||
+         (int)((uint)*(byte *)(iVar6 + 1) * (*(ushort *)(iVar6 + 0x3e) - 20)))) ||
        ((puVar3[0x4a] == '\x01' &&
         ((int)(((uint)*(ushort *)(puVar3 + 0x2c) + (uint)*(ushort *)(puVar3 + 0x2e)) / 2) <
-         (int)(*(ushort *)(iVar6 + 0x3e) - 0x14))))) {
+         (int)(*(ushort *)(iVar6 + 0x3e) - 20))))) {
       bVar1 = *DAT_0802ca40;
       *DAT_0802ca40 = *DAT_0802ca40 + 1;
       if (10 < bVar1) {
@@ -83,7 +244,7 @@ void service_lithium_holding_voltage(char *holding_substate)
         else {
           sVar2 = *(short *)(puVar3 + 0x30);
         }
-        if (*DAT_0802ca44 == '\0') {
+        if (*holding_output_pwm_seeded == '\0') {
           cVar5 = seed_output_pwm_from_voltage_ratio(sVar2 + 200,puVar3 + 0x54,0);
           *DAT_0802ca48 = cVar5;
         }
@@ -91,7 +252,7 @@ void service_lithium_holding_voltage(char *holding_substate)
           write_output_pwm_compares(*DAT_0802ca48,*DAT_0802ca50,*DAT_0802ca4c);
         }
         *holding_substate = '\x01';
-        *charge_feedback_phase_ptr_0802ca54 = '\x01';
+        charge_feedback_phase = '\x01';
         *charge_current_request_ma_ptr_0802ca58 = 200;
         *DAT_0802ca40 = 0;
         start_output_pwm_channels();
@@ -102,7 +263,7 @@ void service_lithium_holding_voltage(char *holding_substate)
     }
   }
   else if ((*holding_substate == '\x01') &&
-          (update_lithium_charge_current_request(DAT_0802ca30,DAT_0802ca34), *charge_feedback_phase_ptr_0802ca54 == '\x01')) {
+          (update_lithium_charge_current_request(DAT_0802ca30,DAT_0802ca34), charge_feedback_phase == '\x01')) {
     iVar6 = holding_voltage_stop_threshold_reached(puVar3,iVar6);
     if (iVar6 == 0) {
       *DAT_0802ca40 = 0;
@@ -113,13 +274,13 @@ void service_lithium_holding_voltage(char *holding_substate)
       if (10 < bVar1) {
         if (*DAT_0802ca48 == '\0') {
           *DAT_0802ca50 = *(undefined2 *)(DAT_0802ca30 + 0x54);
-          *DAT_0802ca4c = *DAT_0802ca5c;
+          *DAT_0802ca4c = *stock_output_pwm_compare_limit;
         }
         else {
-          *DAT_0802ca50 = *DAT_0802ca5c;
+          *DAT_0802ca50 = *stock_output_pwm_compare_limit;
           *DAT_0802ca4c = *(undefined2 *)(DAT_0802ca30 + 0x54);
         }
-        *DAT_0802ca44 = '\x01';
+        *holding_output_pwm_seeded = '\x01';
         *holding_substate = '\0';
         stop_output_pwm_channels();
         *DAT_0802ca40 = 0;
@@ -150,7 +311,7 @@ undefined4 holding_voltage_stop_threshold_reached(int charger_runtime,int task_s
 bool is_dc_power_mode(void)
 
 {
-  return *(char *)(DAT_0802c2bc + 4) == '\x03';
+  return stock_charger_runtime->output_mode == CHARGER_OUTPUT_DC_POWER;
 }
 
 /* 0x080276B0 - Called once per SysTick. The helpers mix per-tick work with HAL-time gates and call counters. */
@@ -169,7 +330,7 @@ void dispatch_charger_systick_services(void)
   service_calibration_5ms();
   balance_fault_code = check_balance_connection_during_task(charger_runtime_addr_080276e4,primary_settings_ptr_080276e0);
   if (balance_fault_code != 0) {
-    *charger_fault_code_ptr_080276e8 = (char)balance_fault_code;
+    stock_charger_control->fault_code = (uint8_t)balance_fault_code;
   }
   return;
 }
@@ -202,40 +363,38 @@ undefined4 step_internal_resistance_test(int charger_runtime)
 
 {
   ushort *puVar1;
-  undefined4 uVar2;
-  int iVar3;
-  uint uVar4;
+  int32_t phase_elapsed_ms;
+  uint8_t cell_index;
   
   switch(*DAT_080274ec) {
   case '\0':
-    for (uVar4 = 0; uVar4 < 6; uVar4 = uVar4 + 1 & 0xff) {
-      *(undefined2 *)(DAT_080274f0 + uVar4 * 2) = 0;
-      *(undefined2 *)(DAT_080274f4 + uVar4 * 2) = 0;
-      *(undefined2 *)(charger_runtime + 0x98 + uVar4 * 2) = 0;
-      *(undefined4 *)(DAT_080274f8 + uVar4 * 4) = 0;
+    for (cell_index = 0; cell_index < 6; cell_index = cell_index + 1 & 0xff) {
+      *(undefined2 *)(DAT_080274f0 + cell_index * 2) = 0;
+      *(undefined2 *)(DAT_080274f4 + cell_index * 2) = 0;
+      *(undefined2 *)(charger_runtime + 0x98 + cell_index * 2) = 0;
+      *(undefined4 *)(DAT_080274f8 + cell_index * 4) = 0;
     }
     *(undefined2 *)(charger_runtime + 0x96) = 0;
     *DAT_080274fc = 0;
     *DAT_08027500 = 0;
     *DAT_08027504 = 0;
-    *gpiob_bsrr_addr_08027508 = 0x20;
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     *DAT_080274ec = *DAT_080274ec + '\x01';
-    uVar2 = HAL_GetTick();
-    *DAT_0802750c = uVar2;
+    resistance_test_phase_started_ms = HAL_GetTick();
     *DAT_08027510 = *(ushort *)(charger_runtime + 0x30);
     break;
   case '\x01':
-    iVar3 = elapsed_hal_ticks(*DAT_0802750c);
-    if (199 < iVar3) {
-      iVar3 = elapsed_hal_ticks(*DAT_0802750c);
+    phase_elapsed_ms = elapsed_hal_ticks(resistance_test_phase_started_ms);
+    if (phase_elapsed_ms >= 200) {
+      phase_elapsed_ms = elapsed_hal_ticks(resistance_test_phase_started_ms);
       puVar1 = DAT_08027514;
-      if (iVar3 < 1000) {
-        if (*DAT_08027504 != 0xff) {
+      if (phase_elapsed_ms < 1000) {
+        if (*DAT_08027504 != UINT8_MAX) {
           *DAT_08027504 = *DAT_08027504 + 1;
           if (*(char *)(charger_runtime + 0x4a) == '\x01') {
-            for (uVar4 = 0; uVar4 < 6; uVar4 = uVar4 + 1 & 0xff) {
-              *(uint *)(DAT_080274f8 + uVar4 * 4) =
-                   (uint)*(ushort *)(charger_runtime + 8 + uVar4 * 2) + *(int *)(DAT_080274f8 + uVar4 * 4);
+            for (cell_index = 0; cell_index < 6; cell_index = cell_index + 1 & 0xff) {
+              *(uint *)(DAT_080274f8 + cell_index * 4) =
+                   (uint)*(ushort *)(charger_runtime + 8 + cell_index * 2) + *(int *)(DAT_080274f8 + cell_index * 4);
             }
           }
           else {
@@ -245,16 +404,16 @@ undefined4 step_internal_resistance_test(int charger_runtime)
       }
       else {
         if (*(char *)(charger_runtime + 0x4a) == '\x01') {
-          for (uVar4 = 0; iVar3 = DAT_080274f0, uVar4 < *(byte *)(charger_runtime + 2);
-              uVar4 = uVar4 + 1 & 0xff) {
-            *(short *)(DAT_080274f0 + uVar4 * 2) =
-                 (short)(*(uint *)(DAT_080274f8 + uVar4 * 4) / (uint)*DAT_08027504);
-            if ((*(ushort *)(charger_runtime + 8 + uVar4 * 2) + 200 < (uint)*(ushort *)(iVar3 + uVar4 * 2))
-               || ((int)(uint)*(ushort *)(DAT_080274f0 + uVar4 * 2) <
-                   (int)(*(ushort *)(charger_runtime + 8 + uVar4 * 2) - 200))) {
-              *(undefined2 *)(DAT_080274f0 + uVar4 * 2) = *(undefined2 *)(charger_runtime + 8 + uVar4 * 2);
+          for (cell_index = 0; cell_index < *(byte *)(charger_runtime + 2);
+              cell_index = cell_index + 1 & 0xff) {
+            *(short *)(DAT_080274f0 + cell_index * 2) =
+                 (short)(*(uint *)(DAT_080274f8 + cell_index * 4) / (uint)*DAT_08027504);
+            if ((*(ushort *)(charger_runtime + 8 + cell_index * 2) + 200 < (uint)*(ushort *)(DAT_080274f0 + cell_index * 2))
+               || ((int)(uint)*(ushort *)(DAT_080274f0 + cell_index * 2) <
+                   (int)(*(ushort *)(charger_runtime + 8 + cell_index * 2) - 200))) {
+              *(undefined2 *)(DAT_080274f0 + cell_index * 2) = *(undefined2 *)(charger_runtime + 8 + cell_index * 2);
             }
-            *DAT_08027514 = *(short *)(DAT_080274f0 + uVar4 * 2) + *DAT_08027514;
+            *DAT_08027514 = *(short *)(DAT_080274f0 + cell_index * 2) + *DAT_08027514;
           }
         }
         else {
@@ -264,14 +423,13 @@ undefined4 step_internal_resistance_test(int charger_runtime)
             *DAT_08027514 = *(ushort *)(charger_runtime + 0x30);
           }
         }
-        for (uVar4 = 0; uVar4 < 6; uVar4 = uVar4 + 1 & 0xff) {
-          *(undefined4 *)(DAT_080274f8 + uVar4 * 4) = 0;
+        for (cell_index = 0; cell_index < 6; cell_index = cell_index + 1 & 0xff) {
+          *(undefined4 *)(DAT_080274f8 + cell_index * 4) = 0;
         }
         *DAT_080274fc = 0;
         *DAT_08027504 = 0;
         *DAT_080274ec = *DAT_080274ec + '\x01';
-        uVar2 = HAL_GetTick();
-        *DAT_0802750c = uVar2;
+        resistance_test_phase_started_ms = HAL_GetTick();
         if (*(ushort *)(charger_runtime + 0x30) < 16000) {
           *(undefined2 *)(charger_runtime + 0x54) = 100;
         }
@@ -285,8 +443,8 @@ undefined4 step_internal_resistance_test(int charger_runtime)
     }
     break;
   case '\x02':
-    iVar3 = elapsed_hal_ticks(*DAT_0802750c);
-    if ((0x5dc < iVar3) || (1999 < *(ushort *)(charger_runtime + 0x36))) {
+    phase_elapsed_ms = elapsed_hal_ticks(resistance_test_phase_started_ms);
+    if ((phase_elapsed_ms > 1500) || (*(ushort *)(charger_runtime + 0x36) >= 2000)) {
       *DAT_080274ec = *DAT_080274ec + '\x01';
       *DAT_0802751c = 1;
     }
@@ -295,8 +453,8 @@ undefined4 step_internal_resistance_test(int charger_runtime)
       *DAT_080274ec = '\0';
       *(undefined2 *)(charger_runtime + 0x96) = 0;
       if (*(char *)(charger_runtime + 0x4a) == '\x01') {
-        for (uVar4 = 0; uVar4 < *(byte *)(charger_runtime + 2); uVar4 = uVar4 + 1 & 0xff) {
-          *(undefined2 *)(charger_runtime + 0x98 + uVar4 * 2) = 0;
+        for (cell_index = 0; cell_index < *(byte *)(charger_runtime + 2); cell_index = cell_index + 1 & 0xff) {
+          *(undefined2 *)(charger_runtime + 0x98 + cell_index * 2) = 0;
         }
       }
       *DAT_08027520 = 0;
@@ -309,8 +467,8 @@ undefined4 step_internal_resistance_test(int charger_runtime)
       *DAT_080274ec = '\0';
       *(undefined2 *)(charger_runtime + 0x96) = 0;
       if (*(char *)(charger_runtime + 0x4a) == '\x01') {
-        for (uVar4 = 0; uVar4 < *(byte *)(charger_runtime + 2); uVar4 = uVar4 + 1 & 0xff) {
-          *(undefined2 *)(charger_runtime + 0x98 + uVar4 * 2) = 0;
+        for (cell_index = 0; cell_index < *(byte *)(charger_runtime + 2); cell_index = cell_index + 1 & 0xff) {
+          *(undefined2 *)(charger_runtime + 0x98 + cell_index * 2) = 0;
         }
       }
       *DAT_08027520 = 0;
@@ -319,26 +477,26 @@ undefined4 step_internal_resistance_test(int charger_runtime)
     *DAT_08027504 = *DAT_08027504 + 1;
     *DAT_08027500 = (uint)*(ushort *)(charger_runtime + 0x36) + *DAT_08027500;
     if (*(char *)(charger_runtime + 0x4a) == '\x01') {
-      for (uVar4 = 0; uVar4 < *(byte *)(charger_runtime + 2); uVar4 = uVar4 + 1 & 0xff) {
-        *(uint *)(DAT_080274f8 + uVar4 * 4) =
-             (uint)*(ushort *)(charger_runtime + 8 + uVar4 * 2) + *(int *)(DAT_080274f8 + uVar4 * 4);
-        *DAT_080274fc = (uint)*(ushort *)(charger_runtime + 8 + uVar4 * 2) + *DAT_080274fc;
+      for (cell_index = 0; cell_index < *(byte *)(charger_runtime + 2); cell_index = cell_index + 1 & 0xff) {
+        *(uint *)(DAT_080274f8 + cell_index * 4) =
+             (uint)*(ushort *)(charger_runtime + 8 + cell_index * 2) + *(int *)(DAT_080274f8 + cell_index * 4);
+        *DAT_080274fc = (uint)*(ushort *)(charger_runtime + 8 + cell_index * 2) + *DAT_080274fc;
       }
     }
     else {
       *DAT_080274fc = (uint)*(ushort *)(charger_runtime + 0x30) + *DAT_080274fc;
     }
-    if (0x18 < *DAT_08027504) {
+    if (*DAT_08027504 >= 25) {
       *DAT_08027524 = (ushort)(*DAT_08027500 / (uint)*DAT_08027504);
       if (*(char *)(charger_runtime + 0x4a) == '\x01') {
-        for (uVar4 = 0; iVar3 = DAT_080274f4, uVar4 < *(byte *)(charger_runtime + 2);
-            uVar4 = uVar4 + 1 & 0xff) {
-          *(short *)(DAT_080274f4 + uVar4 * 2) =
-               (short)(*(uint *)(DAT_080274f8 + uVar4 * 4) / (uint)*DAT_08027504);
-          if ((*(ushort *)(charger_runtime + 8 + uVar4 * 2) + 200 < (uint)*(ushort *)(iVar3 + uVar4 * 2)) ||
-             ((int)(uint)*(ushort *)(DAT_080274f4 + uVar4 * 2) <
-              (int)(*(ushort *)(charger_runtime + 8 + uVar4 * 2) - 200))) {
-            *(undefined2 *)(DAT_080274f4 + uVar4 * 2) = *(undefined2 *)(charger_runtime + 8 + uVar4 * 2);
+        for (cell_index = 0; cell_index < *(byte *)(charger_runtime + 2);
+            cell_index = cell_index + 1 & 0xff) {
+          *(short *)(DAT_080274f4 + cell_index * 2) =
+               (short)(*(uint *)(DAT_080274f8 + cell_index * 4) / (uint)*DAT_08027504);
+          if ((*(ushort *)(charger_runtime + 8 + cell_index * 2) + 200 < (uint)*(ushort *)(DAT_080274f4 + cell_index * 2)) ||
+             ((int)(uint)*(ushort *)(DAT_080274f4 + cell_index * 2) <
+              (int)(*(ushort *)(charger_runtime + 8 + cell_index * 2) - 200))) {
+            *(undefined2 *)(DAT_080274f4 + cell_index * 2) = *(undefined2 *)(charger_runtime + 8 + cell_index * 2);
           }
         }
       }
@@ -353,23 +511,23 @@ undefined4 step_internal_resistance_test(int charger_runtime)
     }
     break;
   case '\x04':
-    if (0x29a < *DAT_08027524) {
+    if (*DAT_08027524 > 666) {
       if (*(char *)(charger_runtime + 0x4a) == '\x01') {
-        for (uVar4 = 0; uVar4 < *(byte *)(charger_runtime + 2); uVar4 = uVar4 + 1 & 0xff) {
-          if (*(ushort *)(DAT_080274f0 + uVar4 * 2) < *(ushort *)(DAT_080274f4 + uVar4 * 2)) {
-            *(undefined2 *)(charger_runtime + 0x98 + uVar4 * 2) = 1;
+        for (cell_index = 0; cell_index < *(byte *)(charger_runtime + 2); cell_index = cell_index + 1 & 0xff) {
+          if (*(ushort *)(DAT_080274f0 + cell_index * 2) < *(ushort *)(DAT_080274f4 + cell_index * 2)) {
+            *(undefined2 *)(charger_runtime + 0x98 + cell_index * 2) = 1;
           }
           else {
-            *(short *)(charger_runtime + 0x98 + uVar4 * 2) =
-                 (short)((((uint)*(ushort *)(DAT_080274f0 + uVar4 * 2) -
-                           (uint)*(ushort *)(DAT_080274f4 + uVar4 * 2) & 0xffff) * 1000) /
+            *(short *)(charger_runtime + 0x98 + cell_index * 2) =
+                 (short)((((uint)*(ushort *)(DAT_080274f0 + cell_index * 2) -
+                           (uint)*(ushort *)(DAT_080274f4 + cell_index * 2) & 0xffff) * 1000) /
                         (uint)*DAT_08027524);
           }
-          if (*(ushort *)(charger_runtime + 0x98 + uVar4 * 2) < 2) {
-            *(undefined2 *)(charger_runtime + 0x98 + uVar4 * 2) = 1;
+          if (*(ushort *)(charger_runtime + 0x98 + cell_index * 2) < 2) {
+            *(undefined2 *)(charger_runtime + 0x98 + cell_index * 2) = 1;
           }
           *(short *)(charger_runtime + 0x96) =
-               *(short *)(charger_runtime + 0x98 + uVar4 * 2) + *(short *)(charger_runtime + 0x96);
+               *(short *)(charger_runtime + 0x98 + cell_index * 2) + *(short *)(charger_runtime + 0x96);
         }
       }
       else {
@@ -391,8 +549,8 @@ undefined4 step_internal_resistance_test(int charger_runtime)
     if (*DAT_08027614 != '\0') {
       *(undefined2 *)(charger_runtime + 0x96) = 0;
       if (*(char *)(charger_runtime + 0x4a) == '\x01') {
-        for (uVar4 = 0; uVar4 < *(byte *)(charger_runtime + 2); uVar4 = uVar4 + 1 & 0xff) {
-          *(undefined2 *)(charger_runtime + 0x98 + uVar4 * 2) = 0;
+        for (cell_index = 0; cell_index < *(byte *)(charger_runtime + 2); cell_index = cell_index + 1 & 0xff) {
+          *(undefined2 *)(charger_runtime + 0x98 + cell_index * 2) = 0;
         }
       }
       *DAT_08027614 = '\0';
@@ -426,7 +584,7 @@ void step_battery_meter_resistance_test(void)
       test_ended = step_internal_resistance_test(charger_runtime_ptr_080270e0);
       if (test_ended != 0) {
         /* Battery Meter status 2 displays "End". */
-        *battery_meter_status_ptr_080270e4 = 2;
+        battery_meter_test_status = BATTERY_METER_TEST_ENDED;
         *battery_task_run_flag_ptr_080270e8 = 0;
         charger_runtime = charger_runtime_ptr_080270e0;
         *charger_runtime_ptr_080270e0 = 0;
@@ -434,7 +592,7 @@ void step_battery_meter_resistance_test(void)
       }
     }
     else if ((task_state != 0xaa) && (task_state == 0xfe)) {
-      *battery_meter_status_ptr_080270e4 = 2;
+      battery_meter_test_status = BATTERY_METER_TEST_ENDED;
       *battery_task_run_flag_ptr_080270e8 = 0;
       charger_runtime = charger_runtime_ptr_080270e0;
       *charger_runtime_ptr_080270e0 = 0;
@@ -445,325 +603,263 @@ void step_battery_meter_resistance_test(void)
 }
 
 /* 0x08026418 - Update input-source status, charge limits, overtemperature, derating and the power budget. */
-void update_power_and_protection_state(void)
-
+static void update_power_and_protection_state(void)
 {
-  refresh_input_source_and_voltage_status(DAT_08026480,DAT_0802647c);
-  check_session_capacity_and_time_limits(DAT_08026480,DAT_0802647c,DAT_08026488,DAT_08026484);
-  check_internal_overtemperature();
-  update_balance_discharge_duty(DAT_0802648c,DAT_08026488,DAT_08026484);
+  volatile charger_input_status_t *input = stock_charger_input_status;
+  secondary_settings_record_t *settings = &STOCK_SECONDARY_SETTINGS;
+  charger_runtime_measurements_t *runtime = stock_charger_runtime;
+
+  refresh_input_source_and_voltage_status(input, settings);
+  check_session_capacity_and_time_limits(input, settings, runtime);
+  check_internal_overtemperature(input);
+  update_balance_discharge_duty(stock_charger_control, runtime, &STOCK_PRIMARY_SETTINGS);
   update_charger_power_budget();
-  if ((((*(ushort *)(DAT_08026480 + 8) < 0x1d4c) && (*(char *)(DAT_08026488 + 0x4a) != '\0')) &&
-      (1 < *(byte *)(DAT_08026488 + 2))) && (*DAT_08026490 == '\0')) {
-    *DAT_08026490 = '\x02';
+
+  /* A balance-connected pack can boot into the monitor without the main supply. */
+  if (input->input_voltage_mv < B6NEO_INPUT_ABSENT_THRESHOLD_MV &&
+      runtime->balance_connected != 0 && runtime->detected_series_cells > 1 &&
+      input_transition_state == INPUT_TRANSITION_UNOBSERVED) {
+    input_transition_state = INPUT_TRANSITION_REQUEST_BALANCE_MONITOR;
   }
-  else if (8000 < *(ushort *)(DAT_08026480 + 8)) {
-    *DAT_08026490 = '\x01';
+  else if (input->input_voltage_mv > B6NEO_INPUT_PRESENT_THRESHOLD_MV) {
+    input_transition_state = INPUT_TRANSITION_MAIN_SUPPLY_PRESENT;
   }
-  return;
 }
 
 /* 0x080259D8 - Stop power-stage PWM, clear PB5 and reset charger operation state. */
-undefined4 stop_charger_output_and_clear_mode(undefined4 param_1,undefined4 param_2)
-
+uint8_t stop_charger_output_and_clear_mode(void)
 {
-  undefined1 *puVar1;
-  undefined4 extraout_r2;
-  
-  clear_output_pwm_compares(DAT_08025a00,param_2,DAT_08025a00[4]);
-  *gpiob_brr_addr_08025a04 = 0x20;
-  DAT_08025a00[0x32] = 0;
-  *DAT_08025a08 = 0;
-  puVar1 = DAT_08025a00;
-  *DAT_08025a00 = 0;
-  puVar1[4] = 0;
-  return extraout_r2;
+  uint8_t previous_output_mode = stock_charger_runtime->output_mode;
+
+  clear_output_pwm_compares();
+  HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+  stock_charger_runtime->balance_mode = BALANCE_MODE_OFF;
+  STOCK_PRIMARY_SETTINGS.fields.task.active_mode = 0;
+  stock_charger_runtime->task_state = 0;
+  stock_charger_runtime->output_mode = CHARGER_OUTPUT_IDLE;
+  return previous_output_mode;
 }
 
 /* 0x080255C0 - Prepare the task and run startup checks before enabling the charge/discharge state machine. */
-undefined4 try_start_battery_task(char *param_1,int param_2,undefined1 *param_3)
-
+bool try_start_battery_task(volatile uint8_t *fault_code, charger_runtime_measurements_t *runtime,
+                            primary_settings_record_t *settings)
 {
-  char cVar1;
-  int iVar2;
-  undefined4 uVar3;
-  uint uVar4;
-  char cVar5;
-  bool bVar6;
-  
-  cVar5 = 101; /* Startup check passes available before enabling the task. */
-  iVar2 = is_nickel_chemistry_selected();
-  if (iVar2 != 0) {
-    *(undefined1 *)(DAT_08025690 + 0x8c) = *(undefined1 *)(DAT_0802568c + 3);
+  battery_task_settings_prefix_t *task = &settings->fields.task;
+
+  if (is_nickel_chemistry_selected() != 0) {
+    stock_charger_runtime->nickel_cell_count_estimate = STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells;
   }
   check_reversed_output_polarity_before_start();
-  if (*param_1 == '\0') {
-    reset_session_elapsed_counters();
-    *(undefined2 *)(param_2 + 0x44) = 0;
-    *(undefined2 *)(param_2 + 0x46) = 0;
-    *(undefined2 *)(param_2 + 0x48) = 0;
-    *param_1 = '\0';
-    param_3[1] = param_3[3];
-    *(undefined1 *)(param_2 + 1) = 0;
-    *(undefined4 *)(param_2 + 0x58) = 0;
-    for (uVar4 = 0; uVar4 < 6; uVar4 = uVar4 + 1 & 0xff) {
-      *(undefined2 *)(param_2 + 0x98 + uVar4 * 2) = 0;
-    }
-    *(undefined2 *)(param_2 + 0x96) = 0;
-    *DAT_0802569c = *(undefined2 *)(DAT_08025698 + 8);
-    *(undefined2 *)(param_3 + 0x3c) = *(undefined2 *)(param_3 + (uint)(byte)param_3[2] * 2 + 0x2c);
-    iVar2 = is_dc_power_mode();
-    if (iVar2 == 0) {
-      *(undefined2 *)(param_3 + 0x3a) = *(undefined2 *)(param_3 + (uint)(byte)param_3[2] * 2 + 0x1e)
-      ;
-    }
-    while ((*param_1 == '\0' && (bVar6 = cVar5 != '\0', cVar5 = cVar5 + -1, bVar6))) {
-      cVar1 = check_battery_task_faults(param_2,param_3,1);
-      *param_1 = cVar1;
-    }
-    if ((*param_1 == '\0') && (*DAT_08025698 == '\0')) {
-      uVar3 = 1;
-      *DAT_080256a0 = 1;
-      *param_3 = 1;
-    }
-    else {
-      *DAT_08025694 = 1;
-      uVar3 = 0;
-    }
+  if (*fault_code != CHARGER_FAULT_NONE) {
+    request_repeating_buzzer_alert();
+    return false;
   }
-  else {
-    *DAT_08025694 = 1;
-    uVar3 = 0;
+
+  reset_session_elapsed_counters();
+  runtime->charge_capacity_mah = 0;
+  runtime->discharge_capacity_mah = 0;
+  runtime->displayed_capacity_mah = 0;
+  *fault_code = CHARGER_FAULT_NONE;
+  task->configured_series_cells = task->working_series_cells;
+  runtime->task_status = 0;
+  runtime->temperature_power_derating_mw = 0;
+  for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell) {
+    runtime->cell_resistance_mohm[cell] = 0;
   }
-  return uVar3;
+  runtime->pack_resistance_mohm = 0;
+  input_supply_baseline_mv = stock_charger_input_status->input_voltage_mv;
+  settings->fields.task_discharge_current_ma = settings->fields.discharge_current_by_chemistry_ma[task->chemistry];
+  if (!is_dc_power_mode()) {
+    settings->fields.task_charge_current_ma = settings->fields.charge_current_by_chemistry_ma[task->chemistry];
+  }
+
+  /* The stock start path caps repeated checks before it enables the task. */
+  for (uint8_t checks_left = 101; *fault_code == CHARGER_FAULT_NONE && checks_left != 0; --checks_left) {
+    *fault_code = (uint8_t)check_battery_task_faults((uint8_t *)runtime, (uintptr_t)settings, 1);
+  }
+  if (*fault_code != CHARGER_FAULT_NONE || stock_charger_input_status->fault_code != CHARGER_FAULT_NONE) {
+    request_repeating_buzzer_alert();
+    return false;
+  }
+  request_three_tone_sequence();
+  task->active_mode = 1;
+  return true;
 }
 
 /* 0x0802385C - Step the per-task power ceiling using the input-sense value at offset 0x0c and the global power budget. */
-void adjust_task_power_limit(int param_1)
-
+void adjust_task_power_limit(charger_runtime_measurements_t *runtime)
 {
-  int iVar1;
-  int iVar2;
-  uint uVar3;
-  
-  uVar3 = *charger_power_budget_mw_ptr_080238b4;
-  iVar1 = 5000;
-  iVar2 = 3000;
-  if (*(char *)(param_1 + 4) == '\x02') {
-    uVar3 = 10000;
-    iVar1 = 3000;
-    iVar2 = 1000;
+  uint32_t power_budget_mw = charger_power_budget_mw;
+  uint32_t increase_headroom_mw = 5000;
+  uint32_t derating_step_mw = 3000;
+  if (runtime->output_mode == CHARGER_OUTPUT_DISCHARGE) {
+    power_budget_mw = 10000;
+    increase_headroom_mw = 3000;
+    derating_step_mw = 1000;
   }
-  if (*(ushort *)(DAT_080238b8 + 0xc) < 0x321) {
-    if (*(ushort *)(DAT_080238b8 + 0xc) < 0x30c) {
-      if (iVar1 - 2000U < *(uint *)(param_1 + 0x58)) {
-        *(int *)(param_1 + 0x58) = *(int *)(param_1 + 0x58) - iVar2;
+
+  /* Hysteresis keeps the temperature derating steady between 78.0 and 80.0 C. */
+  if (stock_charger_control->temperature_tenths <= 800) {
+    if (stock_charger_control->temperature_tenths < 780) {
+      if (runtime->temperature_power_derating_mw > increase_headroom_mw - 2000u) {
+        runtime->temperature_power_derating_mw -= derating_step_mw;
       }
       else {
-        *(undefined4 *)(param_1 + 0x58) = 0;
+        runtime->temperature_power_derating_mw = 0;
       }
     }
   }
-  else if ((uint)(*(int *)(param_1 + 0x58) + iVar1) < uVar3) {
-    *(int *)(param_1 + 0x58) = *(int *)(param_1 + 0x58) + iVar2;
+  else if (runtime->temperature_power_derating_mw + increase_headroom_mw < power_budget_mw) {
+    runtime->temperature_power_derating_mw += derating_step_mw;
   }
-  return;
 }
 
 /* 0x080210D8 - Convert ADC1 samples. PA5 feeds input mV and PA7 feeds output mV. */
-void process_adc1_scan_and_update_measurements(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
-
+void process_adc1_scan_and_update_measurements(void)
 {
-  byte *pbVar1;
-  undefined2 uVar2;
-  ushort uVar3;
-  undefined2 uVar4;
-  int iVar5;
-  undefined4 uVar6;
-  undefined4 uVar7;
-  byte bVar8;
-  char cVar9;
-  
-  iVar5 = average_middle_half_adc_samples(DAT_080214e0,0x20,param_3,param_4,param_2);
-  pbVar1 = DAT_080214e4;
-  *(int *)(DAT_080214e4 + 4) = iVar5 << 4;
-  if ((*DAT_080214e8 != '\x01') || (0xb < *pbVar1)) {
-    DAT_080214ec[DAT_080214e4[1]] = *(undefined4 *)(DAT_080214e4 + 4);
+  adc_scan_progress_t *scan = stock_adc1_scan_progress;
+  charger_runtime_measurements_t *runtime = stock_charger_runtime;
+  volatile charger_input_status_t *input = stock_charger_input_status;
+  const battery_task_settings_prefix_t *task = &STOCK_PRIMARY_SETTINGS.fields.task;
+
+  /* Skip four warm-up conversions and store the middle-half mean at 16x scale. */
+  uint16_t adc_middle_half_mean = average_middle_half_adc_samples(
+      &stock_adc1_dma_samples[ADC1_DMA_WARMUP_SAMPLES], ADC1_DMA_FILTER_SAMPLES);
+  scan->scaled_result = (uint32_t)adc_middle_half_mean << 4;
+  if (skip_balance_cell_scan != 1 || scan->entry_index >= ADC1_SCAN_FIRST_NON_CELL_ENTRY) {
+    stock_adc1_scaled_results[scan->result_slot] = scan->scaled_result;
   }
-  if (DAT_080214e4[1] == 9) {
+  if (scan->result_slot == ADC1_RESULT_OUTPUT_CURRENT) {
     calibrate_output_current_and_dispatch_feedback();
   }
-  pbVar1 = DAT_080214e4;
-  *DAT_080214e4 = *DAT_080214e4 + 1;
-  if ((*DAT_080214e8 != '\0') && (*pbVar1 < 0xc)) {
-    *pbVar1 = 0xc;
+
+  ++scan->entry_index;
+  if (scan->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY &&
+      (skip_balance_cell_scan != 0 ||
+       (task->active_mode == 1 && runtime->output_mode == CHARGER_OUTPUT_DC_POWER))) {
+    scan->entry_index = ADC1_SCAN_FIRST_NON_CELL_ENTRY;
   }
-  if (((*DAT_080214f0 == '\x01') && (*(char *)(DAT_080214f4 + 4) == '\x03')) &&
-     (*DAT_080214e4 < 0xc)) {
-    *DAT_080214e4 = 0xc;
-  }
-  pbVar1 = DAT_080214e4;
-  if (0x13 < *DAT_080214e4) {
-    *DAT_080214e4 = 0;
-    if (*DAT_080214e8 != '\0') {
-      *pbVar1 = 0xc;
+  if (scan->entry_index >= ADC1_SCAN_ENTRY_COUNT) {
+    scan->entry_index = 0;
+    if (skip_balance_cell_scan != 0 ||
+        (task->active_mode == 1 && runtime->output_mode == CHARGER_OUTPUT_DC_POWER)) {
+      scan->entry_index = ADC1_SCAN_FIRST_NON_CELL_ENTRY;
     }
-    if ((*DAT_080214f0 == '\x01') && (*(char *)(DAT_080214f4 + 4) == '\x03')) {
-      *DAT_080214e4 = 0xc;
+
+    /* Cell readings give the old and new samples equal weight. Each term is
+     * rounded separately by the stock binary32 operations. */
+    for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell) {
+      uint32_t previous_half_f32 = soft_float32_multiply(
+          uint32_to_float32(runtime->cells.measured_mv[cell]), 0x3F000000u);
+      uint32_t new_half_f32 = soft_float32_multiply(
+          calibrated_adc_voltage_f32(cell, ADC_CAL_CELL_VOLTAGE_GAIN_FIRST + cell), 0x3F000000u);
+      runtime->cells.measured_mv[cell] = (uint16_t)float32_to_uint32(
+          soft_float32_add(new_half_f32, previous_half_f32));
     }
-    uVar6 = uint32_to_float32(*(undefined2 *)(DAT_080214f4 + 8));
-    uVar6 = soft_float32_multiply(uVar6,0x3f000000);
-    uVar7 = uint32_to_float32(*DAT_080214ec);
-    uVar7 = soft_float32_multiply(uVar7,*DAT_080214f8);
-    uVar7 = soft_float32_multiply(uVar7,0x3f000000);
-    soft_float32_add(uVar7,uVar6);
-    uVar2 = float32_to_uint32();
-    iVar5 = DAT_080214f4;
-    *(undefined2 *)(DAT_080214f4 + 8) = uVar2;
-    uVar6 = uint32_to_float32(*(undefined2 *)(iVar5 + 10));
-    uVar6 = soft_float32_multiply(uVar6,0x3f000000);
-    uVar7 = uint32_to_float32(DAT_080214ec[1]);
-    uVar7 = soft_float32_multiply(uVar7,DAT_080214f8[1]);
-    uVar7 = soft_float32_multiply(uVar7,0x3f000000);
-    soft_float32_add(uVar7,uVar6);
-    uVar2 = float32_to_uint32();
-    iVar5 = DAT_080214f4;
-    *(undefined2 *)(DAT_080214f4 + 10) = uVar2;
-    uVar6 = uint32_to_float32(*(undefined2 *)(iVar5 + 0xc));
-    uVar6 = soft_float32_multiply(uVar6,0x3f000000);
-    uVar7 = uint32_to_float32(DAT_080214ec[2]);
-    uVar7 = soft_float32_multiply(uVar7,DAT_080214f8[2]);
-    uVar7 = soft_float32_multiply(uVar7,0x3f000000);
-    soft_float32_add(uVar7,uVar6);
-    uVar2 = float32_to_uint32();
-    iVar5 = DAT_080214f4;
-    *(undefined2 *)(DAT_080214f4 + 0xc) = uVar2;
-    uVar6 = uint32_to_float32(*(undefined2 *)(iVar5 + 0xe));
-    uVar6 = soft_float32_multiply(uVar6,0x3f000000);
-    uVar7 = uint32_to_float32(DAT_080214ec[3]);
-    uVar7 = soft_float32_multiply(uVar7,DAT_080214f8[3]);
-    uVar7 = soft_float32_multiply(uVar7,0x3f000000);
-    soft_float32_add(uVar7,uVar6);
-    uVar2 = float32_to_uint32();
-    iVar5 = DAT_080214f4;
-    *(undefined2 *)(DAT_080214f4 + 0xe) = uVar2;
-    uVar6 = uint32_to_float32(*(undefined2 *)(iVar5 + 0x10));
-    uVar6 = soft_float32_multiply(uVar6,0x3f000000);
-    uVar7 = uint32_to_float32(DAT_080214ec[4]);
-    uVar7 = soft_float32_multiply(uVar7,DAT_080214f8[4]);
-    uVar7 = soft_float32_multiply(uVar7,0x3f000000);
-    soft_float32_add(uVar7,uVar6);
-    uVar2 = float32_to_uint32();
-    iVar5 = DAT_080214f4;
-    *(undefined2 *)(DAT_080214f4 + 0x10) = uVar2;
-    uVar6 = uint32_to_float32(*(undefined2 *)(iVar5 + 0x12));
-    uVar6 = soft_float32_multiply(uVar6,0x3f000000);
-    uVar7 = uint32_to_float32(DAT_080214ec[5]);
-    uVar7 = soft_float32_multiply(uVar7,DAT_080214f8[5]);
-    uVar7 = soft_float32_multiply(uVar7,0x3f000000);
-    soft_float32_add(uVar7,uVar6);
-    uVar2 = float32_to_uint32();
-    *(undefined2 *)(DAT_080214f4 + 0x12) = uVar2;
-    update_cell_voltage_extrema_and_sum();
-    bVar8 = 0;
-    if ((*DAT_080214f0 == '\x01') && (*(char *)(DAT_080214f4 + 4) == '\x03')) {
-      bVar8 = 0x14;
+    update_cell_voltage_extrema_and_sum(runtime);
+
+    uint8_t input_overvoltage_limit = 0;
+    if (task->active_mode == 1 && runtime->output_mode == CHARGER_OUTPUT_DC_POWER) {
+      input_overvoltage_limit = DC_INPUT_OVERVOLTAGE_SCANS;
     }
-    uVar6 = uint32_to_float32(DAT_080214ec[6]);
-    soft_float32_multiply(uVar6,DAT_080214f8[6]);
-    uVar3 = float32_to_uint32();
-    pbVar1 = DAT_08021500;
-    if ((uVar3 < 0x7531) && ((uint)uVar3 <= *(ushort *)(DAT_080214fc + 8) + 4000)) {
-      if (*DAT_08021500 != 0) {
-        *DAT_08021500 = *DAT_08021500 - 1;
+    uint16_t input_voltage_mv = (uint16_t)float32_to_uint32(
+        calibrated_adc_voltage_f32(ADC1_RESULT_INPUT_VOLTAGE, ADC_CAL_INPUT_VOLTAGE_GAIN));
+    if (input_voltage_mv <= INPUT_PROTECTION_MAX_MV &&
+        input_voltage_mv <= input->input_voltage_mv + INPUT_PROTECTION_STEP_MV) {
+      if (input_overvoltage_scan_count != 0) {
+        --input_overvoltage_scan_count;
       }
-      if (*(short *)(DAT_08021504 + 0x1a) == 0) {
-        HAL_GPIO_WritePin(DAT_08021508,0x10,0);
+      if (STOCK_SECONDARY_SETTINGS.fields.input_source_status == INPUT_SOURCE_DC_OR_UNDETECTED) {
+        HAL_GPIO_WritePin(B6NEO_INPUT_PATH_CONTROL_PORT, B6NEO_INPUT_PATH_CONTROL_PIN, GPIO_PIN_RESET);
       }
     }
     else {
-      *DAT_08021500 = *DAT_08021500 + 1;
-      if (bVar8 <= *pbVar1) {
-        if (*(short *)(DAT_08021504 + 0x1a) == 0) {
-          HAL_GPIO_WritePin(DAT_08021508,0x10,1);
+      ++input_overvoltage_scan_count;
+      if (input_overvoltage_scan_count >= input_overvoltage_limit) {
+        if (STOCK_SECONDARY_SETTINGS.fields.input_source_status == INPUT_SOURCE_DC_OR_UNDETECTED) {
+          HAL_GPIO_WritePin(B6NEO_INPUT_PATH_CONTROL_PORT, B6NEO_INPUT_PATH_CONTROL_PIN, GPIO_PIN_SET);
         }
-        if ((*DAT_0802150c != '\0') && (*DAT_080214f0 != '\0')) {
-          *DAT_080214fc = 2;
+        if (board_application_ready != 0 && task->active_mode != 0) {
+          input->fault_code = CHARGER_FAULT_DC_INPUT_TOO_HIGH;
         }
         stop_charger_output_and_clear_mode();
       }
     }
-    *(ushort *)(DAT_080214fc + 8) = uVar3;
-    if ((*DAT_080214f0 == '\x01') &&
-       ((int)(uint)*(ushort *)(DAT_080214fc + 8) < (int)(*DAT_08021510 - 4000))) {
-      *DAT_08021514 = 1;
+    input->input_voltage_mv = input_voltage_mv;
+    if (task->active_mode == 1 &&
+        (int32_t)input->input_voltage_mv < (int32_t)input_supply_baseline_mv - INPUT_PROTECTION_STEP_MV) {
+      stock_charger_control->fault_code = CHARGER_FAULT_DC_INPUT_TOO_LOW;
       stop_charger_output_and_clear_mode();
     }
-    uVar6 = uint32_to_float32(*(undefined2 *)(DAT_080214f4 + 0x30));
-    uVar6 = soft_float32_multiply(uVar6,DAT_08021518);
-    uVar7 = uint32_to_float32(DAT_080214ec[7]);
-    uVar7 = soft_float32_multiply(uVar7,DAT_080214f8[7]);
-    uVar7 = soft_float32_multiply(uVar7,DAT_0802151c);
-    soft_float32_add(uVar7,uVar6);
-    uVar2 = float32_to_uint32();
-    iVar5 = DAT_080214f4;
-    *(undefined2 *)(DAT_080214f4 + 0x30) = uVar2;
-    uVar2 = 0x6f54;
-    bVar8 = 0;
-    cVar9 = *DAT_080214f0 != '\0';
-    if ((*DAT_080214f0 == '\x01') && (cVar9 = 2 < *(byte *)(iVar5 + 4), *(byte *)(iVar5 + 4) == 3))
-    {
-      uVar2 = 34000;
-      bVar8 = 10;
+
+    uint32_t previous_output_f32 = soft_float32_multiply(
+        uint32_to_float32(runtime->output_voltage_mv), 0x3F4CCCCDu); /* 0.8f */
+    uint32_t new_output_f32 = soft_float32_multiply(
+        calibrated_adc_voltage_f32(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN),
+        0x3E4CCCCDu); /* 0.2f */
+    runtime->output_voltage_mv = (uint16_t)float32_to_uint32(
+        soft_float32_add(new_output_f32, previous_output_f32));
+
+    uint16_t output_voltage_limit_mv = OUTPUT_PROTECTION_MAX_MV;
+    uint8_t output_overvoltage_limit = 0;
+    if (task->active_mode == 1 && runtime->output_mode == CHARGER_OUTPUT_DC_POWER) {
+      output_voltage_limit_mv = DC_OUTPUT_PROTECTION_MAX_MV;
+      output_overvoltage_limit = DC_OUTPUT_OVERVOLTAGE_SCANS;
     }
-    uVar6 = uint32_to_float32(uVar2);
-    uVar7 = uint32_to_float32(DAT_080214ec[7]);
-    uVar7 = soft_float32_multiply(uVar7,DAT_080214f8[7]);
-    compare_float32_flags(uVar7,uVar6);
-    pbVar1 = DAT_08021520;
-    if (cVar9 == '\0') {
-      *DAT_08021520 = *DAT_08021520 + 1;
-      if (bVar8 <= *pbVar1) {
+
+    /* Protection uses the unfiltered sample. The stock flag helper orders
+     * nonnegative binary32 bit patterns by magnitude against a positive limit. */
+    uint32_t measured_output_f32 = calibrated_adc_voltage_f32(
+        ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN);
+    uint32_t output_limit_f32 = uint32_to_float32(output_voltage_limit_mv);
+    if ((measured_output_f32 & 0x80000000u) == 0 && measured_output_f32 > output_limit_f32) {
+      ++output_overvoltage_scan_count;
+      if (output_overvoltage_scan_count >= output_overvoltage_limit) {
         stop_charger_output_and_clear_mode();
-        *DAT_08021514 = 10;
-        if (*DAT_08021524 == 0) {
-          *DAT_08021524 = 5;
-          uVar6 = uint32_to_float32(DAT_080214ec[7]);
-          soft_float32_multiply(uVar6,DAT_080214f8[7]);
-          uVar4 = float32_to_uint32();
-          *DAT_08021528 = uVar4;
-          *DAT_0802152c = uVar2;
+        stock_charger_control->fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
+        if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE) {
+          fault_snapshot.kind = FAULT_SNAPSHOT_SCAN_OUTPUT_OVERVOLTAGE;
+          fault_snapshot.reading = (uint16_t)float32_to_uint32(
+              calibrated_adc_voltage_f32(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN));
+          fault_snapshot.limit = output_voltage_limit_mv;
         }
       }
     }
-    else if (*DAT_08021520 != 0) {
-      *DAT_08021520 = *DAT_08021520 - 1;
+    else if (output_overvoltage_scan_count != 0) {
+      --output_overvoltage_scan_count;
     }
-    pbVar1 = DAT_080215bc;
-    if (((((DAT_080214f0[2] == '\x04') || (DAT_080214f0[2] == '\x05')) &&
-         ((DAT_080214f0[0xb] == '\x02' ||
-          ((DAT_080214f0[0xb] == '\x03' || (DAT_080214f0[0xb] == '\x01')))))) &&
-        (*DAT_080215b0 == '\x01')) && (DAT_080215b4[4] != '\x03')) {
-      if ((*DAT_080215b4 == '\x02') || (*DAT_080215b4 == '\x04')) {
-        if ((uint)*(ushort *)(DAT_080215b4 + 0x30) < (uint)((int)(uint)*DAT_080215b8 >> 1)) {
-          *DAT_080215bc = *DAT_080215bc + 1;
-          if (9 < *pbVar1) {
-            *DAT_080215c0 = 3;
+
+    /* Nickel repeak and cycle states watch for loss of the pack under load. */
+    if ((task->chemistry == BATTERY_CHEMISTRY_NIMH || task->chemistry == BATTERY_CHEMISTRY_NICD) &&
+        (task->task_mode == NICKEL_TASK_REPEAK ||
+         task->task_mode == NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE ||
+         task->task_mode == NICKEL_TASK_CYCLE_DISCHARGE_THEN_CHARGE) &&
+        task->active_mode == 1 && runtime->output_mode != CHARGER_OUTPUT_DC_POWER) {
+      if (runtime->task_state == NICKEL_CYCLE_STATE_02 || runtime->task_state == NICKEL_CYCLE_STATE_04) {
+        if (runtime->output_voltage_mv < nickel_pre_cycle_output_voltage_mv / 2) {
+          ++nickel_voltage_collapse_scan_count;
+          if (nickel_voltage_collapse_scan_count >= NICKEL_VOLTAGE_COLLAPSE_SCANS) {
+            input->fault_code = CHARGER_FAULT_CONNECTION_BREAK;
             stop_charger_output_and_clear_mode();
           }
         }
-        else if (*DAT_080215bc != 0) {
-          *DAT_080215bc = *DAT_080215bc - 1;
+        else if (nickel_voltage_collapse_scan_count != 0) {
+          --nickel_voltage_collapse_scan_count;
         }
       }
       else {
-        *DAT_080215bc = 0;
-        *DAT_080215b8 = *(ushort *)(DAT_080215b4 + 0x30);
+        nickel_voltage_collapse_scan_count = 0;
+        nickel_pre_cycle_output_voltage_mv = runtime->output_voltage_mv;
       }
     }
   }
-  configure_and_start_next_adc_sample(DAT_080215c8,DAT_080215c4,6);
-  return;
+  configure_and_start_next_adc_sample(stock_adc1_handle, scan, ADC_SAMPLETIME_71CYCLES_5);
+}
+
+static uint32_t calibrated_adc_voltage_f32(unsigned result_slot, unsigned calibration_index)
+{
+  return soft_float32_multiply(uint32_to_float32(stock_adc1_scaled_results[result_slot]),
+                               adc_calibration_table.coefficient_bits[calibration_index]);
 }
 
 /* 0x08020D94 - Convert PA4 current sense to charge and discharge magnitudes, then prepare the Co readout. */
@@ -772,8 +868,8 @@ void calibrate_output_current_and_dispatch_feedback(void)
 {
   uint *puVar1;
   ushort *puVar2;
-  byte *pbVar3;
-  ushort uVar4;
+  byte *output_overcurrent_count;
+  ushort calibrated_current_ma;
   undefined4 uVar5;
   int iVar6;
   undefined4 uVar7;
@@ -781,11 +877,11 @@ void calibrate_output_current_and_dispatch_feedback(void)
   undefined8 uVar9;
   
   uVar7 = 0x3f800000;
-  if (*(ushort *)(DAT_08021074 + 0x30) < 0x2329) {
-    cVar8 = 0x1067 < *(ushort *)(DAT_08021074 + 0x30);
-    if (0x1068 < *(ushort *)(DAT_08021074 + 0x30)) {
-      cVar8 = 0x67 < *(ushort *)(DAT_08021074 + 0x30) - 0x1000;
-      uVar7 = int32_to_float32(*(ushort *)(DAT_08021074 + 0x30) - 0x1068);
+  if (stock_charger_runtime->output_voltage_mv <= 9000) {
+    cVar8 = stock_charger_runtime->output_voltage_mv >= 4200;
+    if (stock_charger_runtime->output_voltage_mv > 4200) {
+      cVar8 = stock_charger_runtime->output_voltage_mv >= 4200;
+      uVar7 = int32_to_float32(stock_charger_runtime->output_voltage_mv - 4200);
       soft_float32_divide(uVar7,DAT_08021078);
       uVar9 = float32_to_float64();
       uVar9 = soft_float64_multiply((int)uVar9,(int)((ulonglong)uVar9 >> 0x20),DAT_08021088,DAT_0802108c,
@@ -795,8 +891,8 @@ void calibrate_output_current_and_dispatch_feedback(void)
     }
   }
   else {
-    cVar8 = 0x67 < *(ushort *)(DAT_08021074 + 0x30) - 0x1000;
-    uVar7 = int32_to_float32(*(ushort *)(DAT_08021074 + 0x30) - 0x1068);
+    cVar8 = stock_charger_runtime->output_voltage_mv >= 4200;
+    uVar7 = int32_to_float32(stock_charger_runtime->output_voltage_mv - 4200);
     soft_float32_divide(uVar7,DAT_08021078);
     uVar9 = float32_to_float64();
     uVar9 = soft_float64_multiply((int)uVar9,(int)((ulonglong)uVar9 >> 0x20),DAT_0802107c,DAT_08021080,uVar7)
@@ -804,105 +900,105 @@ void calibrate_output_current_and_dispatch_feedback(void)
     soft_float64_reverse_subtract((int)uVar9,(int)((ulonglong)uVar9 >> 0x20),0,DAT_08021084);
     uVar7 = float64_to_float32();
   }
-  uVar5 = uint32_to_float32(*(undefined4 *)(DAT_08021090 + 0x24));
-  compare_float32_flags(uVar5,*(undefined4 *)(DAT_08021094 + 0x30));
+  uVar5 = uint32_to_float32(stock_adc1_scaled_results[ADC1_RESULT_OUTPUT_CURRENT]);
+  compare_float32_flags(uVar5,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_ZERO]);
   if (cVar8 == '\0') {
-    uVar7 = uint32_to_float32(*(undefined4 *)(DAT_08021090 + 0x24));
-    uVar7 = soft_float32_subtract(uVar7,*(undefined4 *)(DAT_08021094 + 0x30));
-    soft_float32_multiply(uVar7,*(undefined4 *)(DAT_08021094 + 0x24));
-    uVar4 = float32_to_uint32();
-    *DAT_08021098 = uVar4;
+    uVar7 = uint32_to_float32(stock_adc1_scaled_results[ADC1_RESULT_OUTPUT_CURRENT]);
+    uVar7 = soft_float32_subtract(uVar7,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_ZERO]);
+    soft_float32_multiply(uVar7,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_GAIN]);
+    calibrated_current_ma = float32_to_uint32();
+    *DAT_08021098 = calibrated_current_ma;
     *DAT_0802109c = 0;
   }
   else {
     *DAT_08021098 = 0;
-    uVar5 = uint32_to_float32(*(undefined4 *)(DAT_08021090 + 0x24));
-    uVar5 = soft_float32_reverse_subtract(uVar5,*(undefined4 *)(DAT_08021094 + 0x30));
-    uVar5 = soft_float32_multiply(uVar5,*(undefined4 *)(DAT_08021094 + 0x24));
+    uVar5 = uint32_to_float32(stock_adc1_scaled_results[ADC1_RESULT_OUTPUT_CURRENT]);
+    uVar5 = soft_float32_reverse_subtract(uVar5,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_ZERO]);
+    uVar5 = soft_float32_multiply(uVar5,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_GAIN]);
     soft_float32_multiply(uVar5,uVar7);
-    uVar4 = float32_to_uint32();
-    *DAT_0802109c = uVar4;
+    calibrated_current_ma = float32_to_uint32();
+    *DAT_0802109c = calibrated_current_ma;
   }
   iVar6 = is_dc_power_mode();
   if (iVar6 == 0) {
-    if ((((*(uint *)(DAT_08021074 + 0x40) < 6) || (399 < *(ushort *)(DAT_080210a0 + 0x3a))) ||
-        (*DAT_080210a0 != '\x01')) || (*(char *)(DAT_08021074 + 4) != '\x01')) {
+    if ((((stock_charger_runtime->elapsed_seconds < 6) || (*(ushort *)(DAT_080210a0 + 0x3a) >= 400)) ||
+        (*DAT_080210a0 != '\x01')) || (stock_charger_runtime->output_mode != CHARGER_OUTPUT_CHARGE)) {
       *DAT_080210a8 = 0;
       *DAT_080210a4 = 0;
-      *(short *)(DAT_08021074 + 0x34) =
-           (short)(((uint)*DAT_08021098 * 5 + (uint)*(ushort *)(DAT_08021074 + 0x34) * 5) / 10);
+      stock_charger_runtime->charge_current_ma =
+           (short)(((uint)*DAT_08021098 * 5 + (uint)stock_charger_runtime->charge_current_ma * 5) / 10);
     }
     else {
       *DAT_080210a4 = *DAT_080210a4 + (uint)*DAT_08021098;
       puVar2 = DAT_080210a8;
       *DAT_080210a8 = *DAT_080210a8 + 1;
       puVar1 = DAT_080210a4;
-      if (0x10 < *puVar2) {
+      if (*puVar2 > 16) {
         *DAT_080210a4 = *DAT_080210a4 >> 4;
-        *(short *)(DAT_08021074 + 0x34) =
-             (short)((*puVar1 + (uint)*(ushort *)(DAT_08021074 + 0x34) * 9) / 10);
+        stock_charger_runtime->charge_current_ma =
+             (short)((*puVar1 + (uint)stock_charger_runtime->charge_current_ma * 9) / 10);
         *DAT_080210a4 = 0;
         *DAT_080210a8 = 0;
       }
     }
   }
   else {
-    *(ushort *)(DAT_08021074 + 0x34) = *DAT_08021098;
+    stock_charger_runtime->charge_current_ma = *DAT_08021098;
   }
-  *(short *)(DAT_08021074 + 0x36) =
-       (short)(((uint)*DAT_0802109c * 5 + (uint)*(ushort *)(DAT_08021074 + 0x36) * 5) / 10);
+  stock_charger_runtime->discharge_current_ma =
+       (short)(((uint)*DAT_0802109c * 5 + (uint)stock_charger_runtime->discharge_current_ma * 5) / 10);
   if (*DAT_080210a8 == 0) {
     dispatch_output_feedback();
   }
-  if ((*DAT_080210a0 == '\x01') && (*(char *)(DAT_08021074 + 4) == '\x03')) {
+  if ((*DAT_080210a0 == '\x01') && (stock_charger_runtime->output_mode == CHARGER_OUTPUT_DC_POWER)) {
     /* Co display field at runtime +0x3A. This DC Power path
      * copies charge current directly. The other paths mix 20%
      * of the selected current magnitude with 80% of the old value. */
-    *(undefined2 *)(DAT_08021074 + 0x3a) = *(undefined2 *)(DAT_08021074 + 0x34);
+    stock_charger_runtime->displayed_output_current_ma = stock_charger_runtime->charge_current_ma;
   }
   else {
     iVar6 = is_dc_power_mode();
     if (((iVar6 == 0) && (iVar6 = is_battery_discharge_task_selected(), iVar6 != 0)) ||
-       (*(char *)(DAT_08021074 + 4) == '\x02')) {
-      *(short *)(DAT_08021074 + 0x3a) =
-           (short)(((uint)*(ushort *)(DAT_08021074 + 0x36) * 2 +
-                   (uint)*(ushort *)(DAT_08021074 + 0x3a) * 8) / 10);
+       (stock_charger_runtime->output_mode == CHARGER_OUTPUT_DISCHARGE)) {
+      stock_charger_runtime->displayed_output_current_ma =
+           (short)(((uint)stock_charger_runtime->discharge_current_ma * 2 +
+                   (uint)stock_charger_runtime->displayed_output_current_ma * 8) / 10);
     }
     else {
-      *(short *)(DAT_08021074 + 0x3a) =
-           (short)(((uint)*(ushort *)(DAT_08021074 + 0x34) * 2 +
-                   (uint)*(ushort *)(DAT_08021074 + 0x3a) * 8) / 10);
+      stock_charger_runtime->displayed_output_current_ma =
+           (short)(((uint)stock_charger_runtime->charge_current_ma * 2 +
+                   (uint)stock_charger_runtime->displayed_output_current_ma * 8) / 10);
     }
   }
-  pbVar3 = DAT_080210ac;
-  if ((*DAT_080210a0 == '\x01') && (*(char *)(DAT_08021074 + 4) == '\x03')) {
-    if (*(ushort *)(DAT_08021074 + 0x3a) < 0x32c9) {
+  output_overcurrent_count = DAT_080210ac;
+  if ((*DAT_080210a0 == '\x01') && (stock_charger_runtime->output_mode == CHARGER_OUTPUT_DC_POWER)) {
+    if (stock_charger_runtime->displayed_output_current_ma <= 13000) {
       if (*DAT_080210ac != 0) {
         *DAT_080210ac = *DAT_080210ac - 1;
       }
     }
     else {
       *DAT_080210ac = *DAT_080210ac + 1;
-      if (99 < *pbVar3) {
+      if (*output_overcurrent_count >= 100) {
         stop_charger_output_and_clear_mode();
-        *DAT_080210b0 = 10;
-        if (*DAT_080210b4 == 0) {
-          *DAT_080210b4 = 3;
-          *DAT_080210b8 = *(undefined2 *)(DAT_08021074 + 0x3a);
-          *DAT_080210bc = 0;
+        stock_charger_control->fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
+        if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE) {
+          fault_snapshot.kind = FAULT_SNAPSHOT_OUTPUT_CURRENT_03;
+          fault_snapshot.reading = stock_charger_runtime->displayed_output_current_ma;
+          fault_snapshot.limit = 0;
         }
       }
     }
   }
   else {
     *DAT_080210ac = 0;
-    if (13000 < *(ushort *)(DAT_08021074 + 0x3a)) {
+    if (stock_charger_runtime->displayed_output_current_ma > 13000) {
       stop_charger_output_and_clear_mode();
-      *DAT_080210b0 = 10;
-      if (*DAT_080210b4 == 0) {
-        *DAT_080210b4 = 4;
-        *DAT_080210b8 = *(undefined2 *)(DAT_08021074 + 0x3a);
-        *DAT_080210bc = 0;
+      stock_charger_control->fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
+      if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE) {
+        fault_snapshot.kind = FAULT_SNAPSHOT_OUTPUT_CURRENT_04;
+        fault_snapshot.reading = stock_charger_runtime->displayed_output_current_ma;
+        fault_snapshot.limit = 0;
       }
     }
   }
@@ -913,34 +1009,35 @@ void calibrate_output_current_and_dispatch_feedback(void)
 undefined4 check_balance_connection_during_task(char *charger_runtime,char *primary_settings)
 
 {
-  ushort previous_mismatch_count;
-  ushort *mismatch_count_slot;
-  
+  charger_runtime_measurements_t *runtime = (charger_runtime_measurements_t *)(void *)charger_runtime;
+  const battery_task_settings_prefix_t *settings =
+      (const battery_task_settings_prefix_t *)(void *)primary_settings;
+
   detect_balance_connector_cells(charger_runtime,primary_settings);
-  mismatch_count_slot = balance_mismatch_tick_count_ptr_08020d90;
-  if (((*primary_settings == '\x01') &&
-      (((charger_runtime[0x4b] != charger_runtime[0x4a] || (primary_settings[1] != primary_settings[3])) && (charger_runtime[4] != '\x03'))))
-     && (charger_runtime[4] != '\x05')) {
-    previous_mismatch_count = *balance_mismatch_tick_count_ptr_08020d90;
-    *balance_mismatch_tick_count_ptr_08020d90 = *balance_mismatch_tick_count_ptr_08020d90 + 1;
+  if (settings->active_mode == 1 &&
+      (runtime->balance_connected_at_start != runtime->balance_connected ||
+       settings->configured_series_cells != settings->working_series_cells) &&
+      runtime->output_mode != CHARGER_OUTPUT_DC_POWER &&
+      runtime->output_mode != CHARGER_OUTPUT_RESISTANCE_TEST) {
+    uint16_t previous_mismatch_count = balance_connection_mismatch_ticks++;
     /* Post-increment comparison triggers on the 1002nd consecutive
      * mismatch. Fault 0x10 reads "Balance Connection Error!" in English. */
     if (1000 < previous_mismatch_count) {
-      *mismatch_count_slot = 0;
-      if ((byte)charger_runtime[1] < 0xaa) {
-        if (*charger_runtime != '\0') {
+      balance_connection_mismatch_ticks = 0;
+      if (runtime->task_status < 0xaa) {
+        if (runtime->task_state != 0) {
           disable_pb5_and_clear_output_pwm();
           return 0x10;
         }
       }
       else {
         disable_pb5_and_clear_output_pwm();
-        *charger_runtime = -2;
+        runtime->task_state = 0xfe;
       }
     }
   }
   else {
-    *balance_mismatch_tick_count_ptr_08020d90 = 0;
+    balance_connection_mismatch_ticks = 0;
   }
   return 0;
 }
@@ -957,10 +1054,10 @@ void dispatch_output_feedback(void)
       iVar1 = is_battery_discharge_task_selected();
       if ((iVar1 == 0) &&
          ((*DAT_0801e62c == '\x01' ||
-          ((((*DAT_0801e62c == -0x56 && (*DAT_0801e630 == '\0')) && ((byte)DAT_0801e628[2] < 4)) ||
+          ((((*DAT_0801e62c == -0x56 && (*holding_output_pwm_seeded == '\0')) && ((byte)DAT_0801e628[2] < 4)) ||
            ((*DAT_0801e62c == -0x56 && (3 < (byte)DAT_0801e628[2])))))))) {
-        if (((*DAT_0801e634 == '\0') || (*DAT_0801e634 == '\x01')) ||
-           ((*DAT_0801e634 == '\x02' || (iVar1 = is_nickel_chemistry_selected(), iVar1 != 0)))) {
+        if (((charge_feedback_phase == '\0') || (charge_feedback_phase == '\x01')) ||
+           ((charge_feedback_phase == '\x02' || (iVar1 = is_nickel_chemistry_selected(), iVar1 != 0)))) {
           update_charge_current_pwm(DAT_0801e62c,DAT_0801e63c,*charge_current_request_ma_ptr_0801e638,*(undefined2 *)(DAT_0801e62c + 0x34))
           ;
         }
@@ -979,57 +1076,43 @@ void dispatch_output_feedback(void)
   return;
 }
 
-/* 0x0801E058 - Update the output power budget in mW.
- * The USB-C branch requires bit 0 of both raw status bytes to be set.
- * It displays V * I as input capacity and uses (input mW - 2000) * 0.8
- * for the candidate budget. At 20 V / 5 A this gives 78.4 W. */
-void update_charger_power_budget(void)
-
+/* 0x0801E058 - Reserve 2 W for the charger, then scale and cap the output budget. */
+static void update_charger_power_budget(void)
 {
-  undefined4 usb_pd_budget_multiplier_f32;
-  uint *budget_mw;
-  undefined4 net_input_mw_f32;
-  uint candidate_budget_mw;
-  uint dc_limit_mw;
-  undefined8 net_dc_input_mw_f64;
-  const usb_pd_input_status_t *status = usb_pd_decoded_status_ptr_0801e14c;
-  
-  usb_pd_budget_multiplier_f32 = usb_pd_budget_multiplier_f32_0801e148;
-  if (((status->status_reg_10 & 1) == 0) || ((status->status_reg_11 & 1) == 0)) {
-    net_dc_input_mw_f64 = int32_to_float64(((uint)*(ushort *)(DAT_0801e164 + 8) * 12000) / 1000 - 2000);
-    soft_float64_multiply((int)net_dc_input_mw_f64,(int)((ulonglong)net_dc_input_mw_f64 >> 0x20),DAT_0801e168,DAT_0801e16c);
-    candidate_budget_mw = float64_to_uint32();
-    dc_limit_mw = *(int *)(DAT_0801e170 + 4) * 1000;
-    if (dc_limit_mw < candidate_budget_mw) {
-      *charger_power_budget_mw_ptr_0801e154 = dc_limit_mw;
+  if (usb_pd_reports_input_ready()) {
+    uint32_t contract_microwatts = (uint32_t)usb_pd_input_status.contract_voltage_mv *
+                                  usb_pd_input_status.contract_current_ma;
+    usb_pd_contract_power_mw = (int32_t)contract_microwatts / 1000;
+    int32_t net_input_mw = usb_pd_contract_power_mw - INPUT_POWER_RESERVE_MW;
+    /* The stock float-to-unsigned helper discards the sign of the scaled value. */
+    float scaled_mw = (float)net_input_mw * 0.8f;
+    uint32_t candidate_budget_mw = (uint32_t)(scaled_mw < 0.0f ? -scaled_mw : scaled_mw);
+    charger_power_budget_mw = candidate_budget_mw;
+    if (charger_power_budget_mw > USB_PD_POWER_BUDGET_CEILING_MW) {
+      charger_power_budget_mw = USB_PD_POWER_BUDGET_CEILING_MW;
     }
-    else {
-      *charger_power_budget_mw_ptr_0801e154 = candidate_budget_mw;
-    }
-    if (DAT_0801e174 < *charger_power_budget_mw_ptr_0801e154) {
-      *charger_power_budget_mw_ptr_0801e154 = DAT_0801e174;
-    }
+    usb_pd_power_budget_cached = true;
+    cached_usb_pd_power_budget_mw = charger_power_budget_mw;
   }
   else {
-    *usb_pd_contract_power_mw_ptr_0801e150 =
-         (int)((uint)status->contract_voltage_mv * (uint)status->contract_current_ma) /
-         1000;
-    net_input_mw_f32 = int32_to_float32((int)((uint)status->contract_voltage_mv *
-                              (uint)status->contract_current_ma) / 1000 + -2000);
-    soft_float32_multiply(net_input_mw_f32,usb_pd_budget_multiplier_f32);
-    candidate_budget_mw = float32_to_uint32();
-    budget_mw = charger_power_budget_mw_ptr_0801e154;
-    *charger_power_budget_mw_ptr_0801e154 = candidate_budget_mw;
-    if (usb_pd_power_budget_ceiling_mw_0801e158 < *budget_mw) {
-      *charger_power_budget_mw_ptr_0801e154 = usb_pd_power_budget_ceiling_mw_0801e158;
+    int32_t net_input_mw = ((int32_t)stock_charger_input_status->input_voltage_mv *
+                            DC_INPUT_CURRENT_LIMIT_MA) / 1000 - INPUT_POWER_RESERVE_MW;
+    double scaled_mw = (double)net_input_mw * 0.98;
+    uint32_t candidate_budget_mw = (uint32_t)(scaled_mw < 0.0 ? -scaled_mw : scaled_mw);
+    uint32_t dc_limit_mw = STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w * 1000u;
+    charger_power_budget_mw = candidate_budget_mw;
+    if (charger_power_budget_mw > dc_limit_mw) {
+      charger_power_budget_mw = dc_limit_mw;
     }
-    *usb_pd_power_budget_cached_ptr_0801e15c = '\x01';
-    *cached_usb_pd_power_budget_mw_ptr_0801e160 = *charger_power_budget_mw_ptr_0801e154;
+    if (charger_power_budget_mw > DC_POWER_BUDGET_CEILING_MW) {
+      charger_power_budget_mw = DC_POWER_BUDGET_CEILING_MW;
+    }
   }
-  if (*usb_pd_power_budget_cached_ptr_0801e15c != '\0') {
-    *charger_power_budget_mw_ptr_0801e154 = *cached_usb_pd_power_budget_mw_ptr_0801e160;
+
+  /* Stock keeps the last USB-PD budget even if the next report falls back to DC. */
+  if (usb_pd_power_budget_cached) {
+    charger_power_budget_mw = cached_usb_pd_power_budget_mw;
   }
-  return;
 }
 
 /* 0x0801DE1C - Start the discharge leg of a NiMH/NiCd cycle.
@@ -1048,13 +1131,13 @@ void start_nickel_cycle_discharge(void)
   *(undefined2 *)(iVar1 + 0x44) = 0;
   *(undefined2 *)(iVar1 + 0x46) = 0;
   *(undefined1 *)(iVar1 + 0x4b) = *(undefined1 *)(iVar1 + 0x4a);
-  *DAT_0801de70 = 0;
+  charge_feedback_phase = 0;
   update_charge_pack_voltage_ceiling(charger_runtime_addr_0801de6c,battery_task_settings_addr_0801de74);
   iVar1 = charger_runtime_addr_0801de6c;
   *(undefined1 *)(charger_runtime_addr_0801de6c + 4) = 2;
   *(undefined1 *)(iVar1 + 1) = 0;
   start_output_pwm_channels();
-  *gpiob_bsrr_addr_0801de78 = 0x20;
+  HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
   *battery_task_interval_ms_ptr_0801de7c = 10;
   return;
 }
@@ -1076,7 +1159,6 @@ void step_battery_discharge_task(void)
 
 {
   byte bVar1;
-  undefined4 uVar2;
   int iVar3;
 
   bVar1 = *DAT_0800ce04;
@@ -1084,9 +1166,8 @@ void step_battery_discharge_task(void)
     iVar3 = step_internal_resistance_test(DAT_0800ce04);
     if (iVar3 != 0) {
       *DAT_0800ce04 = 6;
-      uVar2 = HAL_GetTick();
-      *DAT_0800ce0c = uVar2;
-      *gpiob_bsrr_addr_0800ce10 = 0x20;
+      discharge_relay_enabled_ms = HAL_GetTick();
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     }
   }
   else if (bVar1 < 6) {
@@ -1099,8 +1180,8 @@ void step_battery_discharge_task(void)
     }
   }
   else if (bVar1 == 6) {
-    iVar3 = elapsed_hal_ticks(*DAT_0800ce0c);
-    if (400 < iVar3) {
+    const int32_t relay_settling_ms = elapsed_hal_ticks(discharge_relay_enabled_ms);
+    if (400 < relay_settling_ms) {
       start_battery_discharge_output(DAT_0800ce04,DAT_0800ce08);
       *DAT_0800ce04 = 3;
     }
@@ -1134,8 +1215,8 @@ undefined4 update_discharge_current_request(int param_1,int param_2)
   else {
     uVar6 = (uint)*(ushort *)(param_2 + 0x3c);
   }
-  *DAT_0800cf7c = uVar6;
-  if (*DAT_0800cf80 == '\0') {
+  power_limited_discharge_current_ma = uVar6;
+  if (charge_feedback_phase == '\0') {
     *DAT_0800cf84 = (ushort)uVar6;
     if (*(char *)(param_1 + 0x4a) == '\0') {
       if ((int)(uint)*(ushort *)(param_1 + 0x30) <
@@ -1143,7 +1224,7 @@ undefined4 update_discharge_current_request(int param_1,int param_2)
         bVar3 = *DAT_0800cf88;
         *DAT_0800cf88 = *DAT_0800cf88 + 1;
         if (4 < bVar3) {
-          *DAT_0800cf80 = '\x01';
+          charge_feedback_phase = '\x01';
         }
       }
       else {
@@ -1154,14 +1235,14 @@ undefined4 update_discharge_current_request(int param_1,int param_2)
       bVar3 = *DAT_0800cf88;
       *DAT_0800cf88 = *DAT_0800cf88 + 1;
       if (4 < bVar3) {
-        *DAT_0800cf80 = '\x01';
+        charge_feedback_phase = '\x01';
       }
     }
     else {
       *DAT_0800cf88 = 0;
     }
   }
-  else if (*DAT_0800cf80 == '\x01') {
+  else if (charge_feedback_phase == '\x01') {
     if (*(char *)(param_1 + 0x4a) == '\0') {
       uVar1 = *DAT_0800cf8c;
       uVar2 = *(ushort *)(param_1 + 0x30);
@@ -1173,16 +1254,16 @@ undefined4 update_discharge_current_request(int param_1,int param_2)
     if (uVar1 < uVar2) {
       *DAT_0800cf84 = *DAT_0800cf84 + 10;
     }
-    else if ((uVar2 < uVar1) && (0x32 < *DAT_0800cf84)) {
+    else if ((uVar2 < uVar1) && (*DAT_0800cf84 > 50)) {
       *DAT_0800cf84 = *DAT_0800cf84 - 0x14;
     }
     if (uVar5 < *(ushort *)(param_2 + 0x3c)) {
       if (uVar5 < *(ushort *)(param_1 + 0x36)) {
-        *DAT_0800cf80 = '\0';
+        charge_feedback_phase = '\0';
       }
     }
     else if (*(ushort *)(param_2 + 0x3c) < *(ushort *)(param_1 + 0x36)) {
-      *DAT_0800cf80 = '\0';
+      charge_feedback_phase = '\0';
     }
     if (*(uint *)(param_1 + 0x40) < 5) {
       return 0;
@@ -1218,68 +1299,66 @@ void start_battery_discharge_output(undefined4 param_1,undefined4 param_2)
   *(undefined1 *)(DAT_0800cfc8 + 4) = 2;
   *(undefined1 *)(iVar1 + 1) = 0;
   start_output_pwm_channels();
-  *gpiob_bsrr_addr_0800cfcc = 0x20;
+  HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
   *DAT_0800cfd0 = 10;
   return;
 }
 
 /* 0x0800DA5C (FUN_0800da5c) - Validate the connected pack and request Battery Meter resistance mode 5. */
-void try_start_battery_meter_resistance_test(int param_1)
+void try_start_battery_meter_resistance_test(int show_fault_dialog)
 
 {
-  undefined4 *puVar1;
-  int iVar2;
-  lv_obj_t *uVar3;
+  int pack_voltage_comparison;
+  lv_obj_t *fault_dialog;
 
   check_reversed_output_polarity_before_start();
-  if (800 < *(ushort *)(DAT_0800db54 + 0x30)) {
-    if (*(ushort *)(DAT_0800db54 + 0x30) < 0x6d61) {
-      if (*(ushort *)(DAT_0800db54 + 0x30) < 0xdac) {
-        *DAT_0800db58 = '\x03';
+  if (800 < stock_charger_runtime->output_voltage_mv) {
+    if (stock_charger_runtime->output_voltage_mv <= 28000) {
+      if (stock_charger_runtime->output_voltage_mv < 3500) {
+        stock_charger_input_status->fault_code = CHARGER_FAULT_CONNECTION_BREAK;
       }
       else {
-        iVar2 = compare_with_tolerance(*(undefined2 *)(DAT_0800db54 + 0x4c),
-                             *(undefined2 *)(DAT_0800db54 + 0x30),1000);
-        if ((iVar2 == 0) || (*(char *)(DAT_0800db54 + 2) == '\0')) {
-          if (*(ushort *)(DAT_0800db58 + 8) < 0x6d61) {
-            if ((uint)*(ushort *)(DAT_0800db58 + 8) < *(uint *)(DAT_0800db5c + 0x14)) {
-              *DAT_0800db58 = '\x17';
+        pack_voltage_comparison = compare_with_tolerance(stock_charger_runtime->cell_voltage_sum_mv,
+                             stock_charger_runtime->output_voltage_mv,1000);
+        if ((pack_voltage_comparison == 0) || (stock_charger_runtime->detected_series_cells == 0)) {
+          if (stock_charger_input_status->input_voltage_mv <= 28000) {
+            if ((uint)stock_charger_input_status->input_voltage_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv) {
+              stock_charger_input_status->fault_code = CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE;
             }
-            else if ((uint)*(ushort *)(DAT_0800db58 + 8) < *(int *)(DAT_0800db5c + 0x14) - 2000U) {
-              *DAT_0800db60 = 1;
+            else if ((uint)stock_charger_input_status->input_voltage_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv - 2000U) {
+              stock_charger_control->fault_code = CHARGER_FAULT_DC_INPUT_TOO_LOW;
             }
             else {
-              *DAT_0800db58 = '\0';
-              *DAT_0800db64 = 0;
+              stock_charger_input_status->fault_code = CHARGER_FAULT_NONE;
+              STOCK_BATTERY_METER_EDITOR_ID = 0;
             }
           }
           else {
-            *DAT_0800db58 = '\x18';
+            stock_charger_input_status->fault_code = CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE;
           }
         }
         else {
-          *DAT_0800db58 = '\x03';
+          stock_charger_input_status->fault_code = CHARGER_FAULT_CONNECTION_BREAK;
         }
       }
     }
     else {
-      *DAT_0800db58 = '\x05';
+      stock_charger_input_status->fault_code = '\x05';
     }
-    if (*DAT_0800db58 == '\0') {
+    if (stock_charger_input_status->fault_code == CHARGER_FAULT_NONE) {
       stop_charger_output_and_clear_mode();
-      *DAT_0800db68 = 1;
-      *DAT_0800db6c = *(undefined2 *)(DAT_0800db58 + 8);
+      request_three_tone_sequence();
+      input_supply_baseline_mv = stock_charger_input_status->input_voltage_mv;
       *DAT_0800db70 = 1;
-      *(undefined1 *)(DAT_0800db54 + 4) = 5;
-      *battery_meter_status_ptr_0800db74 = 1;
+      stock_charger_runtime->output_mode = CHARGER_OUTPUT_RESISTANCE_TEST;
+      battery_meter_test_status = BATTERY_METER_TEST_RUNNING;
     }
-    else if (param_1 == 1) {
-      uVar3 = build_output_validation_fault_dialog((lv_obj_t *)(*DAT_0800db78));
-      puVar1 = DAT_0800db7c;
-      *DAT_0800db7c = uVar3;
-      lv_mbox_stop_auto_close(*puVar1);
-      *DAT_0800db80 = *DAT_0800db7c;
-      *DAT_0800db64 = 10;
+    else if (show_fault_dialog == 1) {
+      fault_dialog = build_output_validation_fault_dialog(battery_meter_screen_root);
+      STOCK_BATTERY_METER_FAULT_DIALOG = fault_dialog;
+      lv_mbox_stop_auto_close(fault_dialog);
+      STOCK_BATTERY_METER_KEY_TARGET = fault_dialog;
+      STOCK_BATTERY_METER_EDITOR_ID = BATTERY_METER_FAULT_DIALOG_FOCUSED;
     }
   }
   return;
@@ -1288,39 +1367,36 @@ void try_start_battery_meter_resistance_test(int param_1)
 undefined8 service_balance_discharge_pwm(undefined4 param_1,undefined4 param_2)
 
 {
-  byte *pbVar1;
   undefined4 uVar2;
   undefined4 uVar3;
-  uint uVar4;
-  uint uVar5;
-  uint uVar6;
+  uint32_t cell_index;
+  uint32_t selected_cell_voltage_sum_mv;
+  uint32_t selected_cell_count;
   undefined8 uVar7;
 
-  pbVar1 = DAT_0800dea0;
-  *DAT_0800dea0 = *DAT_0800dea0 + 1;
-  if (99 < *pbVar1) {
-    *pbVar1 = 0;
-    pbVar1 = DAT_0800dea4;
-    *DAT_0800dea4 = *DAT_0800dea4 + 1;
-    if (0xb < *pbVar1) {
-      *pbVar1 = 0;
+  balance_pwm_phase = balance_pwm_phase + 1;
+  if (balance_pwm_phase >= 100) {
+    balance_pwm_phase = 0;
+    balance_scan_step = balance_scan_step + 1;
+    if (balance_scan_step >= 12) {
+      balance_scan_step = 0;
     }
     *DAT_0800deac = *DAT_0800dea8 / 100;
     *DAT_0800dea8 = 0;
   }
-  if (*(char *)(DAT_0800deb0 + 0x32) == '\x04') {
-    *DAT_0800deb4 = 1;
+  if (stock_charger_runtime->balance_mode == '\x04') {
+    skip_balance_cell_scan = 1;
   }
-  else if (*(byte *)(DAT_0800deb0 + 0xa4) < *DAT_0800dea0) {
-    if (*(char *)(DAT_0800deb0 + 0x32) == '\0') {
-      *DAT_0800deb4 = 0;
-      *DAT_0800deb8 = 0;
+  else if (stock_charger_runtime->balance_pwm_threshold_percent < balance_pwm_phase) {
+    if (stock_charger_runtime->balance_mode == BALANCE_MODE_OFF) {
+      skip_balance_cell_scan = 0;
+      balance_output_cell_mask = 0;
     }
     else {
-      *DAT_0800deb4 = 1;
-      if ((*(char *)(DAT_0800deb0 + 0x33) != '\0') && (*(char *)(DAT_0800deb0 + 0x32) == '\x02')) {
-        param_1 = int32_to_float32((uint)*(ushort *)(DAT_0800deb0 + 0x2c) +
-                               (uint)*(ushort *)(DAT_0800deb0 + 0x2e));
+      skip_balance_cell_scan = 1;
+      if ((stock_charger_runtime->balance_cell_mask != 0) && (stock_charger_runtime->balance_mode == BALANCE_MODE_ABOVE_TARGET)) {
+        param_1 = int32_to_float32((uint)stock_charger_runtime->cells.max_mv +
+                               (uint)stock_charger_runtime->cells.min_mv);
         uVar2 = soft_float32_divide(param_1,0x40000000);
         uVar3 = soft_float32_divide(uVar2,DAT_0800dec8);
         soft_float32_multiply(uVar3,DAT_0800decc);
@@ -1332,189 +1408,160 @@ undefined8 service_balance_discharge_pwm(undefined4 param_1,undefined4 param_2)
         *DAT_0800ded4 = uVar3;
         uVar2 = soft_float32_add(*DAT_0800ded8,uVar2);
         *DAT_0800ded8 = uVar2;
-        uVar5 = 0;
-        uVar6 = 0;
-        for (uVar4 = 0; uVar4 < *(byte *)(DAT_0800deb0 + 2); uVar4 = uVar4 + 1 & 0xff) {
-          if (((uint)*(byte *)(DAT_0800deb0 + 0x33) & 1 << uVar4) != 0) {
-            uVar5 = *(ushort *)(DAT_0800deb0 + 8 + uVar4 * 2) + uVar5 & 0xffff;
-            uVar6 = uVar6 + 1 & 0xffff;
+        selected_cell_voltage_sum_mv = 0;
+        selected_cell_count = 0;
+        for (cell_index = 0; cell_index < stock_charger_runtime->detected_series_cells; cell_index = cell_index + 1 & 0xff) {
+          if (((uint)stock_charger_runtime->balance_cell_mask & 1 << cell_index) != 0) {
+            selected_cell_voltage_sum_mv = stock_charger_runtime->cells.measured_mv[cell_index] + selected_cell_voltage_sum_mv & 0xffff;
+            selected_cell_count = selected_cell_count + 1 & 0xffff;
           }
         }
-        param_2 = uint32_to_float32(uVar5);
-        uVar2 = int32_to_float32(uVar5 / uVar6);
+        param_2 = uint32_to_float32(selected_cell_voltage_sum_mv);
+        uVar2 = int32_to_float32(selected_cell_voltage_sum_mv / selected_cell_count);
         uVar2 = soft_float32_divide(uVar2,DAT_0800dec8);
         uVar2 = soft_float32_multiply(uVar2,param_2);
         uVar3 = uint32_to_float32(*DAT_0800dea8);
         soft_float32_add(uVar3,uVar2);
-        uVar4 = float32_to_uint32();
-        *DAT_0800dea8 = uVar4;
+        *DAT_0800dea8 = float32_to_uint32();
       }
-      *DAT_0800deb8 = *(undefined1 *)(DAT_0800deb0 + 0x33);
+      balance_output_cell_mask = stock_charger_runtime->balance_cell_mask;
     }
   }
   else {
-    *DAT_0800deb8 = 0;
-    if (*(char *)(DAT_0800deb0 + 0x32) == '\0') {
-      *(undefined1 *)(DAT_0800deb0 + 0x33) = 0;
+    balance_output_cell_mask = 0;
+    if (stock_charger_runtime->balance_mode == BALANCE_MODE_OFF) {
+      stock_charger_runtime->balance_cell_mask = 0;
     }
-    else if (*(char *)(DAT_0800deb0 + 0x32) == '\x01') {
-      *DAT_0800debc = 0;
-      for (uVar4 = 0; uVar4 < *(byte *)(DAT_0800deb0 + 2); uVar4 = uVar4 + 1 & 0xff) {
-        if (((*(ushort *)(DAT_0800dec4 + (uint)*(byte *)(DAT_0800dec0 + 2) * 2) <
-              *(ushort *)(DAT_0800deb0 + 8 + uVar4 * 2)) ||
-            (*(char *)(DAT_0800dec0 + 0xb) == '\x02')) || (*(char *)(DAT_0800dec0 + 0xb) == '\x03'))
+    else if (stock_charger_runtime->balance_mode == BALANCE_MODE_EQUALIZE) {
+      balance_requested_cell_mask = 0;
+      for (cell_index = 0; cell_index < stock_charger_runtime->detected_series_cells; cell_index = cell_index + 1 & 0xff) {
+        if (((balance_minimum_cell_mv[STOCK_PRIMARY_SETTINGS.fields.task.chemistry] <
+              stock_charger_runtime->cells.measured_mv[cell_index]) ||
+            (STOCK_PRIMARY_SETTINGS.fields.task.task_mode == '\x02')) || (STOCK_PRIMARY_SETTINGS.fields.task.task_mode == '\x03'))
         {
-          if ((*(ushort *)(DAT_0800deb0 + 0x2e) + 8 <
-               (uint)*(ushort *)(DAT_0800deb0 + 8 + uVar4 * 2)) ||
-             (*(ushort *)(DAT_0800dec0 + 0x3e) + 5 < (uint)*(ushort *)(DAT_0800deb0 + 8 + uVar4 * 2)
+          if ((stock_charger_runtime->cells.min_mv + 8 <
+               (uint)stock_charger_runtime->cells.measured_mv[cell_index]) ||
+             (STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv + 5 < (uint)stock_charger_runtime->cells.measured_mv[cell_index]
              )) {
-            *DAT_0800debc = (byte)(1 << uVar4) | *DAT_0800debc;
+            balance_requested_cell_mask |= (uint8_t)(1u << cell_index);
           }
-          else if ((uint)*(ushort *)(DAT_0800deb0 + 8 + uVar4 * 2) <
-                   *(ushort *)(DAT_0800deb0 + 0x2e) + 4) {
-            *DAT_0800debc = *DAT_0800debc & ~(byte)(1 << uVar4);
+          else if ((uint)stock_charger_runtime->cells.measured_mv[cell_index] <
+                   stock_charger_runtime->cells.min_mv + 4) {
+            balance_requested_cell_mask &= (uint8_t)~(1u << cell_index);
           }
         }
         else {
-          *DAT_0800debc = *DAT_0800debc & ~(byte)(1 << uVar4);
+          balance_requested_cell_mask &= (uint8_t)~(1u << cell_index);
         }
       }
-      for (uVar4 = (uint)*(byte *)(DAT_0800deb0 + 2); uVar4 < 6; uVar4 = uVar4 + 1 & 0xff) {
-        *DAT_0800debc = *DAT_0800debc & ~(byte)(1 << uVar4);
+      for (cell_index = (uint)stock_charger_runtime->detected_series_cells; cell_index < 6; cell_index = cell_index + 1 & 0xff) {
+        balance_requested_cell_mask &= (uint8_t)~(1u << cell_index);
       }
-      *(byte *)(DAT_0800deb0 + 0x33) = *DAT_0800debc;
+      stock_charger_runtime->balance_cell_mask = balance_requested_cell_mask;
     }
-    else if (*(char *)(DAT_0800deb0 + 0x32) == '\x02') {
-      *DAT_0800debc = 0;
-      for (uVar4 = 0; uVar4 < *(byte *)(DAT_0800deb0 + 2); uVar4 = uVar4 + 1 & 0xff) {
-        if (*(ushort *)(DAT_0800dec0 + 0x3e) < *(ushort *)(DAT_0800deb0 + 8 + uVar4 * 2)) {
-          *DAT_0800debc = (byte)(1 << uVar4) | *DAT_0800debc;
+    else if (stock_charger_runtime->balance_mode == BALANCE_MODE_ABOVE_TARGET) {
+      balance_requested_cell_mask = 0;
+      for (cell_index = 0; cell_index < stock_charger_runtime->detected_series_cells; cell_index = cell_index + 1 & 0xff) {
+        if (STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv < stock_charger_runtime->cells.measured_mv[cell_index]) {
+          balance_requested_cell_mask |= (uint8_t)(1u << cell_index);
         }
-        else if ((int)(uint)*(ushort *)(DAT_0800deb0 + 8 + uVar4 * 2) <
-                 (int)(*(ushort *)(DAT_0800dec0 + 0x3e) - 4)) {
-          *DAT_0800debc = *DAT_0800debc & ~(byte)(1 << uVar4);
+        else if ((int)(uint)stock_charger_runtime->cells.measured_mv[cell_index] <
+                 (int)(STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv - 4)) {
+          balance_requested_cell_mask &= (uint8_t)~(1u << cell_index);
         }
       }
-      for (uVar4 = (uint)*(byte *)(DAT_0800deb0 + 2); uVar4 < 6; uVar4 = uVar4 + 1 & 0xff) {
-        *DAT_0800debc = *DAT_0800debc & ~(byte)(1 << uVar4);
+      for (cell_index = (uint)stock_charger_runtime->detected_series_cells; cell_index < 6; cell_index = cell_index + 1 & 0xff) {
+        balance_requested_cell_mask &= (uint8_t)~(1u << cell_index);
       }
-      *(byte *)(DAT_0800deb0 + 0x33) = *DAT_0800debc;
+      stock_charger_runtime->balance_cell_mask = balance_requested_cell_mask;
     }
-    else if (*(char *)(DAT_0800deb0 + 0x32) == '\x05') {
-      *(char *)(DAT_0800deb0 + 0x33) = (char)(1 << ((int)(uint)*DAT_0800dea4 >> 1));
+    else if (stock_charger_runtime->balance_mode == BALANCE_MODE_SCAN_CELL) {
+      stock_charger_runtime->balance_cell_mask = (char)(1 << ((int)(uint)balance_scan_step >> 1));
     }
-    *DAT_0800deb4 = 0;
+    skip_balance_cell_scan = 0;
   }
-  set_balance_discharge_mask(*DAT_0800deb8);
+  set_balance_discharge_mask(balance_output_cell_mask);
   return CONCAT44(param_2,param_1);
 }
 
-void update_balance_discharge_duty(int param_1,int param_2,char *param_3)
-
+/* 0x0800DEDC - Set the inverse PWM threshold used by the balance bleed service. */
+static void update_balance_discharge_duty(const volatile charger_control_status_t *control,
+                                           charger_runtime_measurements_t *runtime,
+                                           const primary_settings_record_t *settings)
 {
-  byte *pbVar1;
-  uint *puVar2;
-  int *piVar3;
-  ushort *puVar4;
-  undefined2 *puVar5;
-  undefined2 uVar6;
-  uint uVar7;
-  undefined4 uVar8;
-  undefined4 uVar9;
-  bool bVar10;
-  char cVar11;
-  undefined8 uVar12;
-
-  if (*param_3 == '\0') {
-    *DAT_0800e0b0 = 0;
-    *DAT_0800e0b4 = 0;
-    *DAT_0800e0b8 = 0;
+  if (settings->fields.task.active_mode == 0) {
+    balance_discharge_duty_boost = 0;
+    balance_discharge_threshold_trim = 0;
+    balance_discharge_current_offset_ma = 0;
   }
-  cVar11 = 1 < *(byte *)(param_2 + 4);
-  if (*(byte *)(param_2 + 4) == 2) {
-    if ((((*DAT_0800e0bc < (uint)*(ushort *)(param_3 + 0x3c)) && (3 < *(uint *)(param_2 + 0x3c))) &&
-        (100 < *(ushort *)(param_2 + 0x36))) || (*DAT_0800e0c0 == '\x01')) {
-      uVar12 = uint32_to_float64((uint)*(ushort *)(param_3 + 0x3c) - *DAT_0800e0bc);
-      soft_float64_multiply((int)uVar12,(int)((ulonglong)uVar12 >> 0x20),DAT_0800e0c4,DAT_0800e0c8);
-      uVar7 = float64_to_uint32();
-      puVar2 = DAT_0800e0b0;
-      *DAT_0800e0b0 = uVar7;
-      if (0x38 < *puVar2) {
-        *puVar2 = 0x38;
+
+  if (runtime->output_mode == CHARGER_OUTPUT_DISCHARGE) {
+    uint16_t requested_current_ma = settings->fields.task_discharge_current_ma;
+    if ((requested_current_ma > power_limited_discharge_current_ma &&
+         runtime->housekeeping_seconds > 3 && runtime->discharge_current_ma > 100) ||
+        charge_feedback_phase == 1) {
+      /* Use the current lost to the power limit, then trim against measured current. */
+      uint32_t current_shortfall_ma = requested_current_ma - power_limited_discharge_current_ma;
+      balance_discharge_duty_boost = (uint32_t)((double)current_shortfall_ma * 0.1);
+      if (balance_discharge_duty_boost > BALANCE_DISCHARGE_BOOST_LIMIT) {
+        balance_discharge_duty_boost = BALANCE_DISCHARGE_BOOST_LIMIT;
       }
-      *(char *)(param_2 + 0xa4) = 'd' - (char)*DAT_0800e0b0;
-      puVar4 = DAT_0800e0cc;
-      *DAT_0800e0cc = *(short *)(param_2 + 0x36) + *DAT_0800e0b8;
-      piVar3 = DAT_0800e0b4;
-      if (*puVar4 < *(ushort *)(param_3 + 0x3c)) {
-        *DAT_0800e0b4 = *DAT_0800e0b4 + -1;
-        if (*piVar3 < -0x28) {
-          *piVar3 = -0x28;
+      runtime->balance_pwm_threshold_percent = (uint8_t)(100u - balance_discharge_duty_boost);
+      balance_compensated_current_ma =
+          (uint16_t)(runtime->discharge_current_ma + balance_discharge_current_offset_ma);
+
+      if (balance_compensated_current_ma < requested_current_ma) {
+        if (--balance_discharge_threshold_trim < -BALANCE_DISCHARGE_ADJUSTMENT_LIMIT) {
+          balance_discharge_threshold_trim = -BALANCE_DISCHARGE_ADJUSTMENT_LIMIT;
         }
-        *DAT_0800e0b8 = *DAT_0800e0b8 + 10;
+        balance_discharge_current_offset_ma += 10;
       }
       else {
-        *DAT_0800e0b8 = *DAT_0800e0b8 + -10;
-        piVar3 = DAT_0800e0b4;
-        *DAT_0800e0b4 = *DAT_0800e0b4 + 1;
-        if (0x28 < *piVar3) {
-          *piVar3 = 0x28;
+        balance_discharge_current_offset_ma -= 10;
+        if (++balance_discharge_threshold_trim > BALANCE_DISCHARGE_ADJUSTMENT_LIMIT) {
+          balance_discharge_threshold_trim = BALANCE_DISCHARGE_ADJUSTMENT_LIMIT;
         }
       }
-      *(char *)(param_2 + 0xa4) = *(char *)(param_2 + 0xa4) + (char)*DAT_0800e0b4;
+      runtime->balance_pwm_threshold_percent += (uint8_t)balance_discharge_threshold_trim;
     }
     else {
-      *(undefined1 *)(param_2 + 0xa4) = 100;
+      runtime->balance_pwm_threshold_percent = 100;
     }
   }
   else {
-    uVar8 = uint32_to_float32(*(undefined2 *)(param_2 + 0x2c));
-    uVar8 = soft_float32_divide(uVar8,DAT_0800e0d0);
-    uVar9 = uint32_to_float32(*(undefined2 *)(param_2 + 0x34));
-    uVar8 = soft_float32_divide(uVar9,uVar8);
-    soft_float32_multiply(uVar8,DAT_0800e0d4);
-    uVar6 = float32_to_uint32();
-    puVar5 = DAT_0800e0d8;
-    *DAT_0800e0d8 = uVar6;
-    uVar12 = uint32_to_float64(*puVar5);
-    compare_float64_flags((int)uVar12,(int)((ulonglong)uVar12 >> 0x20),DAT_0800e0dc,DAT_0800e0e0);
-    if (cVar11 == '\0') {
-      *DAT_0800e0d8 = 0x2c;
+    uint16_t max_cell_mv = runtime->cells.max_mv;
+    /* The stock soft-float divide returns zero for a zero divisor. */
+    float utilization = 0.0f;
+    if (max_cell_mv != 0) {
+      float reference_current_ma = (float)max_cell_mv / 7.5f;
+      utilization = ((float)runtime->charge_current_ma / reference_current_ma) * 100.0f;
     }
-    uint32_to_float32(*DAT_0800e0d8);
-    bVar10 = true;
-    compare_float32_reversed_flags();
-    if (!(bool)cVar11 || bVar10) {
-      *DAT_0800e0d8 = 0;
+    balance_charge_current_utilization = (uint16_t)(uint32_t)utilization;
+    if (balance_charge_current_utilization > BALANCE_CHARGE_UTILIZATION_LIMIT) {
+      balance_charge_current_utilization = BALANCE_CHARGE_UTILIZATION_LIMIT;
     }
-    if ((int)((uint)*(ushort *)(param_2 + 0x2c) - (uint)*(ushort *)(param_2 + 0x2e)) < 0x1f) {
-      *(char *)(param_2 + 0xa4) = 'd' - (char)*DAT_0800e0d8;
-    }
-    else {
-      *(undefined1 *)(param_2 + 0xa4) = 0;
+    runtime->balance_pwm_threshold_percent = 0;
+    if ((int32_t)max_cell_mv - runtime->cells.min_mv <= 30) {
+      runtime->balance_pwm_threshold_percent = (uint8_t)(100u - balance_charge_current_utilization);
     }
   }
-  cVar11 = 599 < *(ushort *)(param_1 + 0xc);
-  if (*(ushort *)(param_1 + 0xc) < 0x259) {
-    *(undefined1 *)(param_2 + 0xa5) = 0;
-  }
-  else {
-    *(char *)(param_2 + 0xa5) = (char)((int)(*(ushort *)(param_1 + 0xc) - 600) / 3);
-    uVar12 = uint32_to_float64(*(undefined1 *)(param_2 + 0xa5));
-    compare_float64_flags((int)uVar12,(int)((ulonglong)uVar12 >> 0x20),DAT_0800e0dc,DAT_0800e0e0);
-    if (cVar11 == '\0') {
-      *(undefined1 *)(param_2 + 0xa5) = 0x2c;
+
+  runtime->balance_temperature_penalty = 0;
+  if (control->temperature_tenths > BALANCE_THERMAL_START_TENTHS) {
+    runtime->balance_temperature_penalty =
+        (uint8_t)((control->temperature_tenths - BALANCE_THERMAL_START_TENTHS) / 3);
+    if (runtime->balance_temperature_penalty > BALANCE_THERMAL_PENALTY_LIMIT) {
+      runtime->balance_temperature_penalty = BALANCE_THERMAL_PENALTY_LIMIT;
     }
   }
-  pbVar1 = (byte *)(param_2 + 0xa4);
-  *pbVar1 = *pbVar1 + *(char *)(param_2 + 0xa5);
-  if (*pbVar1 < 10) {
-    *pbVar1 = 10;
+  /* Stock adds the penalty in an eight-bit field before clamping the result. */
+  runtime->balance_pwm_threshold_percent += runtime->balance_temperature_penalty;
+  if (runtime->balance_pwm_threshold_percent < BALANCE_MIN_PWM_THRESHOLD) {
+    runtime->balance_pwm_threshold_percent = BALANCE_MIN_PWM_THRESHOLD;
   }
-  if (0x5a < *pbVar1) {
-    *pbVar1 = 0x5a;
+  if (runtime->balance_pwm_threshold_percent > BALANCE_MAX_PWM_THRESHOLD) {
+    runtime->balance_pwm_threshold_percent = BALANCE_MAX_PWM_THRESHOLD;
   }
-  return;
 }
 
 void update_discharge_current_pwm(char *param_1,int param_2,int param_3)
@@ -1533,13 +1580,13 @@ void update_discharge_current_pwm(char *param_1,int param_2,int param_3)
       *(short *)(param_1 + 0x54) = *(short *)(param_1 + 0x54) + 1;
     }
   }
-  else if ((param_2 + 0x32 < param_3) && (*(short *)(param_1 + 0x54) != 0)) {
+  else if ((param_2 + 50 < param_3) && (*(short *)(param_1 + 0x54) != 0)) {
     *(short *)(param_1 + 0x54) = *(short *)(param_1 + 0x54) + -1;
   }
-  if (*DAT_0800e240 < *(ushort *)(param_1 + 0x54)) {
-    *(ushort *)(param_1 + 0x54) = *DAT_0800e240;
+  if (*stock_output_pwm_compare_limit < *(ushort *)(param_1 + 0x54)) {
+    *(ushort *)(param_1 + 0x54) = *stock_output_pwm_compare_limit;
   }
-  else if (*(ushort *)(param_1 + 0x54) < 0x1e) {
+  else if (*(ushort *)(param_1 + 0x54) < 30) {
     param_1[0x54] = '\x1e';
     param_1[0x55] = '\0';
   }
@@ -1559,45 +1606,45 @@ void update_charge_current_pwm(int charger_runtime,char *pwm_mode,int requested_
 
   uVar4 = 0;
   uVar3 = 0;
-  if ((measured_ma < requested_ma + -10) && (*(ushort *)(charger_runtime + 0x54) <= *DAT_0800e3ac)) {
+  if ((measured_ma < requested_ma + -10) && (*(ushort *)(charger_runtime + 0x54) <= *stock_output_pwm_compare_limit)) {
     *(short *)(charger_runtime + 0x54) = *(short *)(charger_runtime + 0x54) + 1;
   }
-  else if ((requested_ma + 0x32 < measured_ma) && (0x1e < *(ushort *)(charger_runtime + 0x54))) {
+  else if ((requested_ma + 50 < measured_ma) && (*(ushort *)(charger_runtime + 0x54) > 30)) {
     *(short *)(charger_runtime + 0x54) = *(short *)(charger_runtime + 0x54) + -1;
   }
   pbVar1 = DAT_0800e3b0;
-  if (*DAT_0800e3ac < *(ushort *)(charger_runtime + 0x54)) {
+  if (*stock_output_pwm_compare_limit < *(ushort *)(charger_runtime + 0x54)) {
     DAT_0800e3b0[1] = 0;
-    *(ushort *)(charger_runtime + 0x54) = *DAT_0800e3ac;
+    *(ushort *)(charger_runtime + 0x54) = *stock_output_pwm_compare_limit;
     *pbVar1 = *pbVar1 + 1;
-    if ((0x14 < *pbVar1) && (*pwm_mode == '\0')) {
+    if ((*pbVar1 > 20) && (*pwm_mode == '\0')) {
       iVar2 = is_dc_power_mode();
       if ((iVar2 == 0) ||
-         ((uint)*(ushort *)(DAT_0800e3b8 + 0x46) <= ((uint)*(ushort *)(DAT_0800e3b4 + 8) * 0xc) / 10
+         ((uint)*(ushort *)(DAT_0800e3b8 + 0x46) <= ((uint)stock_charger_input_status->input_voltage_mv * 12) / 10
          )) {
         *pwm_mode = '\x01';
       }
       else {
         *pwm_mode = '\x01';
       }
-      *(undefined2 *)(charger_runtime + 0x54) = 0x1e;
+      *(undefined2 *)(charger_runtime + 0x54) = 30;
     }
   }
   else if (*pwm_mode == '\0') {
-    if (*(ushort *)(charger_runtime + 0x54) < 0x1f) {
+    if (*(ushort *)(charger_runtime + 0x54) <= 30) {
       *DAT_0800e3b0 = 0;
       pbVar1[1] = 0;
-      *(undefined2 *)(charger_runtime + 0x54) = 0x1e;
+      *(undefined2 *)(charger_runtime + 0x54) = 30;
     }
   }
   else if (*pwm_mode == '\x01') {
-    if (*(ushort *)(charger_runtime + 0x54) < 0x1f) {
+    if (*(ushort *)(charger_runtime + 0x54) <= 30) {
       *DAT_0800e3b0 = 0;
-      *(undefined2 *)(charger_runtime + 0x54) = 0x1e;
+      *(undefined2 *)(charger_runtime + 0x54) = 30;
       pbVar1[1] = pbVar1[1] + 1;
       if (1 < pbVar1[1]) {
         *pwm_mode = '\0';
-        *(ushort *)(charger_runtime + 0x54) = *DAT_0800e3ac;
+        *(ushort *)(charger_runtime + 0x54) = *stock_output_pwm_compare_limit;
       }
     }
     else if (*(short *)(charger_runtime + 0x54) == 0) {
@@ -1606,7 +1653,7 @@ void update_charge_current_pwm(int charger_runtime,char *pwm_mode,int requested_
       pbVar1[1] = pbVar1[1] + 1;
       if (1 < pbVar1[1]) {
         *pwm_mode = '\0';
-        *(ushort *)(charger_runtime + 0x54) = *DAT_0800e3ac;
+        *(ushort *)(charger_runtime + 0x54) = *stock_output_pwm_compare_limit;
       }
     }
   }
@@ -1620,7 +1667,7 @@ void update_charge_current_pwm(int charger_runtime,char *pwm_mode,int requested_
   else {
     uVar3 = *(ushort *)(charger_runtime + 0x54);
   }
-  if ((*DAT_0800e3bc == '\x02') && (100 < uVar3)) {
+  if ((charge_feedback_phase == '\x02') && (100 < uVar3)) {
     uVar3 = 100;
   }
   write_output_pwm_compares(*pwm_mode,uVar4,uVar3);
@@ -1647,21 +1694,22 @@ void update_charge_pack_voltage_ceiling(int charger_runtime,int task_settings)
 }
 
 /* 0x0800F400 - Set fault 6 for Capacity Limit or 7 for Time Limit when enabled. */
-void check_session_capacity_and_time_limits(char *param_1,int param_2,char *param_3)
-
+static void check_session_capacity_and_time_limits(volatile charger_input_status_t *input,
+                                                   const secondary_settings_record_t *settings,
+                                                   const charger_runtime_measurements_t *runtime)
 {
-  if ((*param_3 != '\0') && (*param_1 == '\0')) {
-    if (((*(ushort *)(param_2 + 0xe) <= *(ushort *)(param_3 + 0x44)) ||
-        (*(ushort *)(param_2 + 0xe) <= *(ushort *)(param_3 + 0x46))) &&
-       (*(char *)(param_2 + 9) != '\0')) {
-      *param_1 = '\x06';
+  if (runtime->task_state != 0 && input->fault_code == CHARGER_FAULT_NONE) {
+    if ((runtime->charge_capacity_mah >= settings->fields.capacity_limit_mah ||
+         runtime->discharge_capacity_mah >= settings->fields.capacity_limit_mah) &&
+        settings->fields.capacity_limit_enabled != 0) {
+      input->fault_code = CHARGER_FAULT_CAPACITY_LIMIT;
     }
-    if ((*(char *)(param_2 + 10) != '\0') &&
-       ((uint)*(ushort *)(param_2 + 0x10) * 0x3c <= *(uint *)(param_3 + 0x40))) {
-      *param_1 = '\a';
+    /* The timer fault takes precedence when both limits are reached on one tick. */
+    if (settings->fields.safety_timer_enabled != 0 &&
+        runtime->elapsed_seconds >= settings->fields.safety_timer_minutes * 60u) {
+      input->fault_code = CHARGER_FAULT_TIME_LIMIT;
     }
   }
-  return;
 }
 
 /* 0x0800FA4C - Process charge/discharge status transitions into complete (0xAA)
@@ -1683,7 +1731,7 @@ void service_battery_task_completion(int param_1)
       param_1 = stop_charger_output_and_clear_mode();
     }
     if (*DAT_0800fbf0 != -0x56) {
-      *DAT_0800fbf4 = 1;
+      request_completion_buzzer_sequence();
     }
     if ((*(byte *)(DAT_0800fbf8 + 2) < 4) && (*(char *)(DAT_0800fbf8 + 0xb) == '\x02')) {
       DAT_0800fbec[0x53] = DAT_0800fbec[0x52];
@@ -1743,11 +1791,11 @@ void step_battery_charge_discharge(void)
       (const battery_task_settings_prefix_t *)(uintptr_t)battery_task_settings_addr_0800fed4;
   int iVar1;
 
-  iVar1 = check_battery_task_faults(charger_runtime_ptr_0800fed8,battery_task_settings_addr_0800fed4,0);
+  iVar1 = check_battery_task_faults((uint8_t *)stock_charger_runtime, (uintptr_t)settings, 0);
   if (iVar1 != 0) {
     disable_pb5_and_clear_output_pwm();
     if ((byte)charger_runtime_ptr_0800fed8[1] < 0xaa) {
-      *charger_fault_code_ptr_0800fedc = (char)iVar1;
+      stock_charger_control->fault_code = (uint8_t)iVar1;
     }
     else if (0xa9 < (byte)charger_runtime_ptr_0800fed8[1]) {
       *charger_runtime_ptr_0800fed8 = 0xfe;
@@ -1774,17 +1822,13 @@ void step_battery_charge_discharge(void)
 void service_battery_task_control(void)
 
 {
-  int iVar1;
-  undefined4 uVar2;
 
   if (*DAT_0800ff2c == '\x01') {
-    iVar1 = elapsed_hal_ticks(*last_battery_task_tick_ptr_0800ff30);
+    const int32_t task_service_elapsed_ms = elapsed_hal_ticks(last_battery_task_service_ms);
     /* Startup interval is 20 ms. Task state machines can change it. */
-    if ((int)(uint)*battery_task_interval_ms_ptr_0800ff34 <= iVar1) {
-      uVar2 = HAL_GetTick();
-      *last_battery_task_tick_ptr_0800ff30 = uVar2;
-      iVar1 = is_dc_power_mode();
-      if (iVar1 == 0) {
+    if ((int)(uint)*battery_task_interval_ms_ptr_0800ff34 <= task_service_elapsed_ms) {
+      last_battery_task_service_ms = HAL_GetTick();
+      if (!is_dc_power_mode()) {
         if (*(char *)(DAT_0800ff38 + 4) == '\x05') {
           /* Mode 5 is the standalone Battery Meter measurement. */
           step_battery_meter_resistance_test();
@@ -1796,8 +1840,7 @@ void service_battery_task_control(void)
     }
   }
   else {
-    uVar2 = HAL_GetTick();
-    *last_battery_task_tick_ptr_0800ff30 = uVar2;
+    last_battery_task_service_ms = HAL_GetTick();
   }
   service_battery_task_completion();
   return;
@@ -1835,7 +1878,7 @@ undefined4 check_battery_voltage_cutoff(int param_1,int param_2,int param_3)
       if ((uint)*DAT_080100dc * 3 >> 2 < (uint)*(ushort *)(param_1 + 0x30)) {
         return 1;
       }
-      *DAT_080100e0 = 3;
+      stock_charger_control->fault_code = CHARGER_FAULT_CONNECTION_BREAK;
     }
   }
   else if (*(ushort *)(param_1 + 0x2c) <= *(ushort *)(param_2 + 0x3e)) {
@@ -1845,7 +1888,7 @@ undefined4 check_battery_voltage_cutoff(int param_1,int param_2,int param_3)
 }
 
 /* 0x08010120 - Validate cell count, balance readings and pack voltage during startup and while running. */
-undefined4 check_battery_task_faults(byte *charger_runtime,int task_settings,int startup_check)
+static uint32_t check_battery_task_faults(uint8_t *charger_runtime, uintptr_t task_settings, int startup_check)
 
 {
   int comparison_result;
@@ -1881,7 +1924,7 @@ undefined4 check_battery_task_faults(byte *charger_runtime,int task_settings,int
       *configured_cell_count_change_counter_ptr_08010504 = 0;
       return 4; /* Cell Error! */
     }
-    comparison_result = compare_with_tolerance(*(undefined2 *)(charger_runtime + 0x4c),*(undefined2 *)(charger_runtime + 0x30),0x5dc);
+    comparison_result = compare_with_tolerance(*(undefined2 *)(charger_runtime + 0x4c),*(undefined2 *)(charger_runtime + 0x30),1500);
     if ((comparison_result == 0) || (charger_runtime[2] == 0)) {
       if (*balance_sum_vs_output_fault_counter_ptr_08010508 != 0) {
         *balance_sum_vs_output_fault_counter_ptr_08010508 = *balance_sum_vs_output_fault_counter_ptr_08010508 - 1;
@@ -1921,9 +1964,9 @@ undefined4 check_battery_task_faults(byte *charger_runtime,int task_settings,int
       return 3; /* Connection Break! */
     }
     if ((charger_runtime[2] == 0) &&
-       ((((0x9c4 < *(ushort *)(charger_runtime + 0x12) || (0x9c4 < *(ushort *)(charger_runtime + 0x10))) ||
-         (0x9c4 < *(ushort *)(charger_runtime + 0xe))) ||
-        ((0x9c4 < *(ushort *)(charger_runtime + 0xc) || (0x9c4 < *(ushort *)(charger_runtime + 10))))))) {
+       ((((*(ushort *)(charger_runtime + 0x12) > 2500 || (*(ushort *)(charger_runtime + 0x10) > 2500)) ||
+         (*(ushort *)(charger_runtime + 0xe) > 2500)) ||
+        ((*(ushort *)(charger_runtime + 0xc) > 2500 || (*(ushort *)(charger_runtime + 10) > 2500)))))) {
       *unexpected_balance_tap_fault_counter_ptr_08010518 = *unexpected_balance_tap_fault_counter_ptr_08010518 + 1;
     }
     else if (*unexpected_balance_tap_fault_counter_ptr_08010518 != 0) {
@@ -1974,13 +2017,13 @@ undefined4 check_battery_task_faults(byte *charger_runtime,int task_settings,int
       skip_startup_check = true;
     } while ((*(char *)(task_settings + 0xb) == '\x03') ||
             (skip_startup_check = true, *(char *)(task_settings + 0xb) == '\x02'));
-    if ((int)((*(ushort *)(task_settings + 0x3e) - 0x14) * (uint)*(byte *)(task_settings + 3)) <
+    if ((int)((*(ushort *)(task_settings + 0x3e) - 20) * (uint)*(byte *)(task_settings + 3)) <
         (int)(uint)*(ushort *)(charger_runtime + 0x30)) {
       return 0xc; /* Fully Charged! */
     }
   }
   else if (*(byte *)(task_settings + 2) < 6) { /* NiMH / NiCd */
-    if (*(ushort *)(charger_runtime + 0x30) < 0x6d61) {
+    if (*(ushort *)(charger_runtime + 0x30) <= 28000) {
       if (*pack_voltage_range_fault_counter_ptr_08010514 != 0) {
         *pack_voltage_range_fault_counter_ptr_08010514 = *pack_voltage_range_fault_counter_ptr_08010514 - 1;
       }
@@ -2028,7 +2071,7 @@ undefined4 check_battery_task_faults(byte *charger_runtime,int task_settings,int
   }
   else { /* Lead acid. Some voltage checks return immediately. */
     if (*charger_runtime < 0xaa) {
-      if ((uint)*(ushort *)(charger_runtime + 0x30) < (uint)*(byte *)(task_settings + 3) * 0x5dc) {
+      if ((uint)*(ushort *)(charger_runtime + 0x30) < (uint)*(byte *)(task_settings + 3) * 1500) {
         return 3; /* Connection Break! */
       }
       if (((uint)*(ushort *)(task_settings + 0x3e) * (uint)*(byte *)(task_settings + 3) + 700 <
@@ -2055,7 +2098,7 @@ undefined4 check_battery_task_faults(byte *charger_runtime,int task_settings,int
           return 5; /* Battery Type! */
         }
       }
-      else if ((int)((*(ushort *)(task_settings + 0x3e) - 0x14) * (uint)*(byte *)(task_settings + 3)) <
+      else if ((int)((*(ushort *)(task_settings + 0x3e) - 20) * (uint)*(byte *)(task_settings + 3)) <
                (int)(uint)*(ushort *)(charger_runtime + 0x30)) {
         return 0xc; /* Fully Charged! */
       }
@@ -2072,9 +2115,9 @@ void check_reversed_output_polarity_before_start(void)
 
 {
   if (*(int *)(scaled_adc1_samples_addr_0801058c + 0x1c) + 20000U < *(uint *)(scaled_adc1_samples_addr_0801058c + 0x34)) {
-    if (((*charger_fault_code_ptr_08010590 == '\0') && (*input_fault_code_ptr_08010594 == '\0')) &&
+    if (((stock_charger_control->fault_code == CHARGER_FAULT_NONE) && (stock_charger_input_status->fault_code == CHARGER_FAULT_NONE)) &&
        (*(ushort *)(charger_runtime_addr_08010598 + 0x30) < 2000)) {
-      *charger_fault_code_ptr_08010590 = 11; /* Reversed Polarity! */
+      stock_charger_control->fault_code = 11; /* Reversed Polarity! */
       *DAT_0801059c = '\0';
     }
   }
@@ -2089,7 +2132,7 @@ void reset_session_elapsed_counters(void)
 {
   int iVar1;
 
-  *DAT_080105ec = 0;
+  active_session_systick_count = 0;
   iVar1 = DAT_080105f0;
   *(undefined4 *)(DAT_080105f0 + 0x40) = 0;
   *(undefined4 *)(iVar1 + 0x3c) = 0;
@@ -2103,7 +2146,7 @@ void clear_session_measurements_on_fault(void)
   int iVar1;
   uint uVar2;
 
-  if (*session_reset_enabled_ptr_0801063c != '\0') {
+  if (STOCK_DASHBOARD_CONFIRM_PRESS_COUNT != '\0') {
     reset_session_elapsed_counters();
     iVar1 = DAT_08010640;
     *(undefined2 *)(DAT_08010640 + 0x44) = 0;
@@ -2128,13 +2171,13 @@ undefined4 service_charge_current_recovery_probe(char *param_1)
 
   *DAT_0801175c = 0x32;
   pbVar2 = DAT_08011760;
-  if (*(ushort *)(param_1 + 0x34) < 0x33) {
+  if (*(ushort *)(param_1 + 0x34) <= 50) {
     bVar1 = *DAT_08011760;
     *DAT_08011760 = bVar1 + 1;
-    if (0x32 < (byte)(bVar1 + 1)) {
+    if ((byte)(bVar1 + 1) > 50) {
       *pbVar2 = 0;
       if (*param_1 == '\x01') {
-        *DAT_08011764 = 3;
+        stock_charger_control->fault_code = CHARGER_FAULT_CONNECTION_BREAK;
       }
       else {
         *param_1 = -2;
@@ -2152,19 +2195,16 @@ undefined4 service_charge_current_recovery_probe(char *param_1)
 undefined4 detect_low_current_voltage_rise(int param_1,byte *param_2)
 
 {
-  byte bVar1;
-  undefined4 uVar2;
-  int iVar3;
+  uint8_t previous_sample_count;
 
-  if (*(ushort *)(param_1 + 0x34) < 0x5a) {
+  if (*(ushort *)(param_1 + 0x34) < 90) {
     if (*param_2 == 0) {
       *DAT_080117c8 = *(byte *)(param_1 + 0x30);
-      uVar2 = HAL_GetTick();
-      *DAT_080117cc = uVar2;
+      low_current_started_ms = HAL_GetTick();
     }
-    bVar1 = *param_2;
-    *param_2 = bVar1 + 1;
-    if (((1 < bVar1) && (iVar3 = elapsed_hal_ticks(*DAT_080117cc), 99 < iVar3)) &&
+    previous_sample_count = *param_2;
+    *param_2 = previous_sample_count + 1;
+    if (((1 < previous_sample_count) && elapsed_hal_ticks(low_current_started_ms) >= 100) &&
        ((ushort)(*DAT_080117c8 + 500) < *(ushort *)(param_1 + 0x30))) {
       *DAT_080117d0 = 0;
       *param_2 = 0;
@@ -2193,11 +2233,11 @@ void check_dc_power_output_protection(void)
     if ((*(ushort *)(primary_settings_ptr_08012014 + 0x46) + 1000 < (uint)*(ushort *)(charger_runtime_addr_08012010 + 0x30)) ||
        (200 < *(ushort *)(charger_runtime_addr_08012010 + 0x36))) {
       *dc_overvoltage_or_reverse_current_count_ptr_08012018 = *dc_overvoltage_or_reverse_current_count_ptr_08012018 + 1;
-      if (0xfa < *fault_count) {
+      if (*fault_count > 250) {
         disable_pb5_and_clear_output_pwm();
         *primary_settings_ptr_08012014 = 0;
         *(undefined1 *)(charger_runtime_addr_08012010 + 4) = 0;
-        *charger_fault_code_ptr_0801201c = 0xf;
+        stock_charger_control->fault_code = 0xf;
         *dc_overvoltage_or_reverse_current_count_ptr_08012018 = 0;
       }
     }
@@ -2223,7 +2263,7 @@ void check_dc_power_output_protection(void)
         disable_pb5_and_clear_output_pwm();
         *primary_settings_ptr_08012014 = 0;
         *(undefined1 *)(charger_runtime_addr_08012010 + 4) = 0;
-        *charger_fault_code_ptr_0801201c = 0xf;
+        stock_charger_control->fault_code = 0xf;
         *dc_voltage_collapse_count_ptr_08012034 = 0;
       }
     }
@@ -2255,7 +2295,7 @@ void check_dc_power_output_protection(void)
         disable_pb5_and_clear_output_pwm();
         *primary_settings_ptr_08012014 = 0;
         *(undefined1 *)(charger_runtime_addr_08012010 + 4) = 0;
-        *charger_fault_code_ptr_0801201c = 0xf;
+        stock_charger_control->fault_code = 0xf;
         *dc_overcurrent_and_power_count_ptr_08012044 = 0;
       }
     }
@@ -2292,12 +2332,12 @@ undefined4 update_dc_power_cc_cv(int charger_runtime,int primary_settings)
         previous_switch_count = *dc_feedback_switch_counter_ptr_080122f0;
         *dc_feedback_switch_counter_ptr_080122f0 = *dc_feedback_switch_counter_ptr_080122f0 + 1;
         if (5 < previous_switch_count) {
-          if (*(ushort *)(charger_runtime + 0x34) < 0x1f5) {
+          if (*(ushort *)(charger_runtime + 0x34) <= 500) {
             power_limited_target = (uint)*(ushort *)(primary_settings + 0x46);
           }
           else {
             budget_divisor = *(ushort *)(charger_runtime + 0x34) / 1000.0f;
-            available_power_mw = (uint)*charger_power_budget_mw_ptr_080122f8 - *(uint *)(charger_runtime + 0x58);
+            available_power_mw = (uint)charger_power_budget_mw - *(uint *)(charger_runtime + 0x58);
             power_limited_target = (uint)((float)available_power_mw / budget_divisor);
           }
           if (power_limited_target < *(ushort *)(primary_settings + 0x46)) {
@@ -2317,12 +2357,12 @@ undefined4 update_dc_power_cc_cv(int charger_runtime,int primary_settings)
         if ((((int)(uint)*(ushort *)(charger_runtime + 0x30) < (int)(*(ushort *)(primary_settings + 0x46) - 200)) &&
             ((int)(*(ushort *)(primary_settings + 0x48) - 100) < (int)(uint)*(ushort *)(charger_runtime + 0x34))) &&
            ((uint)*(ushort *)(charger_runtime + 0x34) < *(ushort *)(primary_settings + 0x48) + 100)) {
-          if (*(ushort *)(charger_runtime + 0x34) < 0x1f5) {
+          if (*(ushort *)(charger_runtime + 0x34) <= 500) {
             power_limited_target = (uint)*(ushort *)(primary_settings + 0x46);
           }
           else {
             budget_divisor = *(ushort *)(charger_runtime + 0x34) / 1000.0f;
-            available_power_mw = (uint)*charger_power_budget_mw_ptr_080122f8 - *(uint *)(charger_runtime + 0x58);
+            available_power_mw = (uint)charger_power_budget_mw - *(uint *)(charger_runtime + 0x58);
             power_limited_target = (uint)((float)available_power_mw / budget_divisor);
           }
           if (power_limited_target < *(ushort *)(primary_settings + 0x46)) {
@@ -2339,7 +2379,7 @@ undefined4 update_dc_power_cc_cv(int charger_runtime,int primary_settings)
       }
       if (!switched_to_cv) {
         budget_divisor = *(ushort *)(primary_settings + 0x46) / 1000.0f;
-        available_power_mw = (uint)*charger_power_budget_mw_ptr_080122f8 - *(uint *)(charger_runtime + 0x58);
+        available_power_mw = (uint)charger_power_budget_mw - *(uint *)(charger_runtime + 0x58);
         power_limited_target = (uint)((float)available_power_mw / budget_divisor);
         if (power_limited_target < *(ushort *)(primary_settings + 0x48)) {
           *dc_effective_current_request_ma_ptr_080122fc = (short)power_limited_target;
@@ -2354,12 +2394,12 @@ undefined4 update_dc_power_cc_cv(int charger_runtime,int primary_settings)
      * While in CV, voltage ceiling in mV is available mW / measured A.
      * At 500 mA or less, keep the requested voltage. */
     else if (*dc_power_cv_selected_ptr_080122ec == '\x01') {
-      if (*(ushort *)(primary_settings + 0x48) + 0x32 < (uint)*(ushort *)(charger_runtime + 0x34)) {
+      if (*(ushort *)(primary_settings + 0x48) + 50 < (uint)*(ushort *)(charger_runtime + 0x34)) {
         previous_switch_count = *dc_feedback_switch_counter_ptr_080122f0;
         *dc_feedback_switch_counter_ptr_080122f0 = *dc_feedback_switch_counter_ptr_080122f0 + 1;
         if (1 < previous_switch_count) {
           budget_divisor = *(ushort *)(primary_settings + 0x46) / 1000.0f;
-          available_power_mw = (uint)*charger_power_budget_mw_ptr_080122f8 - *(uint *)(charger_runtime + 0x58);
+          available_power_mw = (uint)charger_power_budget_mw - *(uint *)(charger_runtime + 0x58);
           power_limited_target = (uint)((float)available_power_mw / budget_divisor);
           if (power_limited_target < *(ushort *)(primary_settings + 0x48)) {
             *dc_effective_current_request_ma_ptr_080122fc = (short)power_limited_target;
@@ -2377,12 +2417,12 @@ undefined4 update_dc_power_cc_cv(int charger_runtime,int primary_settings)
         *dc_feedback_switch_counter_ptr_080122f0 = 0;
       }
       if (!switched_to_cc) {
-        if (*(ushort *)(charger_runtime + 0x34) < 0x1f5) {
+        if (*(ushort *)(charger_runtime + 0x34) <= 500) {
           power_limited_target = (uint)*(ushort *)(primary_settings + 0x46);
         }
         else {
           budget_divisor = *(ushort *)(charger_runtime + 0x34) / 1000.0f;
-          available_power_mw = (uint)*charger_power_budget_mw_ptr_080122f8 - *(uint *)(charger_runtime + 0x58);
+          available_power_mw = (uint)charger_power_budget_mw - *(uint *)(charger_runtime + 0x58);
           power_limited_target = (uint)((float)available_power_mw / budget_divisor);
         }
         if (power_limited_target < *(ushort *)(primary_settings + 0x46)) {
@@ -2402,21 +2442,16 @@ undefined4 update_dc_power_cc_cv(int charger_runtime,int primary_settings)
 void service_dc_power_output_5ms(undefined4 param_1,undefined4 param_2)
 
 {
-  int iVar1;
-  undefined4 uVar2;
 
   if (*DAT_080127f8 == '\x01') {
-    iVar1 = is_dc_power_mode();
-    if (iVar1 == 0) {
-      uVar2 = HAL_GetTick();
-      *last_dc_power_tick_ptr_080127fc = uVar2;
+    if (!is_dc_power_mode()) {
+      last_dc_output_service_ms = HAL_GetTick();
     }
     else {
-      iVar1 = elapsed_hal_ticks(*last_dc_power_tick_ptr_080127fc);
-      if (4 < iVar1) {
+      const int32_t dc_service_elapsed_ms = elapsed_hal_ticks(last_dc_output_service_ms);
+      if (4 < dc_service_elapsed_ms) {
         step_dc_power_output(param_1,param_2);
-        uVar2 = HAL_GetTick();
-        *last_dc_power_tick_ptr_080127fc = uVar2;
+        last_dc_output_service_ms = HAL_GetTick();
       }
     }
   }
@@ -2428,8 +2463,6 @@ void step_dc_power_output(char *param_1,undefined1 *param_2)
 
 {
   char cVar1;
-  undefined4 uVar2;
-  int iVar3;
 
   cVar1 = *param_1;
   if (cVar1 == '\0') {
@@ -2439,13 +2472,12 @@ void step_dc_power_output(char *param_1,undefined1 *param_2)
     param_1[4] = '\x03';
     *param_1 = '\x01';
     param_1[1] = '\0';
-    uVar2 = HAL_GetTick();
-    *DAT_08012868 = uVar2;
+    dc_output_relay_enabled_ms = HAL_GetTick();
   }
   else if (cVar1 == '\x01') {
-    iVar3 = elapsed_hal_ticks(*DAT_08012868);
-    if (499 < iVar3) {
-      *gpiob_bsrr_addr_0801286c = 0x20;
+    const int32_t relay_settling_ms = elapsed_hal_ticks(dc_output_relay_enabled_ms);
+    if (relay_settling_ms >= 500) {
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
       *param_1 = '\x02';
     }
   }
@@ -2464,13 +2496,13 @@ undefined4 request_dc_power_start(int param_1)
   char cVar2;
   undefined4 uVar3;
 
-  *DAT_080128fc = *(undefined2 *)(DAT_080128f8 + 8);
+  input_supply_baseline_mv = stock_charger_input_status->input_voltage_mv;
   cVar2 = get_dc_power_start_fault(DAT_08012904,DAT_08012900);
-  *DAT_08012908 = cVar2;
-  *DAT_0801290c = 0;
-  *DAT_08012910 = *(undefined2 *)(DAT_080128f8 + 8);
+  stock_charger_control->fault_code = cVar2;
+  fault_snapshot.kind = FAULT_SNAPSHOT_NONE;
+  *DAT_08012910 = stock_charger_input_status->input_voltage_mv;
   *(undefined2 *)(DAT_08012900 + 0x48) = *(undefined2 *)(DAT_08012900 + 0x78);
-  if (*DAT_08012908 == '\0') {
+  if (stock_charger_control->fault_code == CHARGER_FAULT_NONE) {
     stop_charger_output_and_clear_mode();
     if (param_1 == 1) {
       return_to_dashboard_for_dc_power();
@@ -2482,7 +2514,7 @@ undefined4 request_dc_power_start(int param_1)
   }
   else {
     if (param_1 == 1) {
-      uVar3 = build_output_validation_fault_dialog((lv_obj_t *)(*DAT_08012918));
+      uVar3 = build_output_validation_fault_dialog(dc_power_screen_root);
       puVar1 = DAT_0801291c;
       *DAT_0801291c = uVar3;
       lv_mbox_stop_auto_close(*puVar1);
@@ -2500,7 +2532,7 @@ char get_dc_power_start_fault(int param_1,int param_2)
 {
   char cVar1;
 
-  if (*DAT_08012960 == '\0') {
+  if (stock_charger_input_status->fault_code == CHARGER_FAULT_NONE) {
     if (*(char *)(param_1 + 0x4a) == '\x01') {
       cVar1 = '\x14';
     }
@@ -2512,7 +2544,7 @@ char get_dc_power_start_fault(int param_1,int param_2)
     }
   }
   else {
-    cVar1 = *DAT_08012960;
+    cVar1 = stock_charger_input_status->fault_code;
   }
   return cVar1;
 }
@@ -2521,24 +2553,22 @@ char get_dc_power_start_fault(int param_1,int param_2)
 void apply_dc_power_feedback_to_pwm(int charger_runtime,undefined4 unused_mode_ptr,int target,int measured)
 
 {
-  undefined4 *pid_state;
   byte *mode_switch_counts;
   short compare_step;
   ushort mode_1_command;
   undefined2 mode_0_command;
 
-  pid_state = dc_power_pid_state_ptr_08012aac;
   mode_0_command = 0;
   mode_1_command = 0;
   /* target and measured share units (mA in CC, mV in CV). The
    * incremental PID uses coefficients 30, 15, 10, scaled by 1024,
    * and limits each update to +/-5 timer counts. */
-  *dc_power_pid_state_ptr_08012aac = 5;
-  pid_state[3] = 0x1e;
-  pid_state[4] = 0xf;
-  pid_state[5] = 10;
-  pid_state[2] = measured;
-  pid_state[1] = target;
+  dc_power_pid.increment_limit = 5;
+  dc_power_pid.proportional_gain = 0x1e;
+  dc_power_pid.integral_gain = 0xf;
+  dc_power_pid.derivative_gain = 10;
+  dc_power_pid.measured = measured;
+  dc_power_pid.target = target;
   /* With active DC Power in CC, adjust by one count. Below target
    * decrements the command. Other cases use the incremental PID. */
   if (((*primary_settings_mode_byte_ptr_08012ab0 == '\x01') && (*(char *)(charger_runtime_addr_08012ab4 + 4) == '\x03')) &&
@@ -2551,16 +2581,16 @@ void apply_dc_power_feedback_to_pwm(int charger_runtime,undefined4 unused_mode_p
     }
   }
   else {
-    compare_step = compute_incremental_pid_step(dc_power_pid_state_ptr_08012aac);
+    compare_step = compute_incremental_pid_step(&dc_power_pid);
     *(short *)(charger_runtime + 0x54) = compare_step + *(short *)(charger_runtime + 0x54);
   }
   if ((*(ushort *)(charger_runtime + 0x54) & 0x8000) != 0) {
-    *(undefined2 *)(charger_runtime + 0x54) = 0x1e;
+    *(undefined2 *)(charger_runtime + 0x54) = 30;
   }
   mode_switch_counts = dc_pwm_mode_switch_counts_ptr_08012ac0;
-  if (*output_pwm_compare_limit_ptr_08012abc < *(ushort *)(charger_runtime + 0x54)) {
+  if (*stock_output_pwm_compare_limit < *(ushort *)(charger_runtime + 0x54)) {
     dc_pwm_mode_switch_counts_ptr_08012ac0[1] = 0;
-    *(ushort *)(charger_runtime + 0x54) = *output_pwm_compare_limit_ptr_08012abc;
+    *(ushort *)(charger_runtime + 0x54) = *stock_output_pwm_compare_limit;
     *mode_switch_counts = *mode_switch_counts + 1;
     if ((1 < *mode_switch_counts) && (*output_pwm_mode_ptr_08012ac4 == '\0')) {
       *output_pwm_mode_ptr_08012ac4 = '\x01';
@@ -2568,10 +2598,10 @@ void apply_dc_power_feedback_to_pwm(int charger_runtime,undefined4 unused_mode_p
     }
   }
   else if (*output_pwm_mode_ptr_08012ac4 == '\0') {
-    if (*(short *)(charger_runtime + 0x54) == 0x1e) {
+    if (*(short *)(charger_runtime + 0x54) == 30) {
       *dc_pwm_mode_switch_counts_ptr_08012ac0 = 0;
       mode_switch_counts[1] = 0;
-      *(undefined2 *)(charger_runtime + 0x54) = 0x1e;
+      *(undefined2 *)(charger_runtime + 0x54) = 30;
     }
   }
   else if (*output_pwm_mode_ptr_08012ac4 == '\x01') {
@@ -2581,7 +2611,7 @@ void apply_dc_power_feedback_to_pwm(int charger_runtime,undefined4 unused_mode_p
       mode_switch_counts[1] = mode_switch_counts[1] + 1;
       if (1 < mode_switch_counts[1]) {
         *output_pwm_mode_ptr_08012ac4 = '\0';
-        *(ushort *)(charger_runtime + 0x54) = *output_pwm_compare_limit_ptr_08012abc;
+        *(ushort *)(charger_runtime + 0x54) = *stock_output_pwm_compare_limit;
       }
     }
   }
@@ -2603,25 +2633,22 @@ void apply_dc_power_feedback_to_pwm(int charger_runtime,undefined4 unused_mode_p
 }
 
 /* 0x08013E9C - Count consecutive balance channels above 2499 mV and update the detected cell count and presence flag. */
-void detect_balance_connector_cells(int param_1,int param_2)
+void detect_balance_connector_cells(int runtime_address,int settings_address)
 
 {
-  uint uVar1;
+  charger_runtime_measurements_t *runtime = (charger_runtime_measurements_t *)(uintptr_t)runtime_address;
+  battery_task_settings_prefix_t *settings = (battery_task_settings_prefix_t *)(uintptr_t)settings_address;
+  uint8_t detected_cells = 0;
 
-  for (uVar1 = 0; (uVar1 < 6 && (0x9c3 < *(ushort *)(param_1 + 8 + uVar1 * 2)));
-      uVar1 = uVar1 + 1 & 0xff) {
+  while (detected_cells < B6NEO_MAX_BALANCE_CELLS && runtime->cells.measured_mv[detected_cells] >= 2500) {
+    detected_cells++;
   }
-  *(char *)(param_1 + 2) = (char)uVar1;
-  if (*(char *)(param_1 + 2) != '\0') {
-    *(undefined1 *)(param_2 + 3) = *(undefined1 *)(param_1 + 2);
+  runtime->detected_series_cells = detected_cells;
+  if (detected_cells != 0) {
+    /* Retain the previous task cell count when the connector disappears. */
+    settings->working_series_cells = detected_cells;
   }
-  if (uVar1 == 0) {
-    *(undefined1 *)(param_1 + 0x4a) = 0;
-  }
-  else {
-    *(undefined1 *)(param_1 + 0x4a) = 1;
-  }
-  return;
+  runtime->balance_connected = detected_cells != 0;
 }
 
 void estimate_lithium_charge_percentage(int param_1,int param_2)
@@ -2679,82 +2706,80 @@ code_r0x08013f64:
   } while( true );
 }
 
-uint update_cell_voltage_extrema_and_sum(int param_1)
-
+static uint8_t update_cell_voltage_extrema_and_sum(charger_runtime_measurements_t *runtime)
 {
-  uint uVar1;
-  uint uVar2;
-  ushort uVar3;
-  ushort uVar4;
+  uint8_t lowest_cell_index = 0;
+  uint16_t minimum_cell_mv = UINT16_MAX;
+  uint16_t maximum_cell_mv = 0;
 
-  uVar3 = 0xffff;
-  uVar4 = 0;
-  uVar1 = 0;
-  *(undefined2 *)(param_1 + 0x4c) = 0;
-  for (uVar2 = 0; uVar2 < *(byte *)(param_1 + 2); uVar2 = uVar2 + 1 & 0xff) {
-    *(short *)(param_1 + 0x4c) = *(short *)(param_1 + 8 + uVar2 * 2) + *(short *)(param_1 + 0x4c);
-    if (uVar4 < *(ushort *)(param_1 + 8 + uVar2 * 2)) {
-      uVar4 = *(ushort *)(param_1 + 8 + uVar2 * 2);
+  runtime->cell_voltage_sum_mv = 0;
+  for (uint8_t cell_index = 0; cell_index < runtime->detected_series_cells; cell_index++) {
+    uint16_t cell_mv = runtime->cells.measured_mv[cell_index];
+    runtime->cell_voltage_sum_mv += cell_mv;
+    if (maximum_cell_mv < cell_mv) {
+      maximum_cell_mv = cell_mv;
     }
-    if (*(ushort *)(param_1 + 8 + uVar2 * 2) < uVar3) {
-      uVar3 = *(ushort *)(param_1 + 8 + uVar2 * 2);
-      uVar1 = uVar2;
+    if (cell_mv < minimum_cell_mv) {
+      minimum_cell_mv = cell_mv;
+      lowest_cell_index = cell_index;
     }
   }
-  if (uVar3 == 0xffff) {
-    uVar3 = 0;
+  if (minimum_cell_mv == UINT16_MAX) {
+    minimum_cell_mv = 0;
   }
-  *(ushort *)(param_1 + 0x2c) = uVar4;
-  *(ushort *)(param_1 + 0x2e) = uVar3;
-  return uVar1;
+  runtime->cells.max_mv = maximum_cell_mv;
+  runtime->cells.min_mv = minimum_cell_mv;
+  return lowest_cell_index;
 }
 
 /* 0x08013FFC - Refresh cell presence, choose a pack voltage estimate and copy the cell readings. */
-void refresh_pack_and_cell_voltage_estimates(int param_1,undefined4 param_2)
+void refresh_pack_and_cell_voltage_estimates(int runtime_address,undefined4 settings_address)
 
 {
-  undefined2 uVar1;
-  uint uVar2;
+  charger_runtime_measurements_t *runtime = (charger_runtime_measurements_t *)(uintptr_t)runtime_address;
+  uint16_t estimated_pack_mv;
+  uint8_t cell_index;
   undefined8 uVar3;
   undefined8 uVar4;
 
-  detect_balance_connector_cells(param_1,param_2);
-  if (*(char *)(DAT_0801414c + 0x4a) == '\x01') {
-    *(undefined2 *)(param_1 + 0x4e) = *(undefined2 *)(param_1 + 0x4c);
+  detect_balance_connector_cells(runtime_address,settings_address);
+  /* The stock terminal-only correction uses the board runtime. */
+  if (stock_charger_runtime->balance_connected == 1) {
+    runtime->displayed_pack_voltage_mv = runtime->cell_voltage_sum_mv;
   }
   else if (*DAT_08014150 == '\0') {
-    if (*(ushort *)(DAT_0801414c + 0x30) < 0x1069) {
-      uVar3 = uint32_to_float64(*(undefined2 *)(DAT_0801414c + 0x30));
-      int32_to_float32(0x1068 - (uint)*(ushort *)(DAT_0801414c + 0x30));
+    if (stock_charger_runtime->output_voltage_mv <= 4200) {
+      uVar3 = uint32_to_float64(stock_charger_runtime->output_voltage_mv);
+      int32_to_float32(4200 - (uint)stock_charger_runtime->output_voltage_mv);
       uVar4 = float32_to_float64();
       uVar4 = soft_float64_multiply((int)uVar4,(int)((ulonglong)uVar4 >> 0x20),DAT_08014160,DAT_08014164);
       uVar4 = soft_float64_reverse_subtract((int)uVar4,(int)((ulonglong)uVar4 >> 0x20),0,DAT_0801415c);
       soft_float64_add((int)uVar4,(int)((ulonglong)uVar4 >> 0x20),(int)uVar3,
                    (int)((ulonglong)uVar3 >> 0x20));
-      uVar1 = float64_to_uint32();
-      *(undefined2 *)(DAT_0801414c + 0x4e) = uVar1;
+      estimated_pack_mv = float64_to_uint32();
+      stock_charger_runtime->displayed_pack_voltage_mv = estimated_pack_mv;
     }
     else {
-      uVar3 = uint32_to_float64(*(undefined2 *)(DAT_0801414c + 0x30));
-      int32_to_float32(*(ushort *)(DAT_0801414c + 0x30) - 0x1068);
+      uVar3 = uint32_to_float64(stock_charger_runtime->output_voltage_mv);
+      int32_to_float32(stock_charger_runtime->output_voltage_mv - 4200);
       uVar4 = float32_to_float64();
       uVar4 = soft_float64_multiply((int)uVar4,(int)((ulonglong)uVar4 >> 0x20),DAT_08014154,DAT_08014158);
       uVar4 = soft_float64_add((int)uVar4,(int)((ulonglong)uVar4 >> 0x20),0,DAT_0801415c);
       soft_float64_add((int)uVar4,(int)((ulonglong)uVar4 >> 0x20),(int)uVar3,
                    (int)((ulonglong)uVar3 >> 0x20));
-      uVar1 = float64_to_uint32();
-      *(undefined2 *)(DAT_0801414c + 0x4e) = uVar1;
+      estimated_pack_mv = float64_to_uint32();
+      stock_charger_runtime->displayed_pack_voltage_mv = estimated_pack_mv;
     }
   }
   else {
-    *(undefined2 *)(param_1 + 0x4e) = *(undefined2 *)(param_1 + 0x30);
+    runtime->displayed_pack_voltage_mv = runtime->output_voltage_mv;
   }
-  for (uVar2 = 0; uVar2 < 6; uVar2 = uVar2 + 1 & 0xff) {
-    *(undefined2 *)(DAT_08014168 + uVar2 * 2) = *(undefined2 *)(param_1 + 8 + uVar2 * 2);
+  for (cell_index = 0; cell_index < B6NEO_MAX_BALANCE_CELLS; cell_index++) {
+    stock_display_cell_mv[cell_index] = runtime->cells.measured_mv[cell_index];
   }
-  for (uVar2 = 0; uVar2 < 6; uVar2 = uVar2 + 1 & 0xff) {
-    if (*(ushort *)(DAT_08014168 + uVar2 * 2) < 0x9c4) {
-      *(undefined2 *)(DAT_08014168 + uVar2 * 2) = 0;
+  for (cell_index = 0; cell_index < B6NEO_MAX_BALANCE_CELLS; cell_index++) {
+    if (stock_display_cell_mv[cell_index] < 2500) {
+      stock_display_cell_mv[cell_index] = 0;
     }
   }
   return;
@@ -2764,20 +2789,16 @@ void refresh_pack_and_cell_voltage_estimates(int param_1,undefined4 param_2)
 void service_pack_measurements_20ms(void)
 
 {
-  int iVar1;
-  undefined4 uVar2;
 
-  iVar1 = elapsed_hal_ticks(*last_pack_measurements_tick_ptr_080141a0);
-  if (0x13 < iVar1) {
-    iVar1 = is_dc_power_mode();
-    if (iVar1 == 0) {
+  const int32_t measurement_elapsed_ms = elapsed_hal_ticks(last_pack_measurement_ms);
+  if (measurement_elapsed_ms >= 20) {
+    if (!is_dc_power_mode()) {
       refresh_pack_and_cell_voltage_estimates(charger_runtime_addr_080141a8,primary_settings_ptr_080141a4);
     }
     else {
       *(undefined2 *)(charger_runtime_addr_080141a8 + 0x4e) = *(undefined2 *)(charger_runtime_addr_080141a8 + 0x30);
     }
-    uVar2 = HAL_GetTick();
-    *last_pack_measurements_tick_ptr_080141a0 = uVar2;
+    last_pack_measurement_ms = HAL_GetTick();
   }
   return;
 }
@@ -2821,10 +2842,9 @@ void accumulate_session_time_and_capacity(byte *param_1,int param_2)
       uVar3 = int32_to_float32((uint)uVar2 % 0xe10);
       *DAT_08014458 = uVar3;
       *(undefined2 *)(param_1 + 0x48) = *(undefined2 *)(param_1 + 0x44);
-      if (((DAT_08014450[2] == '\x04') || (DAT_08014450[2] == '\x05')) && (*DAT_08014460 != '\0')) {
-        *(undefined2 *)(cycle_charge_capacity_mah_addr_08014468 + (*DAT_08014464 - 1) * 2) = *(undefined2 *)(param_1 + 0x44);
-        *(int *)(cycle_charge_time_sec_addr_0801446c + (*DAT_08014464 - 1) * 4) =
-             *(int *)(cycle_charge_time_sec_addr_0801446c + (*DAT_08014464 - 1) * 4) + 1;
+      if (((DAT_08014450[2] == '\x04') || (DAT_08014450[2] == '\x05')) && (*nickel_cycle_recording_phase != '\0')) {
+        stock_nickel_cycle_history->charge_capacity_mah[*nickel_charge_cycle_number - 1] = *(undefined2 *)(param_1 + 0x44);
+        stock_nickel_cycle_history->charge_seconds[*nickel_charge_cycle_number - 1]++;
       }
     }
     else if (param_1[4] == 2) {
@@ -2850,10 +2870,9 @@ void accumulate_session_time_and_capacity(byte *param_1,int param_2)
       uVar3 = int32_to_float32((uint)uVar2 % 0xe10);
       *DAT_08014458 = uVar3;
       *(undefined2 *)(param_1 + 0x48) = *(undefined2 *)(param_1 + 0x46);
-      if (((DAT_08014450[2] == '\x04') || (DAT_08014450[2] == '\x05')) && (*DAT_08014460 != '\0')) {
-        *(undefined2 *)(cycle_discharge_capacity_mah_addr_08014474 + (*DAT_08014470 - 1) * 2) = *(undefined2 *)(param_1 + 0x46);
-        *(int *)(cycle_discharge_time_sec_addr_08014478 + (*DAT_08014470 - 1) * 4) =
-             *(int *)(cycle_discharge_time_sec_addr_08014478 + (*DAT_08014470 - 1) * 4) + 1;
+      if (((DAT_08014450[2] == '\x04') || (DAT_08014450[2] == '\x05')) && (*nickel_cycle_recording_phase != '\0')) {
+        stock_nickel_cycle_history->discharge_capacity_mah[*nickel_discharge_cycle_number - 1] = *(undefined2 *)(param_1 + 0x46);
+        stock_nickel_cycle_history->discharge_seconds[*nickel_discharge_cycle_number - 1]++;
       }
       uVar3 = soft_float32_divide(*DAT_0801447c,DAT_0801445c);
       uVar4 = uint32_to_float32(*DAT_08014480);
@@ -2896,7 +2915,7 @@ uint average_nickel_peak_voltage_samples(void)
   uint uVar2;
 
   uVar1 = 0;
-  for (uVar2 = 0; uVar2 < 0x14; uVar2 = uVar2 + 1 & 0xff) {
+  for (uVar2 = 0; uVar2 < 20; uVar2 = uVar2 + 1 & 0xff) {
     uVar1 = uVar1 + *(ushort *)(DAT_080144e4 + uVar2 * 2);
   }
   return uVar1 / 0x14 & 0xffff;
@@ -2913,7 +2932,7 @@ void service_charger_systick(void)
   undefined4 adc_float;
   uint overvoltage_limit_mv;
 
-  if ((*charger_fault_code_ptr_08017b74 != '\0') || (*input_fault_code_ptr_08017b78 != '\0')) {
+  if ((stock_charger_control->fault_code != CHARGER_FAULT_NONE) || (stock_charger_input_status->fault_code != CHARGER_FAULT_NONE)) {
     stop_charger_output_and_clear_mode();
     clear_session_measurements_on_fault();
   }
@@ -2929,15 +2948,15 @@ void service_charger_systick(void)
     *lvgl_systick_divider_ptr_08017b84 = 0;
   }
   /* ADC2 channel 7 is the fast voltage reading used by this guard. */
-  adc_value = HAL_ADC_GetValue(adc2_handle_ptr_08017b88);
+  adc_value = HAL_ADC_GetValue(stock_adc2_handle);
   adc_count_slot = fast_adc2_count_ptr_08017b8c;
   *fast_adc2_count_ptr_08017b8c = adc_value;
   adc_float = int32_to_float32((uint)*adc_count_slot << 4);
-  soft_float32_multiply(adc_float,*(undefined4 *)(adc_calibration_table_addr_08017b90 + 0x1c));
+  soft_float32_multiply(adc_float,adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
   adc_value = float32_to_uint32();
   *fast_adc2_voltage_mv_ptr_08017b94 = adc_value;
   /* Use 28.5 V normally and 34 V during active DC Power operation. */
-  overvoltage_limit_mv = 0x6f54;
+  overvoltage_limit_mv = 28500;
   if ((*primary_settings_ptr_08017b7c == '\x01') && (*(char *)(charger_runtime_addr_08017b80 + 4) == '\x03')) {
     overvoltage_limit_mv = 34000;
   }
@@ -2946,16 +2965,16 @@ void service_charger_systick(void)
     *overvoltage_sample_count_ptr_08017b98 = *overvoltage_sample_count_ptr_08017b98 + 1;
     /* Trip on the 12th consecutive high reading, or on the first
      * reading more than 1500 mV above the threshold. */
-    if ((previous_overvoltage_count < 0xb) && ((uint)*fast_adc2_voltage_mv_ptr_08017b94 <= overvoltage_limit_mv + 0x5dc)) {
+    if ((previous_overvoltage_count < 11) && ((uint)*fast_adc2_voltage_mv_ptr_08017b94 <= overvoltage_limit_mv + 1500)) {
       return;
     }
     stop_charger_output_and_clear_mode();
-    *charger_fault_code_ptr_08017b74 = '\n';
+    stock_charger_control->fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
     *overvoltage_sample_count_ptr_08017b98 = 0;
-    if (*fault_snapshot_kind_ptr_08017b9c == 0) {
-      *fault_snapshot_kind_ptr_08017b9c = 2;
-      *fault_snapshot_reading_ptr_08017ba0 = *fast_adc2_voltage_mv_ptr_08017b94;
-      *fault_snapshot_limit_ptr_08017ba4 = (short)overvoltage_limit_mv;
+    if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE) {
+      fault_snapshot.kind = FAULT_SNAPSHOT_FAST_OUTPUT_OVERVOLTAGE;
+      fault_snapshot.reading = *fast_adc2_voltage_mv_ptr_08017b94;
+      fault_snapshot.limit = (short)overvoltage_limit_mv;
     }
   }
   else {
@@ -2964,20 +2983,16 @@ void service_charger_systick(void)
   return;
 }
 
-void HAL_TIM_PeriodElapsedCallback(int param_1)
-
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *timer_handle)
 {
-  byte *pbVar1;
-
-  pbVar1 = DAT_080186ec;
-  if ((param_1 == DAT_080186e4) && (*DAT_080186e8 != '\0')) {
-    *DAT_080186ec = *DAT_080186ec + 1;
-    if (9 < *pbVar1) {
-      *pbVar1 = 0;
+  /* The 1 ms service timer steps the balance PWM once every ten callbacks. */
+  if (timer_handle == &board_service_timer && board_application_ready != 0) {
+    balance_timer_tick_count += 1;
+    if (balance_timer_tick_count >= 10) {
+      balance_timer_tick_count = 0;
       service_balance_discharge_pwm();
     }
   }
-  return;
 }
 
 /* 0x08018DDC - Reset battery feedback and seed charge PWM from measured voltage + 200 mV.
@@ -3012,7 +3027,7 @@ void initialize_battery_output_feedback(int charger_runtime,int task_settings)
   *(undefined2 *)(charger_runtime + 0x44) = 0;
   *(undefined2 *)(charger_runtime + 0x46) = 0;
   *(undefined1 *)(charger_runtime + 0x4b) = *(undefined1 *)(charger_runtime + 0x4a);
-  *charge_feedback_phase_ptr_08018e64 = 0;
+  charge_feedback_phase = 0;
   *DAT_08018e68 = (uint)*(ushort *)(task_settings + 0x3a);
   return;
 }
@@ -3023,10 +3038,10 @@ void seed_dc_power_startup_pwm(int param_1,int param_2)
 {
   undefined1 uVar1;
 
-  if (*(short *)(DAT_08018ec0 + 0x1a) == 0) {
+  if (STOCK_SECONDARY_SETTINGS.fields.input_source_status == INPUT_SOURCE_DC_OR_UNDETECTED) {
     *DAT_08018ec4 = (short)((int)(uint)*(ushort *)(param_2 + 0x46) >> 1);
   }
-  else if (*(ushort *)(param_1 + 0x30) < 0x1389) {
+  else if (*(ushort *)(param_1 + 0x30) <= 5000) {
     *DAT_08018ec4 = 5000;
   }
   else {
@@ -3040,23 +3055,18 @@ void seed_dc_power_startup_pwm(int param_1,int param_2)
 }
 
 /* 0x08018F5C - Debounce the internal temperature limit and set fault 8. */
-void check_internal_overtemperature(void)
-
+static void check_internal_overtemperature(volatile charger_input_status_t *input)
 {
-  byte bVar1;
-
-  if (**(ushort **)(DAT_08018f90 + 0x10) < 0x385) {
-    *DAT_08018f94 = 0;
+  if (*input->temperature_tenths < INTERNAL_OVERTEMPERATURE_TENTHS) {
+    overtemperature_sample_count = 0;
   }
   else {
-    bVar1 = *DAT_08018f94;
-    *DAT_08018f94 = bVar1 + 1;
-    if (0x28 < (byte)(bVar1 + 1)) {
-      *DAT_08018f90 = 8;
-      *DAT_08018f94 = 0;
+    ++overtemperature_sample_count;
+    if (overtemperature_sample_count > INTERNAL_OVERTEMPERATURE_SAMPLE_LIMIT) {
+      input->fault_code = CHARGER_FAULT_INTERNAL_OVERTEMPERATURE;
+      overtemperature_sample_count = 0;
     }
   }
-  return;
 }
 
 /* 0x08019CF0 - Advance the lithium charge output from startup through completion. */
@@ -3065,14 +3075,13 @@ void step_lithium_charge_state_machine(void)
 {
   byte charge_state;
   byte *charger_runtime;
-  int result;
-  undefined4 now_ms;
+  int task_step_result;
 
   charge_state = *charger_runtime_ptr_08019de0;
   /* PB5 is already high. Wait more than 400 ms, then seed and start TIM1. */
   if (charge_state == LITHIUM_CHARGE_WAIT_FOR_OUTPUT) {
-    result = elapsed_hal_ticks(*charge_path_enable_tick_ptr_08019df4);
-    if (400 < result) {
+    const int32_t relay_settling_ms = elapsed_hal_ticks(lithium_charge_relay_enabled_ms);
+    if (400 < relay_settling_ms) {
       initialize_battery_output_feedback(charger_runtime_ptr_08019de0,battery_task_settings_ptr_08019de4,1);
       start_output_pwm_channels();
       charger_runtime = charger_runtime_ptr_08019de0;
@@ -3081,7 +3090,7 @@ void step_lithium_charge_state_machine(void)
       charger_runtime[1] = 0;
       /* Start the current request at 200 mA and service this task every 10 ms. */
       *charge_current_request_ma_ptr_08019dfc = 200;
-      *gpiob_bsrr_addr_08019df8 = 0x20;
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
       *battery_task_interval_ms_ptr_08019e00 = 10;
     }
   }
@@ -3092,32 +3101,30 @@ void step_lithium_charge_state_machine(void)
     }
     /* The CC/CV logic updates the request. ADC feedback drives the PWM compares. */
     else if (charge_state == LITHIUM_CHARGE_REGULATE) {
-      result = update_lithium_charge_current_request(charger_runtime_ptr_08019de0,battery_task_settings_ptr_08019de4);
-      if ((result != 0) && (*charger_runtime_ptr_08019de0 = LITHIUM_CHARGE_COMPLETE, *(char *)(secondary_charge_settings_addr_08019de8 + 0xc) != '\0')) {
+      task_step_result = update_lithium_charge_current_request(charger_runtime_ptr_08019de0,battery_task_settings_ptr_08019de4);
+      if ((task_step_result != 0) && (*charger_runtime_ptr_08019de0 = LITHIUM_CHARGE_COMPLETE, STOCK_SECONDARY_SETTINGS.fields.holding_voltage_enabled != 0)) {
         /* Holding Voltage (secondary settings +0x0c) starts with PWM stopped. */
-        *charge_feedback_phase_ptr_08019dec = 1;
+        charge_feedback_phase = 1;
         *holding_voltage_substate_ptr_08019df0 = 0;
         clear_output_pwm_compares();
         stop_output_pwm_channels();
       }
     }
-    else if ((charge_state == LITHIUM_CHARGE_MEASURE_IR) && (result = step_internal_resistance_test(charger_runtime_ptr_08019de0), result != 0)) {
+    else if ((charge_state == LITHIUM_CHARGE_MEASURE_IR) && (task_step_result = step_internal_resistance_test(charger_runtime_ptr_08019de0), task_step_result != 0)) {
       /* The resistance pulse has ended. Record when PB5 is reasserted. */
       *charger_runtime_ptr_08019de0 = LITHIUM_CHARGE_WAIT_FOR_OUTPUT;
-      now_ms = HAL_GetTick();
-      *charge_path_enable_tick_ptr_08019df4 = now_ms;
-      *gpiob_bsrr_addr_08019df8 = 0x20;
+      lithium_charge_relay_enabled_ms = HAL_GetTick();
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     }
   }
   /* Storage can enter here to charge a low pack without an IR pulse. */
   else if (charge_state == LITHIUM_CHARGE_START_WITHOUT_IR) {
     *charger_runtime_ptr_08019de0 = LITHIUM_CHARGE_WAIT_FOR_OUTPUT;
-    now_ms = HAL_GetTick();
-    *charge_path_enable_tick_ptr_08019df4 = now_ms;
-    *gpiob_bsrr_addr_08019df8 = 0x20;
+    lithium_charge_relay_enabled_ms = HAL_GetTick();
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
   }
   else if (charge_state == LITHIUM_CHARGE_COMPLETE) {
-    if (*(char *)(secondary_charge_settings_addr_08019de8 + 0xc) == '\0') {
+    if (STOCK_SECONDARY_SETTINGS.fields.holding_voltage_enabled == 0) {
       /* The outer battery task finalizer stops the power stage in state 0xFE. */
       *charger_runtime_ptr_08019de0 = LITHIUM_CHARGE_FINISH;
     }
@@ -3155,32 +3162,32 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
       (uint)*(ushort *)(charger_runtime + 0x30)) {
     bVar1 = *DAT_0801a230;
     *DAT_0801a230 = *DAT_0801a230 + 1;
-    if (0x95 < bVar1) {
-      *DAT_0801a234 = 0xf;
+    if (bVar1 >= 150) {
+      stock_charger_control->fault_code = 0xf;
     }
   }
   else {
     *DAT_0801a230 = 0;
   }
-  if ((*(ushort *)(task_settings + 0x3e) + 0x46 < (uint)*(ushort *)(charger_runtime + 0x2e)) ||
-     (*(ushort *)(task_settings + 0x3e) + 0x78 < (uint)*(ushort *)(charger_runtime + 0x2c))) {
+  if ((*(ushort *)(task_settings + 0x3e) + 70 < (uint)*(ushort *)(charger_runtime + 0x2e)) ||
+     (*(ushort *)(task_settings + 0x3e) + 120 < (uint)*(ushort *)(charger_runtime + 0x2c))) {
     bVar1 = *DAT_0801a238;
     *DAT_0801a238 = *DAT_0801a238 + 1;
-    if (0x95 < bVar1) {
-      *DAT_0801a234 = 0xf;
+    if (bVar1 >= 150) {
+      stock_charger_control->fault_code = 0xf;
     }
   }
   else {
     *DAT_0801a238 = 0;
   }
-  feedback_phase = *charge_feedback_phase_ptr_0801a23c;
+  feedback_phase = charge_feedback_phase;
   if (feedback_phase == '\0') {
     if (*charger_runtime == -0x56) {
       *DAT_0801a240 = 500;
     }
     else {
       *DAT_0801a240 =
-           (uint)((*charger_power_budget_mw_ptr_0801a244 - *(int *)(charger_runtime + 0x58)) * 1000) /
+           (uint)((charger_power_budget_mw - *(int *)(charger_runtime + 0x58)) * 1000) /
            (uint)*(ushort *)(charger_runtime + 0x30);
     }
     if (*DAT_0801a240 < (uint)*(ushort *)(task_settings + 0x3a)) {
@@ -3207,7 +3214,7 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
         bVar1 = *DAT_0801a250;
         *DAT_0801a250 = *DAT_0801a250 + 1;
         if (10 < bVar1) {
-          *charge_feedback_phase_ptr_0801a23c = '\x01';
+          charge_feedback_phase = '\x01';
         }
       }
       else if (*DAT_0801a250 != 0) {
@@ -3218,7 +3225,7 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
       bVar1 = DAT_0801a250[1];
       DAT_0801a250[1] = DAT_0801a250[1] + 1;
       if (10 < bVar1) {
-        *charge_feedback_phase_ptr_0801a23c = '\x01';
+        charge_feedback_phase = '\x01';
       }
     }
     else if (DAT_0801a250[1] != 0) {
@@ -3226,11 +3233,11 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
     }
     pbVar5 = DAT_0801a25c;
     if (((*charge_pack_voltage_ceiling_mv_ptr_0801a254 < *(ushort *)(charger_runtime + 0x30)) ||
-        (*(short *)(charger_runtime + 0x54) == *DAT_0801a258)) && (*(ushort *)(charger_runtime + 0x34) < 0x32)) {
+        (*(short *)(charger_runtime + 0x54) == (int16_t)*stock_output_pwm_compare_limit)) && (*(ushort *)(charger_runtime + 0x34) < 50)) {
       bVar1 = *DAT_0801a25c;
       *DAT_0801a25c = *DAT_0801a25c + 1;
       if (2 < bVar1) {
-        *charge_feedback_phase_ptr_0801a23c = '\x02';
+        charge_feedback_phase = '\x02';
         *DAT_0801a260 = 0;
         *pbVar5 = 0;
       }
@@ -3252,7 +3259,7 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
       }
       else {
         *DAT_0801a24c = 0;
-        if ((uVar7 + 10 < (uint)uVar3) && (0x96 < *charge_current_request_ma_ptr_0801a248)) {
+        if ((uVar7 + 10 < (uint)uVar3) && (*charge_current_request_ma_ptr_0801a248 > 150)) {
           *charge_current_request_ma_ptr_0801a248 = *charge_current_request_ma_ptr_0801a248 - 0x14;
         }
       }
@@ -3269,7 +3276,7 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
       }
       else {
         *DAT_0801a24c = 0;
-        if ((uVar7 + 5 < (uint)uVar3) && (0x96 < *charge_current_request_ma_ptr_0801a248)) {
+        if ((uVar7 + 5 < (uint)uVar3) && (*charge_current_request_ma_ptr_0801a248 > 150)) {
           *charge_current_request_ma_ptr_0801a248 = *charge_current_request_ma_ptr_0801a248 - 0x14;
         }
       }
@@ -3283,7 +3290,7 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
     }
     else if (*charger_runtime == '\x01') {
       *DAT_0801a240 =
-           (uint)((*charger_power_budget_mw_ptr_0801a244 - *(int *)(charger_runtime + 0x58)) * 1000) /
+           (uint)((charger_power_budget_mw - *(int *)(charger_runtime + 0x58)) * 1000) /
            (uint)*(ushort *)(charger_runtime + 0x30);
       if (*puVar4 < (uint)*(ushort *)(task_settings + 0x3a)) {
         uVar3 = (ushort)*DAT_0801a240;
@@ -3300,16 +3307,16 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
           *DAT_0801a264 = 0;
           feedback_phase = charger_runtime[0x56];
           charger_runtime[0x56] = feedback_phase + 1U;
-          if (0x32 < (byte)(feedback_phase + 1U)) {
+          if ((byte)(feedback_phase + 1U) > 50) {
             charger_runtime[0x56] = '\0';
             return 1;
           }
         }
         else if ((iVar6 == 2) &&
-                (bVar1 = *DAT_0801a264, *DAT_0801a264 = *DAT_0801a264 + 1, 0x32 < bVar1)) {
+                (bVar1 = *DAT_0801a264, *DAT_0801a264 = *DAT_0801a264 + 1, bVar1 > 50)) {
           charger_runtime[0x56] = '\0';
           *pbVar5 = 0;
-          *charge_feedback_phase_ptr_0801a23c = '\x05';
+          charge_feedback_phase = '\x05';
         }
         else if (*(char *)(task_settings + 1) == '\x01') {
           charger_runtime[0x56] = '\0';
@@ -3321,8 +3328,8 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
             *DAT_0801a268 = '\x01';
           }
           if (((charger_runtime[0x4a] == '\x01') &&
-              (0x3b < (uint)(*(int *)(charger_runtime + 0x40) - *DAT_0801a270))) ||
-             ((charger_runtime[0x4a] == '\0' && (0x3b < (uint)(*(int *)(charger_runtime + 0x40) - *DAT_0801a270)))))
+              ((uint)(*(int *)(charger_runtime + 0x40) - *DAT_0801a270) >= 60)) ||
+             ((charger_runtime[0x4a] == '\0' && ((uint)(*(int *)(charger_runtime + 0x40) - *DAT_0801a270) >= 60))))
           {
             *DAT_0801a268 = '\0';
             charger_runtime[0x56] = '\0';
@@ -3347,7 +3354,7 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
       bVar1 = *DAT_0801a274;
       *DAT_0801a274 = *DAT_0801a274 + 1;
       if (2 < bVar1) {
-        *charge_feedback_phase_ptr_0801a23c = '\0';
+        charge_feedback_phase = '\0';
         *charge_current_request_ma_ptr_0801a248 = (ushort)uVar7;
       }
     }
@@ -3356,11 +3363,11 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
     }
     pbVar5 = DAT_0801a25c;
     if (((*charge_pack_voltage_ceiling_mv_ptr_0801a254 < *(ushort *)(charger_runtime + 0x30)) ||
-        (*(short *)(charger_runtime + 0x54) == *DAT_0801a258)) && (*(ushort *)(charger_runtime + 0x34) < 0x32)) {
+        (*(short *)(charger_runtime + 0x54) == (int16_t)*stock_output_pwm_compare_limit)) && (*(ushort *)(charger_runtime + 0x34) < 50)) {
       bVar1 = *DAT_0801a25c;
       *DAT_0801a25c = *DAT_0801a25c + 1;
       if (2 < bVar1) {
-        *DAT_0801a368 = 2;
+        charge_feedback_phase = 2;
         *DAT_0801a36c = 0;
         *pbVar5 = 0;
       }
@@ -3371,16 +3378,16 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
   }
   else if (feedback_phase == '\x02') {
     *DAT_0801a374 = 0x32;
-    if (0x32 < *(ushort *)(DAT_0801a378 + 0x34)) {
-      *DAT_0801a368 = 0;
+    if (*(ushort *)(DAT_0801a378 + 0x34) > 50) {
+      charge_feedback_phase = 0;
     }
     pbVar5 = DAT_0801a36c;
     bVar1 = *DAT_0801a36c;
     *DAT_0801a36c = bVar1 + 1;
-    if (0x32 < (byte)(bVar1 + 1)) {
+    if ((byte)(bVar1 + 1) > 50) {
       *pbVar5 = 0;
       if (*charger_runtime == '\x01') {
-        *DAT_0801a37c = 3;
+        stock_charger_control->fault_code = CHARGER_FAULT_CONNECTION_BREAK;
       }
       else {
         *charger_runtime = -2;
@@ -3395,7 +3402,7 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
     if (iVar6 == 1) {
       feedback_phase = charger_runtime[0x56];
       charger_runtime[0x56] = feedback_phase + 1U;
-      if (0x32 < (byte)(feedback_phase + 1U)) {
+      if ((byte)(feedback_phase + 1U) > 50) {
         *DAT_0801a380 = 0;
         charger_runtime[0x56] = '\0';
         return 1;
@@ -3404,11 +3411,11 @@ undefined4 update_lithium_charge_current_request(char *charger_runtime,int task_
     else if (iVar6 == 0) {
       bVar1 = *DAT_0801a380;
       *DAT_0801a380 = bVar1 + 1;
-      if (0x32 < (byte)(bVar1 + 1)) {
+      if ((byte)(bVar1 + 1) > 50) {
         charger_runtime[0x56] = '\0';
         *pbVar5 = 0;
         *DAT_0801a374 = 0x96;
-        *DAT_0801a368 = 1;
+        charge_feedback_phase = 1;
       }
     }
     else {
@@ -3435,7 +3442,7 @@ undefined4 should_check_charge_termination(int param_1,int param_2)
       return 1;
     }
     if ((*(char *)(param_1 + 0x4a) == '\x01') &&
-       (*(ushort *)(param_2 + 0x3e) + 0x1e < (uint)*(ushort *)(param_1 + 0x2c))) {
+       (*(ushort *)(param_2 + 0x3e) + 30 < (uint)*(ushort *)(param_1 + 0x2c))) {
       return 1;
     }
     if ((*(char *)(param_1 + 0x4a) == '\0') &&
@@ -3446,8 +3453,8 @@ undefined4 should_check_charge_termination(int param_1,int param_2)
     if ((*(char *)(param_2 + 1) == '\x01') && (*(ushort *)(param_1 + 0x34) < 300)) {
       return 1;
     }
-    if (((int)(*(ushort *)(param_1 + 0x30) - 2000) < (int)(uint)*(ushort *)(DAT_0801a414 + 8)) &&
-       ((uint)*(ushort *)(DAT_0801a414 + 8) < *(ushort *)(param_1 + 0x30) + 2000)) {
+    if (((int)(*(ushort *)(param_1 + 0x30) - 2000) < (int)(uint)stock_charger_input_status->input_voltage_mv) &&
+       ((uint)stock_charger_input_status->input_voltage_mv < *(ushort *)(param_1 + 0x30) + 2000)) {
       return 1;
     }
   }
@@ -3459,24 +3466,22 @@ void step_lithium_storage_task(void)
 
 {
   undefined2 uVar1;
-  undefined4 uVar2;
   int iVar3;
   undefined8 uVar4;
   undefined8 uVar5;
 
-  if (*DAT_0801a5d4 == '\0') {
-    *DAT_0801a5d4 = '\x01';
-    uVar2 = HAL_GetTick();
-    *DAT_0801a5d8 = uVar2;
+  if (STOCK_LITHIUM_STORAGE_TIMER_STARTED == '\0') {
+    STOCK_LITHIUM_STORAGE_TIMER_STARTED = '\x01';
+    lithium_storage_started_ms = HAL_GetTick();
   }
   else {
-    iVar3 = elapsed_hal_ticks(*DAT_0801a5d8);
-    if (0xfa < iVar3) {
+    const int32_t storage_settling_ms = elapsed_hal_ticks(lithium_storage_started_ms);
+    if (storage_settling_ms > 250) {
       if (*DAT_0801a5dc == '\0') {
         if (DAT_0801a5dc[0x4a] == '\0') {
-          if (*(ushort *)(DAT_0801a5dc + 0x4e) < 0x1069) {
+          if (*(ushort *)(DAT_0801a5dc + 0x4e) <= 4200) {
             uVar4 = uint32_to_float64(*(undefined2 *)(DAT_0801a5dc + 0x4e));
-            int32_to_float32(0x1068 - (uint)*(ushort *)(DAT_0801a5dc + 0x4e));
+            int32_to_float32(4200 - (uint)*(ushort *)(DAT_0801a5dc + 0x4e));
             uVar5 = float32_to_float64();
             uVar5 = soft_float64_multiply((int)uVar5,(int)((ulonglong)uVar5 >> 0x20),DAT_0801a5f0,
                                  DAT_0801a5f4);
@@ -3487,7 +3492,7 @@ void step_lithium_storage_task(void)
           }
           else {
             uVar4 = uint32_to_float64(*(undefined2 *)(DAT_0801a5dc + 0x4e));
-            int32_to_float32(*(ushort *)(DAT_0801a5dc + 0x4e) - 0x1068);
+            int32_to_float32(*(ushort *)(DAT_0801a5dc + 0x4e) - 4200);
             uVar5 = float32_to_float64();
             uVar5 = soft_float64_multiply((int)uVar5,(int)((ulonglong)uVar5 >> 0x20),DAT_0801a5e4,
                                  DAT_0801a5e8);
@@ -3555,12 +3560,12 @@ void start_lithium_storage_discharge(void)
   *(undefined2 *)(iVar1 + 0x44) = 0;
   *(undefined2 *)(iVar1 + 0x46) = 0;
   *(undefined1 *)(iVar1 + 0x4b) = *(undefined1 *)(iVar1 + 0x4a);
-  *DAT_0801a690 = 0;
+  charge_feedback_phase = 0;
   iVar1 = DAT_0801a684;
   *(undefined1 *)(DAT_0801a684 + 4) = 2;
   *(undefined1 *)(iVar1 + 1) = 0;
   start_output_pwm_channels();
-  *gpiob_bsrr_addr_0801a694 = 0x20;
+  HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
   *DAT_0801a698 = 10;
   return;
 }
@@ -3570,8 +3575,6 @@ void dispatch_lithium_task_mode(void)
 
 {
   char *pcVar1;
-  undefined4 uVar2;
-  int iVar3;
 
   pcVar1 = DAT_0801a874;
   switch(DAT_0801a870[0xb]) {
@@ -3599,13 +3602,12 @@ void dispatch_lithium_task_mode(void)
     break;
   case 6:
     if (*DAT_0801a878 == '\0') {
-      if ((int)((uint)*(ushort *)(DAT_0801a870 + 0x3e) * (uint)(byte)DAT_0801a870[3] + -0x32) <
+      if ((int)((uint)*(ushort *)(DAT_0801a870 + 0x3e) * (uint)(byte)DAT_0801a870[3] + -50) <
           (int)(uint)*(ushort *)(DAT_0801a874 + 0x30)) {
         *DAT_0801a878 = '\x02';
         *(undefined2 *)(DAT_0801a870 + 0x3e) =
              *(undefined2 *)(DAT_0801a870 + (uint)(byte)DAT_0801a870[2] * 4 + 0x4c);
-        uVar2 = HAL_GetTick();
-        *DAT_0801a87c = uVar2;
+        lithium_mode_6_settling_started_ms = HAL_GetTick();
       }
       else {
         pcVar1[0x38] = -0x38;
@@ -3617,8 +3619,7 @@ void dispatch_lithium_task_mode(void)
       if ((*DAT_0801a874 == -0x56) || (*DAT_0801a874 == -2)) {
         disable_pb5_and_clear_output_pwm();
         *DAT_0801a874 = '\0';
-        uVar2 = HAL_GetTick();
-        *DAT_0801a87c = uVar2;
+        lithium_mode_6_settling_started_ms = HAL_GetTick();
         *DAT_0801a878 = '\x02';
       }
       else {
@@ -3626,8 +3627,8 @@ void dispatch_lithium_task_mode(void)
       }
     }
     else if (*DAT_0801a878 == '\x02') {
-      iVar3 = elapsed_hal_ticks(*DAT_0801a87c);
-      if (1000 < iVar3) {
+      const int32_t mode_6_settling_ms = elapsed_hal_ticks(lithium_mode_6_settling_started_ms);
+      if (1000 < mode_6_settling_ms) {
         *DAT_0801a878 = '\x03';
         pcVar1 = DAT_0801a874;
         pcVar1[0x44] = '\0';
@@ -3637,7 +3638,7 @@ void dispatch_lithium_task_mode(void)
         pcVar1[0x48] = '\0';
         pcVar1[0x49] = '\0';
         *DAT_0801a880 = 0;
-        *DAT_0801a884 = 0;
+        stock_charger_control->fault_code = CHARGER_FAULT_NONE;
         DAT_0801a870[1] = DAT_0801a870[3];
         pcVar1 = DAT_0801a874;
         DAT_0801a874[1] = '\0';
@@ -3659,7 +3660,7 @@ void dispatch_lithium_task_mode(void)
         pcVar1 = DAT_0801a874;
         pcVar1[0x44] = '\0';
         pcVar1[0x45] = '\0';
-        *DAT_0801a884 = 0;
+        stock_charger_control->fault_code = CHARGER_FAULT_NONE;
         DAT_0801a870[1] = DAT_0801a870[3];
         pcVar1 = DAT_0801a874;
         DAT_0801a874[1] = '\0';
@@ -3668,15 +3669,14 @@ void dispatch_lithium_task_mode(void)
         pcVar1[0x5a] = '\0';
         pcVar1[0x5b] = '\0';
         *pcVar1 = '\0';
-        uVar2 = HAL_GetTick();
-        *DAT_0801a87c = uVar2;
+        lithium_mode_6_settling_started_ms = HAL_GetTick();
         *DAT_0801a878 = '\x04';
         *DAT_0801a870 = 1;
       }
     }
     else if (*DAT_0801a878 == '\x04') {
-      iVar3 = elapsed_hal_ticks(*DAT_0801a87c);
-      if (1000 < iVar3) {
+      const int32_t mode_6_settling_ms = elapsed_hal_ticks(lithium_mode_6_settling_started_ms);
+      if (1000 < mode_6_settling_ms) {
         *DAT_0801a878 = '\x05';
         pcVar1 = DAT_0801a874;
         pcVar1[0x38] = -0x38;
@@ -3702,19 +3702,17 @@ void step_nickel_charge_and_repeak(void)
   byte bVar1;
   byte *pbVar2;
   int iVar3;
-  undefined4 uVar4;
 
   bool bVar5;
 
   bVar1 = *DAT_0801d8f4;
   if (bVar1 == 5) {
-    *DAT_0801d8f8 = '\0';
+    *nickel_cycle_recording_phase = '\0';
     iVar3 = step_internal_resistance_test(DAT_0801d8f4);
     if (iVar3 != 0) {
       *DAT_0801d8f4 = 6;
-      uVar4 = HAL_GetTick();
-      *DAT_0801d90c = uVar4;
-      *gpiob_bsrr_addr_0801d904 = 0x20;
+      nickel_repeak_relay_enabled_ms = HAL_GetTick();
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     }
     goto code_r0x0801d8f2;
   }
@@ -3725,10 +3723,10 @@ void step_nickel_charge_and_repeak(void)
       goto code_r0x0801d8f2;
     }
     if (bVar1 == 1) {
-      if ((*DAT_0801d8f8 != '\x01') && (*DAT_0801d8fc < 6)) {
-        *DAT_0801d8fc = *DAT_0801d8fc + 1;
+      if ((*nickel_cycle_recording_phase != '\x01') && (*nickel_charge_cycle_number < 6)) {
+        *nickel_charge_cycle_number = *nickel_charge_cycle_number + 1;
       }
-      *DAT_0801d8f8 = '\x01';
+      *nickel_cycle_recording_phase = '\x01';
       iVar3 = update_nickel_charge_current_and_detect_peak(DAT_0801d8f4,DAT_0801d900);
       pbVar2 = DAT_0801d8f4;
       if (iVar3 != 0) {
@@ -3739,7 +3737,7 @@ void step_nickel_charge_and_repeak(void)
           pbVar2[0x93] = 0;
           set_buzzer_tone(0xa8c,100,1);
           clear_output_pwm_compares();
-          *gpiob_bsrr_addr_0801d904 = 0x20;
+          HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
         }
         else {
           *DAT_0801d8f4 = 0xaa;
@@ -3751,15 +3749,15 @@ void step_nickel_charge_and_repeak(void)
   }
   else {
     if (bVar1 == 6) {
-      *DAT_0801d8f8 = '\0';
-      iVar3 = elapsed_hal_ticks(*DAT_0801d90c);
-      if (400 < iVar3) {
+      *nickel_cycle_recording_phase = '\0';
+      const int32_t relay_settling_ms = elapsed_hal_ticks(nickel_repeak_relay_enabled_ms);
+      if (400 < relay_settling_ms) {
         start_nickel_charge_output(1);
       }
       goto code_r0x0801d8f2;
     }
     if (bVar1 == 0xaa) {
-      if (*(byte *)(DAT_0801d910 + 0xb) < 0x32) {
+      if (STOCK_SECONDARY_SETTINGS.fields.trickle_charge_current_ma < 50) {
         *DAT_0801d8f4 = 0xfe;
       }
       else {
@@ -3777,9 +3775,9 @@ void step_nickel_charge_and_repeak(void)
     }
   }
   if (bVar5) {
-    *DAT_0801d8f8 = '\0';
-    if (*charger_second_pending_ptr_0801d908 != '\0') {
-      *charger_second_pending_ptr_0801d908 = '\0';
+    *nickel_cycle_recording_phase = '\0';
+    if (charger_second_pending != '\0') {
+      charger_second_pending = '\0';
       *(short *)(DAT_0801d8f4 + 0x92) = *(short *)(DAT_0801d8f4 + 0x92) + 1;
     }
     if (*(ushort *)(DAT_0801d8f4 + 0x92) < (ushort)((ushort)(byte)DAT_0801d900[0x19] * 0x3c)) {
@@ -3810,9 +3808,9 @@ undefined4 update_nickel_charge_current_and_detect_peak(int param_1,int param_2)
   uint uVar8;
 
   *DAT_0801db40 =
-       (uint)((*charger_power_budget_mw_ptr_0801db3c - *(int *)(param_1 + 0x58)) * 1000) / (uint)*(ushort *)(param_1 + 0x30)
+       (uint)((charger_power_budget_mw - *(int *)(param_1 + 0x58)) * 1000) / (uint)*(ushort *)(param_1 + 0x30)
   ;
-  cVar2 = *DAT_0801db44;
+  cVar2 = charge_feedback_phase;
   if (cVar2 == '\0') {
     if (*DAT_0801db40 < 200) {
       uVar8 = (uint)(ushort)*DAT_0801db40;
@@ -3828,16 +3826,16 @@ undefined4 update_nickel_charge_current_and_detect_peak(int param_1,int param_2)
     }
     if ((5 < *(ushort *)(param_1 + 0x92)) &&
        (iVar7 = detect_low_current_voltage_rise(param_1,DAT_0801db4c), iVar7 == 1)) {
-      *DAT_0801db44 = '\x02';
+      charge_feedback_phase = '\x02';
     }
-    if (*charger_second_pending_ptr_0801db50 != '\0') {
-      *charger_second_pending_ptr_0801db50 = '\0';
+    if (charger_second_pending != '\0') {
+      charger_second_pending = '\0';
       *(short *)(param_1 + 0x92) = *(short *)(param_1 + 0x92) + 1;
     }
-    if (0x3b < *(ushort *)(param_1 + 0x92)) {
+    if (*(ushort *)(param_1 + 0x92) >= 60) {
       *(undefined2 *)(param_1 + 0x92) = 0;
-      *(char *)(param_1 + 0x8c) = (char)(*(ushort *)(param_1 + 0x30) / 0x5dc) + '\x01';
-      *DAT_0801db44 = '\x01';
+      *(char *)(param_1 + 0x8c) = (char)(*(ushort *)(param_1 + 0x30) / 1500) + '\x01';
+      charge_feedback_phase = '\x01';
       *DAT_0801db54 = 0;
       *(short *)(param_1 + 0x88) = *(short *)(param_1 + 0x88) + 1;
       *DAT_0801db58 = 0;
@@ -3868,29 +3866,29 @@ undefined4 update_nickel_charge_current_and_detect_peak(int param_1,int param_2)
     }
     iVar7 = detect_low_current_voltage_rise(param_1,DAT_0801db4c);
     if (iVar7 == 1) {
-      *DAT_0801db44 = '\x02';
+      charge_feedback_phase = '\x02';
     }
-    if ((uint)*(byte *)(param_1 + 0x8c) * 0x708 < (uint)*(ushort *)(param_1 + 0x30)) {
+    if ((uint)*(byte *)(param_1 + 0x8c) * 1800 < (uint)*(ushort *)(param_1 + 0x30)) {
       bVar3 = *DAT_0801db58;
       *DAT_0801db58 = bVar3 + 1;
-      if ((byte)(bVar3 + 1) < 0x65) {
+      if ((byte)(bVar3 + 1) <= 100) {
         if (*DAT_0801db58 != 0) {
           *DAT_0801db58 = *DAT_0801db58 - 1;
         }
       }
       else {
-        *DAT_0801db44 = '\0';
+        charge_feedback_phase = '\0';
         *DAT_0801db4c = 0;
       }
     }
-    if (*charger_second_pending_ptr_0801db50 != '\0') {
-      *charger_second_pending_ptr_0801db50 = '\0';
+    if (charger_second_pending != '\0') {
+      charger_second_pending = '\0';
       pbVar5 = DAT_0801db54;
       uVar4 = *(undefined2 *)(param_1 + 0x30);
       bVar3 = *DAT_0801db54;
       *DAT_0801db54 = *DAT_0801db54 + 1;
       *(undefined2 *)(param_1 + 0x5c + (uint)bVar3 * 2) = uVar4;
-      if (0x13 < *pbVar5) {
+      if (*pbVar5 >= 20) {
         *pbVar5 = 0;
         uVar6 = average_nickel_peak_voltage_samples();
         puVar1 = (ushort *)(param_1 + 0x84);
@@ -3904,14 +3902,15 @@ undefined4 update_nickel_charge_current_and_detect_peak(int param_1,int param_2)
         }
       }
     }
-    if (*(ushort *)(param_2 + 0x1c) <= *(ushort *)(DAT_0801db60 + 0xe)) {
+    if (((const primary_settings_record_t *)(uintptr_t)param_2)->fields.temperature_cutoff_c <=
+        stock_charger_control->unknown_0e) {
       return 1;
     }
   }
   else if (cVar2 == '\x02') {
     iVar7 = service_charge_current_recovery_probe(param_1);
     if (iVar7 == 1) {
-      *DAT_0801db44 = '\x01';
+      charge_feedback_phase = '\x01';
     }
     *DAT_0801db4c = 0;
   }
@@ -3930,11 +3929,11 @@ void start_nickel_charge_output(int param_1)
   *puVar1 = 1;
   puVar1[1] = 0;
   *DAT_0801dbc4 = 200;
-  *gpiob_bsrr_addr_0801dbc8 = 0x20;
+  HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
   puVar1 = DAT_0801dbc0;
   *(undefined2 *)(DAT_0801dbc0 + 0x84) = *(undefined2 *)(DAT_0801dbc0 + 0x30);
   puVar2 = DAT_0801dbc0;
-  DAT_0801dbc0[0x8c] = (char)(*(ushort *)(puVar1 + 0x84) / 0x5dc) + '\x01';
+  DAT_0801dbc0[0x8c] = (char)(*(ushort *)(puVar1 + 0x84) / 1500) + '\x01';
   if (param_1 == 1) {
     puVar2[0x90] = 0;
   }
@@ -3948,21 +3947,20 @@ void step_nickel_charge_discharge_cycle(undefined1 param_1)
   byte bVar1;
   byte *pbVar2;
   byte *pbVar3;
-  undefined4 uVar4;
   int iVar5;
   bool bVar6;
 
   bVar1 = *DAT_0801ddfc;
   if (bVar1 == 4) {
 LAB_0801dd36:
-    *DAT_0801de0c = '\0';
+    *nickel_cycle_recording_phase = '\0';
     clear_output_pwm_compares();
     if ((byte)DAT_0801de00[0x14] <= DAT_0801ddfc[0x90]) {
       *DAT_0801ddfc = 0xaa;
       return;
     }
-    if (*charger_second_pending_ptr_0801de18 != '\0') {
-      *charger_second_pending_ptr_0801de18 = '\0';
+    if (charger_second_pending != '\0') {
+      charger_second_pending = '\0';
       *(short *)(DAT_0801ddfc + 0x92) = *(short *)(DAT_0801ddfc + 0x92) + 1;
     }
     if (*(ushort *)(DAT_0801ddfc + 0x92) < (ushort)((ushort)(byte)DAT_0801de00[0x19] * 0x3c)) {
@@ -3977,7 +3975,7 @@ LAB_0801dd36:
       pbVar2[4] = 2;
     }
     else {
-      *(undefined2 *)(DAT_0801de00 + 0x3e) = 0x708;
+      *(undefined2 *)(DAT_0801de00 + 0x3e) = 1800;
       start_nickel_charge_output(0);
     }
     *DAT_0801de00 = 1;
@@ -3989,13 +3987,12 @@ LAB_0801dd36:
       pbVar2 = DAT_0801ddfc;
       *(undefined2 *)(DAT_0801ddfc + 0x84) = *(undefined2 *)(DAT_0801ddfc + 0x30);
       pbVar3 = DAT_0801ddfc;
-      DAT_0801ddfc[0x8c] = (char)(*(ushort *)(pbVar2 + 0x84) / 0x5dc) + 1;
+      DAT_0801ddfc[0x8c] = (char)(*(ushort *)(pbVar2 + 0x84) / 1500) + 1;
       pbVar3[0x90] = 0;
       if (DAT_0801de00[0x15] == '\0') {
         *pbVar3 = 6;
-        uVar4 = HAL_GetTick();
-        *DAT_0801de04 = uVar4;
-        *gpiob_bsrr_addr_0801de08 = 0x20;
+        nickel_cycle_relay_enabled_ms = HAL_GetTick();
+        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
       }
       else {
         *(undefined2 *)(DAT_0801de00 + 0x3e) =
@@ -4005,15 +4002,15 @@ LAB_0801dd36:
         *DAT_0801ddfc = 3;
         pbVar2[4] = 2;
       }
-      *DAT_0801de0c = '\0';
+      *nickel_cycle_recording_phase = '\0';
       return;
     }
     if (bVar1 == 1) {
-      if ((*DAT_0801de0c != '\x01') && (*DAT_0801de10 < 6)) {
-        *DAT_0801de10 = *DAT_0801de10 + 1;
+      if ((*nickel_cycle_recording_phase != '\x01') && (*nickel_charge_cycle_number < 6)) {
+        *nickel_charge_cycle_number = *nickel_charge_cycle_number + 1;
       }
-      *DAT_0801de0c = '\x01';
-      *(undefined2 *)(DAT_0801de00 + 0x3e) = 0x708;
+      *nickel_cycle_recording_phase = '\x01';
+      *(undefined2 *)(DAT_0801de00 + 0x3e) = 1800;
       iVar5 = update_nickel_charge_current_and_detect_peak(DAT_0801ddfc);
       pbVar2 = DAT_0801ddfc;
       if (iVar5 == 0) {
@@ -4027,7 +4024,7 @@ LAB_0801dd36:
       pbVar2[0x92] = 0;
       pbVar2[0x93] = 0;
       set_buzzer_tone(0xa8c,100,1);
-      *gpiob_bsrr_addr_0801de08 = 0x20;
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
       return;
     }
     if (bVar1 == 2) goto LAB_0801dd36;
@@ -4035,9 +4032,9 @@ LAB_0801dd36:
   }
   else {
     if (bVar1 == 6) {
-      *DAT_0801de0c = '\0';
-      iVar5 = elapsed_hal_ticks(*DAT_0801de04);
-      if (iVar5 < 0x191) {
+      *nickel_cycle_recording_phase = '\0';
+      const int32_t relay_settling_ms = elapsed_hal_ticks(nickel_cycle_relay_enabled_ms);
+      if (relay_settling_ms <= 400) {
         return;
       }
       start_nickel_charge_output(1);
@@ -4051,10 +4048,10 @@ LAB_0801dd36:
     if (bVar1 == 0xfe) goto LAB_0801ddec;
   }
   if (bVar6) {
-    if ((*DAT_0801de0c != '\x02') && (*DAT_0801de14 < 6)) {
-      *DAT_0801de14 = *DAT_0801de14 + 1;
+    if ((*nickel_cycle_recording_phase != '\x02') && (*nickel_discharge_cycle_number < 6)) {
+      *nickel_discharge_cycle_number = *nickel_discharge_cycle_number + 1;
     }
-    *DAT_0801de0c = '\x02';
+    *nickel_cycle_recording_phase = '\x02';
     iVar5 = update_discharge_current_request(DAT_0801ddfc,DAT_0801de00);
     pbVar2 = DAT_0801ddfc;
     if (iVar5 == 0) {
@@ -4068,7 +4065,7 @@ LAB_0801dd36:
     pbVar2[0x92] = 0;
     pbVar2[0x93] = 0;
     set_buzzer_tone(0xa8c,100,1);
-    *gpiob_bsrr_addr_0801de08 = 0x20;
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     return;
   }
 LAB_0801ddec:
@@ -4086,7 +4083,7 @@ void service_nickel_postcharge_current(int param_1)
   puVar1 = DAT_0801df30;
   if (*DAT_0801df28 == '\0') {
     *DAT_0801df30 =
-         (uint)((*charger_power_budget_mw_ptr_0801df2c - *(int *)(param_1 + 0x58)) * 1000) /
+         (uint)((charger_power_budget_mw - *(int *)(param_1 + 0x58)) * 1000) /
          (uint)*(ushort *)(param_1 + 0x30);
     if (*puVar1 < 200) {
       uVar3 = (uint)(ushort)*puVar1;
@@ -4108,7 +4105,7 @@ void service_nickel_postcharge_current(int param_1)
   else if (*DAT_0801df28 == '\x02') {
     iVar2 = service_charge_current_recovery_probe(param_1);
     if (iVar2 == 1) {
-      *DAT_0801df3c = 0;
+      charge_feedback_phase = 0;
     }
     *DAT_0801df38 = 0;
   }
@@ -4135,10 +4132,10 @@ void dispatch_nickel_task_mode(void)
     step_nickel_charge_discharge_cycle(1);
     break;
   case NICKEL_TASK_DISCHARGE:
-    if ((*DAT_0801dfa8 != '\x02') && (*DAT_0801dfac < 6)) {
-      *DAT_0801dfac = *DAT_0801dfac + 1;
+    if ((*nickel_cycle_recording_phase != '\x02') && (*nickel_discharge_cycle_number < 6)) {
+      *nickel_discharge_cycle_number = *nickel_discharge_cycle_number + 1;
     }
-    *DAT_0801dfa8 = '\x02';
+    *nickel_cycle_recording_phase = '\x02';
     step_battery_discharge_task();
   }
   return;
@@ -4151,16 +4148,14 @@ void step_lead_acid_charge_state_machine(void)
   byte bVar1;
   byte *pbVar2;
   int iVar3;
-  undefined4 uVar4;
 
   bVar1 = *charger_runtime_ptr_08020700;
   if (bVar1 == 5) {
     iVar3 = step_internal_resistance_test(charger_runtime_ptr_08020700);
     if (iVar3 != 0) {
       *charger_runtime_ptr_08020700 = 6;
-      uVar4 = HAL_GetTick();
-      *lead_acid_post_ir_start_tick_ptr_08020708 = uVar4; /* Begin the post-test settling interval. */
-      *gpiob_bsrr_addr_0802070c = 0x20; /* Assert PB5 (B6NEO_OUTPUT_ENABLE_PIN). */
+      lead_acid_relay_enabled_ms = HAL_GetTick(); /* Begin the post-test settling interval. */
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     }
   }
   else if (bVar1 < 6) {
@@ -4173,15 +4168,15 @@ void step_lead_acid_charge_state_machine(void)
     }
   }
   else if (bVar1 == 6) {
-    iVar3 = elapsed_hal_ticks(*lead_acid_post_ir_start_tick_ptr_08020708);
-    if (400 < iVar3) { /* Start regulation once more than 400 ms have elapsed. */
+    const int32_t relay_settling_ms = elapsed_hal_ticks(lead_acid_relay_enabled_ms);
+    if (400 < relay_settling_ms) { /* Start regulation once more than 400 ms have elapsed. */
       initialize_battery_output_feedback(charger_runtime_ptr_08020700,battery_task_settings_ptr_08020704,1);
       pbVar2 = charger_runtime_ptr_08020700;
       charger_runtime_ptr_08020700[4] = 1;
       *pbVar2 = 1;
       pbVar2[1] = 0;
       *charge_current_request_ma_ptr_08020710 = 200;
-      *gpiob_bsrr_addr_0802070c = 0x20;
+      HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
       *battery_task_interval_ms_ptr_08020714 = 10;
     }
   }
@@ -4209,21 +4204,21 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
       (uint)*(ushort *)(param_1 + 0x30)) {
     bVar1 = *DAT_08020a10;
     *DAT_08020a10 = *DAT_08020a10 + 1;
-    if (99 < bVar1) {
-      *DAT_08020a14 = 0xf;
+    if (bVar1 >= 100) {
+      stock_charger_control->fault_code = 0xf;
     }
   }
   else {
     *DAT_08020a10 = 0;
   }
-  cVar2 = *DAT_08020a18;
+  cVar2 = charge_feedback_phase;
   if (cVar2 == '\0') {
     if (*param_1 == -0x56) {
       *DAT_08020a1c = 1000;
     }
     else {
       *DAT_08020a1c =
-           (uint)((*charger_power_budget_mw_ptr_08020a20 - *(int *)(param_1 + 0x58)) * 1000) /
+           (uint)((charger_power_budget_mw - *(int *)(param_1 + 0x58)) * 1000) /
            (uint)*(ushort *)(param_1 + 0x30);
     }
     if (*DAT_08020a1c < (uint)*(ushort *)(param_2 + 0x3a)) {
@@ -4237,7 +4232,7 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
     if ((uVar3 < uVar8) && (*charge_current_request_ma_ptr_08020a24 < uVar8)) {
       bVar1 = *DAT_08020a28;
       *DAT_08020a28 = *DAT_08020a28 + 1;
-      if (0x1e < bVar1) {
+      if (bVar1 > 30) {
         *charge_current_request_ma_ptr_08020a24 = *charge_current_request_ma_ptr_08020a24 + 1;
       }
     }
@@ -4247,23 +4242,23 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
         *charge_current_request_ma_ptr_08020a24 = *charge_current_request_ma_ptr_08020a24 - 0x14;
       }
     }
-    if (*DAT_08020a2c + 0x14 < (uint)*(ushort *)(param_1 + 0x30)) {
+    if (*DAT_08020a2c + 20 < (uint)*(ushort *)(param_1 + 0x30)) {
       bVar1 = *DAT_08020a30;
       *DAT_08020a30 = *DAT_08020a30 + 1;
       if (5 < bVar1) {
-        *DAT_08020a18 = '\x01';
+        charge_feedback_phase = '\x01';
       }
     }
     else if (*DAT_08020a30 != 0) {
       *DAT_08020a30 = *DAT_08020a30 - 1;
     }
     pbVar6 = DAT_08020a34;
-    if ((*DAT_08020a2c + 0x32 < (uint)*(ushort *)(param_1 + 0x30)) &&
-       (*(ushort *)(param_1 + 0x34) < 0x32)) {
+    if ((*DAT_08020a2c + 50 < (uint)*(ushort *)(param_1 + 0x30)) &&
+       (*(ushort *)(param_1 + 0x34) < 50)) {
       bVar1 = *DAT_08020a34;
       *DAT_08020a34 = *DAT_08020a34 + 1;
       if (2 < bVar1) {
-        *DAT_08020a18 = '\x02';
+        charge_feedback_phase = '\x02';
         *pbVar6 = 0;
       }
     }
@@ -4277,13 +4272,13 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
     if (((uint)uVar4 < (uint)uVar3) && (*charge_current_request_ma_ptr_08020a24 < *(ushort *)(param_2 + 0x3a))) {
       bVar1 = *DAT_08020a28;
       *DAT_08020a28 = *DAT_08020a28 + 1;
-      if (0x14 < bVar1) {
+      if (bVar1 > 20) {
         *charge_current_request_ma_ptr_08020a24 = *charge_current_request_ma_ptr_08020a24 + 1;
       }
     }
     else {
       *DAT_08020a28 = 0;
-      if ((uVar3 + 10 < (uint)uVar4) && (0x96 < *charge_current_request_ma_ptr_08020a24)) {
+      if ((uVar3 + 10 < (uint)uVar4) && (*charge_current_request_ma_ptr_08020a24 > 150)) {
         *charge_current_request_ma_ptr_08020a24 = *charge_current_request_ma_ptr_08020a24 - 0x14;
       }
     }
@@ -4299,7 +4294,7 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
         else {
           cVar2 = param_1[0x56];
           param_1[0x56] = cVar2 + 1U;
-          if (0x32 < (byte)(cVar2 + 1U)) {
+          if ((byte)(cVar2 + 1U) > 50) {
             param_1[0x56] = '\0';
             return 1;
           }
@@ -4308,7 +4303,7 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
           *DAT_08020a40 = *(int *)(DAT_08020a3c + 0x40);
           *DAT_08020a38 = '\x01';
         }
-        if (0xb3 < (uint)(*(int *)(param_1 + 0x40) - *DAT_08020a40)) {
+        if ((uint)(*(int *)(param_1 + 0x40) - *DAT_08020a40) >= 180) {
           *DAT_08020a38 = '\0';
           param_1[0x56] = '\0';
           return 1;
@@ -4323,7 +4318,7 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
     }
     puVar5 = DAT_08020a1c;
     *DAT_08020a1c =
-         (uint)((*charger_power_budget_mw_ptr_08020a20 - *(int *)(param_1 + 0x58)) * 1000) /
+         (uint)((charger_power_budget_mw - *(int *)(param_1 + 0x58)) * 1000) /
          (uint)*(ushort *)(param_1 + 0x30);
     if (*puVar5 < (uint)*(ushort *)(param_2 + 0x3a)) {
       uVar3 = (ushort)*DAT_08020a1c;
@@ -4335,7 +4330,7 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
       bVar1 = *DAT_08020a44;
       *DAT_08020a44 = *DAT_08020a44 + 1;
       if (2 < bVar1) {
-        *DAT_08020a18 = '\0';
+        charge_feedback_phase = '\0';
         *charge_current_request_ma_ptr_08020a24 = uVar3;
       }
     }
@@ -4344,11 +4339,11 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
     }
     pbVar6 = DAT_08020a34;
     if (((*DAT_08020a2c < *(ushort *)(param_1 + 0x30)) ||
-        (*(short *)(param_1 + 0x54) == *DAT_08020a48)) && (*(ushort *)(param_1 + 0x34) < 0x32)) {
+        (*(short *)(param_1 + 0x54) == (int16_t)*stock_output_pwm_compare_limit)) && (*(ushort *)(param_1 + 0x34) < 50)) {
       bVar1 = *DAT_08020a34;
       *DAT_08020a34 = *DAT_08020a34 + 1;
       if (10 < bVar1) {
-        *DAT_08020a18 = '\x02';
+        charge_feedback_phase = '\x02';
         *pbVar6 = 0;
       }
     }
@@ -4357,7 +4352,7 @@ undefined4 service_lead_acid_charge_regulation(char *param_1,int param_2)
     }
   }
   else if ((cVar2 == '\x02') && (iVar7 = service_charge_current_recovery_probe(param_1), iVar7 == 1)) {
-    *DAT_08020a18 = '\0';
+    charge_feedback_phase = '\0';
   }
   return 0;
 }
@@ -4386,39 +4381,34 @@ void dispatch_lead_acid_task_mode(void)
 }
 
 void clamp_dc_power_settings_to_input_budget(void)
-
 {
-  int iVar1;
-  uint *puVar2;
-
-  if (*charger_power_budget_mw_ptr_08020d0c < 30000) {
-    *DAT_08020d10 = (*charger_power_budget_mw_ptr_08020d0c / 100) * 100;
+  primary_settings_record_t *const settings = &STOCK_PRIMARY_SETTINGS;
+  if (charger_power_budget_mw < 30000) {
+    STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV = charger_power_budget_mw / 100 * 100;
   }
   else {
-    *DAT_08020d10 = 27000;
+    STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV = 27000;
   }
-  if (*DAT_08020d10 < (uint)*(ushort *)(DAT_08020d14 + 0x46)) {
-    *(short *)(DAT_08020d14 + 0x46) = (short)*DAT_08020d10;
+
+  if (settings->fields.dc_output_voltage_mv > STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV) {
+    settings->fields.dc_output_voltage_mv = (uint16_t)STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV;
   }
-  if (*(ushort *)(DAT_08020d14 + 0x46) < 5000) {
-    *(undefined2 *)(DAT_08020d14 + 0x46) = 5000;
+  if (settings->fields.dc_output_voltage_mv < 5000) {
+    settings->fields.dc_output_voltage_mv = 5000;
   }
-  puVar2 = DAT_08020d18;
-  *DAT_08020d18 =
-       (int)(((ulonglong)(*charger_power_budget_mw_ptr_08020d0c * 1000) / (ulonglong)*(ushort *)(DAT_08020d14 + 0x46)) / 100
-            ) * 100 - 100;
-  if (*puVar2 < 1000) {
-    *puVar2 = 1000;
+
+  STOCK_DC_OUTPUT_CURRENT_LIMIT_MA =
+      (int)((((uint64_t)(charger_power_budget_mw * 1000) / settings->fields.dc_output_voltage_mv) / 100) * 100) - 100;
+  if (STOCK_DC_OUTPUT_CURRENT_LIMIT_MA < 1000) {
+    STOCK_DC_OUTPUT_CURRENT_LIMIT_MA = 1000;
   }
-  if (10000 < *DAT_08020d18) {
-    *DAT_08020d18 = 10000;
+  if (STOCK_DC_OUTPUT_CURRENT_LIMIT_MA > 10000) {
+    STOCK_DC_OUTPUT_CURRENT_LIMIT_MA = 10000;
   }
-  iVar1 = DAT_08020d14;
-  if (*DAT_08020d18 < (uint)*(ushort *)(DAT_08020d14 + 0x78)) {
-    *(short *)(DAT_08020d14 + 0x3a) = (short)*DAT_08020d18;
-    *(undefined2 *)(iVar1 + 0x78) = *(undefined2 *)(iVar1 + 0x3a);
+  if (settings->fields.dc_output_current_ma > STOCK_DC_OUTPUT_CURRENT_LIMIT_MA) {
+    settings->fields.task_charge_current_ma = (uint16_t)STOCK_DC_OUTPUT_CURRENT_LIMIT_MA;
+    settings->fields.dc_output_current_ma = settings->fields.task_charge_current_ma;
   }
-  return;
 }
 
 void load_battery_task_voltage_target(int param_1,int param_2,int param_3,int param_4)
@@ -4426,12 +4416,12 @@ void load_battery_task_voltage_target(int param_1,int param_2,int param_3,int pa
 {
   char cVar1;
   int iVar2;
-  undefined2 *puVar3;
+  uint16_t *target_mv;
   uint uVar4;
 
   uVar4 = (uint)*(byte *)(param_1 + 2);
   cVar1 = *(char *)(param_1 + 0xb);
-  puVar3 = (undefined2 *)(param_1 + 0x3e);
+  target_mv = (uint16_t *)(param_1 + 0x3e);
   iVar2 = is_battery_discharge_task_selected();
   if (param_4 == 1) {
     iVar2 = param_3;
@@ -4439,173 +4429,153 @@ void load_battery_task_voltage_target(int param_1,int param_2,int param_3,int pa
   switch(uVar4) {
   case 0:
     if (cVar1 == '\x02') {
-      *puVar3 = *(undefined2 *)(DAT_08023c40 + 0x7e + (uint)*(byte *)(DAT_08023c40 + 2) * 2);
+      *target_mv = *(undefined2 *)(DAT_08023c40 + 0x7e + (uint)*(byte *)(DAT_08023c40 + 2) * 2);
     }
     else if (cVar1 == '\x03') {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     else {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     if ((param_4 == 1) && (param_2 == 1)) {
       if (iVar2 == 1) {
-        *puVar3 = 0xce4;
+        *target_mv = 3300;
       }
       else {
-        *puVar3 = 0x1068;
+        *target_mv = 4200;
       }
     }
     break;
   case 1:
     if (cVar1 == '\x02') {
-      *puVar3 = *(undefined2 *)(DAT_08023c40 + 0x7e + (uint)*(byte *)(DAT_08023c40 + 2) * 2);
+      *target_mv = *(undefined2 *)(DAT_08023c40 + 0x7e + (uint)*(byte *)(DAT_08023c40 + 2) * 2);
     }
     else if (cVar1 == '\x03') {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     else {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     if ((param_4 == 1) && (param_2 == 1)) {
       if (iVar2 == 1) {
-        *puVar3 = 0xc80;
+        *target_mv = 3200;
       }
       else {
-        *puVar3 = 0x1004;
+        *target_mv = 4100;
       }
     }
     break;
   case 2:
     if (cVar1 == '\x02') {
-      *puVar3 = *(undefined2 *)(DAT_08023c40 + 0x7e + (uint)*(byte *)(DAT_08023c40 + 2) * 2);
+      *target_mv = *(undefined2 *)(DAT_08023c40 + 0x7e + (uint)*(byte *)(DAT_08023c40 + 2) * 2);
     }
     else if (cVar1 == '\x03') {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     else {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     if ((param_4 == 1) && (param_2 == 1)) {
       if (iVar2 == 1) {
-        *puVar3 = 0xb54;
+        *target_mv = 2900;
       }
       else {
-        *puVar3 = 0xe42;
+        *target_mv = 3650;
       }
     }
     break;
   case 3:
     if (cVar1 == '\x02') {
-      *puVar3 = *(undefined2 *)(DAT_08023c40 + 0x7e + (uint)*(byte *)(DAT_08023c40 + 2) * 2);
+      *target_mv = *(undefined2 *)(DAT_08023c40 + 0x7e + (uint)*(byte *)(DAT_08023c40 + 2) * 2);
     }
     else if (cVar1 == '\x03') {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     else {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     if ((param_4 == 1) && (param_2 == 1)) {
       if (iVar2 == 1) {
-        *puVar3 = 0xd48;
+        *target_mv = 3400;
       }
       else {
-        *puVar3 = 0x10fe;
+        *target_mv = 4350;
       }
     }
     break;
   case 4:
   case 5:
     if (cVar1 == '\x04') {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     else {
-      *puVar3 = 0x708;
+      *target_mv = 1800;
     }
     *(undefined1 *)(param_1 + 0x18) = 5;
     break;
   case 6:
     if (cVar1 == '\0') {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     else if (cVar1 == '\x03') {
-      *puVar3 = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
+      *target_mv = *(undefined2 *)(param_1 + 0x4a + uVar4 * 4 + iVar2 * 2);
     }
     else {
-      *puVar3 = 0x992;
+      *target_mv = 2450;
     }
   }
   return;
 }
 
 /* Nickel chemistry with a charge/discharge cycle task mode (2 or 3). */
-undefined4 is_nickel_cycle_task_selected(undefined4 param_1,undefined4 param_2)
-
+bool is_nickel_cycle_task_selected(void)
 {
-  int iVar1;
-  undefined4 uVar2;
-  int extraout_r2;
-
-  iVar1 = is_nickel_chemistry_selected(DAT_0802c28c,param_2,*(undefined1 *)(DAT_0802c28c + 0xb));
-  if ((iVar1 == 0) || ((extraout_r2 != 2 && (extraout_r2 != 3)))) {
-    uVar2 = 0;
-  }
-  else {
-    uVar2 = 1;
-  }
-  return uVar2;
+  const uint8_t task_mode = STOCK_PRIMARY_SETTINGS.fields.task.task_mode;
+  return is_nickel_chemistry_selected() &&
+      (task_mode == NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE ||
+       task_mode == NICKEL_TASK_CYCLE_DISCHARGE_THEN_CHARGE);
 }
 
 /* Nickel chemistry with the Re-Peak task mode (1). */
-undefined4 is_nickel_repeak_task_selected(undefined4 param_1,undefined4 param_2)
-
+bool is_nickel_repeak_task_selected(void)
 {
-  int iVar1;
-  undefined4 uVar2;
-  int extraout_r2;
-
-  iVar1 = is_nickel_chemistry_selected(DAT_0802c2a8,param_2,*(undefined1 *)(DAT_0802c2a8 + 0xb));
-  if ((iVar1 == 0) || (extraout_r2 != 1)) {
-    uVar2 = 0;
-  }
-  else {
-    uVar2 = 1;
-  }
-  return uVar2;
+  const uint8_t task_mode = STOCK_PRIMARY_SETTINGS.fields.task.task_mode;
+  return is_nickel_chemistry_selected() && task_mode == NICKEL_TASK_REPEAK;
 }
 
 /* Recognize the Discharge mode index for each chemistry family. */
-undefined4 is_battery_discharge_task_selected(void)
-
+bool is_battery_discharge_task_selected(void)
 {
-  byte bVar1;
-  char cVar2;
-  undefined4 uVar3;
+  const battery_task_settings_prefix_t *task = &STOCK_PRIMARY_SETTINGS.fields.task;
+  const battery_chemistry_t chemistry = task->chemistry;
+  const uint8_t task_mode = task->task_mode;
 
-  bVar1 = *(byte *)(DAT_0802c2ec + 2);
-  cVar2 = *(char *)(DAT_0802c2ec + 0xb);
-  if ((((bVar1 < 4) && (cVar2 == '\x03')) || ((3 < bVar1 && ((bVar1 < 6 && (cVar2 == '\x04')))))) ||
-     ((bVar1 == 6 && (cVar2 == '\x03')))) {
-    uVar3 = 1;
+  if (chemistry <= BATTERY_CHEMISTRY_LIHV) {
+    return task_mode == LITHIUM_TASK_DISCHARGE;
   }
-  else {
-    uVar3 = 0;
+  if (chemistry <= BATTERY_CHEMISTRY_NICD) {
+    return task_mode == NICKEL_TASK_DISCHARGE;
   }
-  return uVar3;
+  return chemistry == BATTERY_CHEMISTRY_LEAD_ACID && task_mode == LEAD_ACID_TASK_DISCHARGE;
 }
 
 /* The stock Battery Type indices 4 and 5 are NiMH and NiCd. */
-undefined4 is_nickel_chemistry_selected(void)
-
+bool is_nickel_chemistry_selected(void)
 {
-  undefined4 uVar1;
-
-  if ((*(byte *)(DAT_0802c304 + 2) < 4) || (5 < *(byte *)(DAT_0802c304 + 2))) {
-    uVar1 = 0;
-  }
-  else {
-    uVar1 = 1;
-  }
-  return uVar1;
+  const battery_chemistry_t chemistry = STOCK_PRIMARY_SETTINGS.fields.task.chemistry;
+  return chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD;
 }
 
-#endif
+void reset_battery_task_cycle_history(void)
+{
+  *holding_output_pwm_seeded = 0;
+  *nickel_cycle_recording_phase = 0;
+  *nickel_charge_cycle_number = 0;
+  *nickel_discharge_cycle_number = 0;
+  for (unsigned i = 0; i < NICKEL_CYCLE_HISTORY_LENGTH; ++i) {
+    stock_nickel_cycle_history->charge_capacity_mah[i] = 0;
+    stock_nickel_cycle_history->discharge_capacity_mah[i] = 0;
+    stock_nickel_cycle_history->charge_seconds[i] = 0;
+    stock_nickel_cycle_history->discharge_seconds[i] = 0;
+  }
+}

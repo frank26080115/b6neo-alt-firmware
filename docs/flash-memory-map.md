@@ -54,9 +54,8 @@ their pages.
   controls what gets erased. The available stock file and the host-side
   Charger Master E code cannot establish the device-side bootloader's erase
   bounds. Those bounds need verification before using that updater.
-- The copied routines are under `#if 0` while their dependencies and write
-  behavior are reviewed. The application does not write the reserved records
-  through these routines.
+- The copied stock write routines are present in the source for review.
+  The USB CDC bring-up entry point has no path that calls them.
 
 ## Stock write behavior to review
 

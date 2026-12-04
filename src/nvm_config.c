@@ -8,182 +8,220 @@
 
 #include "nvm_config.h"
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+
+#include "calibration.h"
+#include "middle/flash_nvm.h"
+#include "middle/lcd.h"
+#include "sys_upgrade.h"
+
+#define STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS 0x0807F000u
+#define STOCK_SECONDARY_SETTINGS_FLASH_ADDRESS 0x0807F200u
+
+enum {
+  PRIMARY_SETTINGS_COMPARED_BYTES = PRIMARY_SETTINGS_RECORD_BYTES - 1,
+  SECONDARY_SETTINGS_COMPARED_BYTES = SECONDARY_SETTINGS_RECORD_BYTES - 1,
+};
+
+_Static_assert(sizeof(primary_settings_record_t) == PRIMARY_SETTINGS_RECORD_BYTES, "Stock primary settings size");
+_Static_assert(offsetof(primary_settings_record_t, fields.condition_mv_by_chemistry) == 0x4A, "Stock condition value offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.condition_preset_index_by_chemistry) == 0x66, "Stock condition preset index offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.lithium_storage_voltage_mv) == 0x7E, "Stock preset offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.lead_acid_charge_preset_index) == 0x86, "Stock lead-acid preset index offset");
+_Static_assert(sizeof(secondary_settings_record_t) == SECONDARY_SETTINGS_RECORD_BYTES, "Stock secondary settings size");
+_Static_assert(offsetof(primary_settings_record_t, fields.cycle_count) == 0x14, "Stock cycle count offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.cycle_delay_minutes) == 0x19, "Stock cycle delay offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.temperature_cutoff_c) == 0x1C, "Stock temperature cutoff offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.charge_current_by_chemistry_ma) == 0x1E, "Stock charge presets offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.discharge_current_by_chemistry_ma) == 0x2C, "Stock discharge presets offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.task_discharge_current_ma) == 0x3C, "Stock discharge current offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.dc_output_voltage_mv) == 0x46, "Stock DC output voltage offset");
+_Static_assert(offsetof(primary_settings_record_t, fields.requested_dc_output_voltage_mv) == 0x7A, "Stock DC voltage request offset");
+_Static_assert(offsetof(secondary_settings_record_t, fields.capacity_limit_mah) == 0x0E, "Stock capacity limit offset");
+_Static_assert(offsetof(secondary_settings_record_t, fields.safety_timer_minutes) == 0x10, "Stock safety timer offset");
+_Static_assert(offsetof(secondary_settings_record_t, fields.input_cutoff_mv) == 0x14, "Stock input cutoff offset");
+_Static_assert(offsetof(secondary_settings_record_t, fields.input_source_status) == 0x1A, "Stock source status offset");
+_Static_assert(offsetof(secondary_settings_record_t, fields.dc_input_profile) == 0x21, "Stock DC profile offset");
+_Static_assert(offsetof(secondary_settings_record_t, fields.mirrored_bytes) == 0x1D, "Stock mirror offset");
+
+/* Stock 0x08040854. The Condition warning also reads its preset indices at 0x080408BA (+0x66). */
+const primary_settings_record_t default_primary_settings = {
+  .bytes = {
+  0x00, 0x04, 0x00, 0x04, 0x04, 0x04, 0x04, 0x04, 0x06, 0x06, 0x06, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x03, 0x00,
+  0x05, 0x0A, 0xB8, 0x0B, 0x32, 0x00, 0xB8, 0x0B, 0xB8, 0x0B, 0xB8, 0x0B,
+  0xB8, 0x0B, 0xB8, 0x0B, 0xB8, 0x0B, 0xB8, 0x0B, 0xD0, 0x07, 0xD0, 0x07,
+  0xD0, 0x07, 0xD0, 0x07, 0xD0, 0x07, 0xD0, 0x07, 0xD0, 0x07, 0xB8, 0x0B,
+  0xD0, 0x07, 0x68, 0x10, 0x80, 0x0C, 0x5E, 0x10, 0x80, 0x0C, 0xE0, 0x2E,
+  0x88, 0x13, 0x68, 0x10, 0xE4, 0x0C, 0x04, 0x10, 0x80, 0x0C, 0x42, 0x0E,
+  0x54, 0x0B, 0xFE, 0x10, 0x48, 0x0D, 0x06, 0x00, 0x84, 0x03, 0x06, 0x00,
+  0x84, 0x03, 0x60, 0x09, 0x6C, 0x07, 0x05, 0x03, 0x05, 0x03, 0x07, 0x03,
+  0x0A, 0x03, 0x03, 0x03, 0x03, 0x03, 0x0A, 0x01, 0x00, 0x00, 0x00, 0x00,
+  0xE8, 0x03, 0x88, 0x13, 0x00, 0x00, 0x0A, 0x0F, 0xD8, 0x0E, 0xE4, 0x0C,
+  0x3C, 0x0F, 0x0A, 0x0F, 0x0F, 0x00,
+  },
+};
+
+/* Stock 0x080408E0. */
+const secondary_settings_record_t default_secondary_settings = {
+  .bytes = {
+  0x00, 0x00, 0x00, 0x00, 0xC8, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00,
+  0x00, 0x00, 0xE0, 0x2E, 0xF0, 0x00, 0x00, 0x00, 0xF8, 0x2A, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+  },
+};
+
+/* Stock 0x08058458. Entries beyond the last LiHV roller option are zero. */
+const uint16_t lithium_storage_presets_mv[BATTERY_CHEMISTRY_LIHV + 1][LITHIUM_STORAGE_PRESET_COUNT] = {
+  [BATTERY_CHEMISTRY_LIPO] = {3750, 3760, 3770, 3780, 3790, 3800, 3810, 3820,
+                            3830, 3840, 3850, 3860, 3870, 3880, 3890, 3900},
+  [BATTERY_CHEMISTRY_LI_ION] = {3700, 3710, 3720, 3730, 3740, 3750, 3760, 3770,
+                              3780, 3790, 3800, 3810, 3820, 3830, 3840, 3850},
+  [BATTERY_CHEMISTRY_LIFE] = {3250, 3260, 3270, 3280, 3290, 3300, 3310, 3320,
+                            3330, 3340, 3350, 3360, 3370, 3380, 3390, 3400},
+  [BATTERY_CHEMISTRY_LIHV] = {3850, 3860, 3870, 3880, 3890, 3900, 3910, 3920,
+                            3930, 3940, 3950},
+};
+
+/* The stock read/write path mirrors secondary bytes +0x1D and +0x1E here. */
+static uint8_t mirrored_secondary_settings_bytes[2]; /* 0x200001FA */
+
+/* Stock zero-initialized flash comparison buffers at 0x20003E58 and 0x20003EE4. */
+static primary_settings_record_t primary_flash_comparison;
+static secondary_settings_record_t secondary_flash_comparison;
+
+static char write_settings_records(void);
+static bool primary_settings_match_flash(void);
+static bool secondary_settings_match_flash(void);
+
 /* Stock v2.17 decompilation copied here for porting review.
  * The settings records share an erase page. In the stock flow,
  * save_pending_settings handles a factory reset that also restores the active
  * calibration, and load_and_validate_settings can trigger an identity write.
  */
-#if 0
 
 void load_and_validate_settings(void)
-
 {
-  bool bVar1;
-  byte *pbVar2;
+  primary_settings_record_t *primary = &STOCK_PRIMARY_SETTINGS;
+  secondary_settings_record_t *secondary = &STOCK_SECONDARY_SETTINGS;
+  bool settings_invalid = false;
 
-  copy_flash_halfwords(primary_settings_ram_ptr,primary_settings_flash_address,0x89);
-  copy_flash_halfwords(secondary_settings_ram_ptr,secondary_settings_flash_address,0x23);
-  pbVar2 = DAT_0801c030;
-  *DAT_0801c030 = secondary_settings_ram_ptr[0x1d];
-  pbVar2[1] = secondary_settings_ram_ptr[0x1e];
-  bVar1 = false;
-  if ((6 < (byte)primary_settings_ram_ptr[2]) || (6 < (byte)primary_settings_ram_ptr[2])) {
-    bVar1 = true;
+  copy_flash_halfwords(primary->halfwords,
+                       (const uint16_t *)(uintptr_t)STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
+                       PRIMARY_SETTINGS_COMPARED_BYTES);
+  copy_flash_halfwords(secondary->halfwords,
+                       (const uint16_t *)(uintptr_t)STOCK_SECONDARY_SETTINGS_FLASH_ADDRESS,
+                       SECONDARY_SETTINGS_COMPARED_BYTES);
+  memcpy(mirrored_secondary_settings_bytes, secondary->fields.mirrored_bytes,
+         sizeof(mirrored_secondary_settings_bytes));
+
+  if (primary->fields.task.chemistry > BATTERY_CHEMISTRY_LEAD_ACID ||
+      primary->fields.task.working_series_cells == 0 ||
+      primary->fields.task.working_series_cells > 20 ||
+      primary->fields.task_charge_current_ma < 100 ||
+      primary->fields.lead_acid_charge_preset_index[LEAD_ACID_TASK_NORMAL_CHARGE] > 45 ||
+      primary->fields.lead_acid_charge_preset_index[LEAD_ACID_TASK_AGM_CHARGE] > 45 ||
+      primary->fields.lead_acid_charge_preset_index[LEAD_ACID_TASK_COLD_CHARGE] > 45) {
+    settings_invalid = true;
   }
-  if ((primary_settings_ram_ptr[3] == '\0') || (0x14 < (byte)primary_settings_ram_ptr[3])) {
-    bVar1 = true;
+  for (unsigned chemistry = BATTERY_CHEMISTRY_LIPO; chemistry <= BATTERY_CHEMISTRY_LIHV; ++chemistry) {
+    uint16_t voltage_mv = primary->fields.lithium_storage_voltage_mv[chemistry];
+    unsigned last_preset = chemistry == BATTERY_CHEMISTRY_LIHV ? 10 : LITHIUM_STORAGE_PRESET_COUNT - 1;
+    if (voltage_mv < lithium_storage_presets_mv[chemistry][0] ||
+        voltage_mv > lithium_storage_presets_mv[chemistry][last_preset]) {
+      settings_invalid = true;
+    }
   }
-  if ((*(ushort *)(primary_settings_ram_ptr + 0x3a) < 100) || (*(ushort *)(primary_settings_ram_ptr + 0x3a) < 100)) {
-    bVar1 = true;
+  if (settings_invalid) {
+    memcpy(primary->bytes, default_primary_settings.bytes, sizeof(primary->bytes));
   }
-  if (((0x2d < (byte)primary_settings_ram_ptr[0x86]) || (0x2d < (byte)primary_settings_ram_ptr[0x87])) ||
-     (0x2d < (byte)primary_settings_ram_ptr[0x88])) {
-    bVar1 = true;
+
+  if (secondary->fields.input_cutoff_mv < 4000 || secondary->fields.input_cutoff_mv > 24000 ||
+      secondary->fields.language_index > 7 ||
+      secondary->fields.input_power_limit_w < 20 || secondary->fields.input_power_limit_w > 200) {
+    memcpy(secondary->bytes, default_secondary_settings.bytes, sizeof(secondary->bytes));
   }
-  if ((*(ushort *)(primary_settings_ram_ptr + 0x7e) < *voltage_preset_limits_ptr) ||
-     (voltage_preset_limits_ptr[0xf] < *(ushort *)(primary_settings_ram_ptr + 0x7e))) {
-    bVar1 = true;
+  if (mirrored_secondary_settings_bytes[1] > 0x80) {
+    mirrored_secondary_settings_bytes[1] = 0;
   }
-  if ((*(ushort *)(primary_settings_ram_ptr + 0x80) < voltage_preset_limits_ptr[0x10]) ||
-     (voltage_preset_limits_ptr[0x1f] < *(ushort *)(primary_settings_ram_ptr + 0x80))) {
-    bVar1 = true;
-  }
-  if ((*(ushort *)(primary_settings_ram_ptr + 0x82) < voltage_preset_limits_ptr[0x20]) ||
-     (voltage_preset_limits_ptr[0x2f] < *(ushort *)(primary_settings_ram_ptr + 0x82))) {
-    bVar1 = true;
-  }
-  if ((*(ushort *)(primary_settings_ram_ptr + 0x84) < voltage_preset_limits_ptr[0x30]) ||
-     (voltage_preset_limits_ptr[0x3a] < *(ushort *)(primary_settings_ram_ptr + 0x84))) {
-    bVar1 = true;
-  }
-  if (bVar1) {
-    copy_memory_bytes(primary_settings_ram_ptr,primary_settings_defaults_ptr,0x8a);
-    copy_memory_bytes(primary_settings_ram_ptr,primary_settings_defaults_ptr,0x8a);
-  }
-  bVar1 = false;
-  if ((*(uint *)(secondary_settings_ram_ptr + 0x14) < 4000) || (24000 < *(uint *)(secondary_settings_ram_ptr + 0x14))) {
-    bVar1 = true;
-  }
-  if (7 < *secondary_settings_ram_ptr) {
-    bVar1 = true;
-  }
-  if ((*(uint *)(secondary_settings_ram_ptr + 4) < 0x14) || (200 < *(uint *)(secondary_settings_ram_ptr + 4))) {
-    bVar1 = true;
-  }
-  if (bVar1) {
-    copy_memory_bytes(secondary_settings_ram_ptr,secondary_settings_defaults_ptr,0x24);
-  }
-  if (0x80 < DAT_0801c030[1]) {
-    DAT_0801c030[1] = 0;
-  }
-  *primary_settings_ram_ptr = 0;
+  primary->fields.task.active_mode = 0;
   initialize_flash_identity_record();
-  return;
 }
 
 void service_pending_settings(void)
-
 {
-  int iVar1;
-
   save_pending_settings();
-  if ((*DAT_08023990 != '\0') && (iVar1 = write_settings_records(), iVar1 == 0)) {
-    *DAT_08023990 = '\0';
+  if (STOCK_SETTINGS_SAVE_PENDING && write_settings_records() == 0) {
+    STOCK_SETTINGS_SAVE_PENDING = 0;
   }
-  return;
 }
 
 void save_pending_settings(void)
-
 {
-  int iVar1;
+  if (STOCK_FACTORY_SETTINGS_RESET_PENDING) {
+    primary_settings_record_t *primary = &STOCK_PRIMARY_SETTINGS;
+    secondary_settings_record_t *secondary = &STOCK_SECONDARY_SETTINGS;
+    memcpy(primary->bytes, default_primary_settings.bytes, sizeof(primary->bytes));
+    memcpy(secondary->bytes, default_secondary_settings.bytes, sizeof(secondary->bytes));
 
-  if (*DAT_08021c88 != '\0') {
-    copy_memory_bytes(DAT_08021c90,primary_settings_defaults_ptr_08021c8c,0x8a);
-    copy_memory_bytes(DAT_08021c98,secondary_settings_defaults_ptr_08021c94,0x24);
-    iVar1 = write_settings_records();
-    if (iVar1 == 0) {
-      *DAT_08021c88 = '\0';
-    }
-    if (*DAT_08021c88 == '\0') {
-      load_factory_calibration_table(0xe);
+    if (write_settings_records() == 0) {
+      STOCK_FACTORY_SETTINGS_RESET_PENDING = 0;
+      load_factory_calibration_table(ADC_CALIBRATION_COEFFICIENT_COUNT);
       write_active_calibration_record();
-      if (*calibration_flash_write_status_ptr_08021c9c != '\0') {
-        *DAT_08021c88 = '\x01';
+      if (flash_write_status != 0) {
+        STOCK_FACTORY_SETTINGS_RESET_PENDING = 1;
       }
     }
+
     lcd_apply_saved_backlight_brightness();
-    iVar1 = DAT_08021c90;
-    *(undefined2 *)(DAT_08021c90 + 0x78) = *(undefined2 *)(DAT_08021c90 + 0x48);
-    *(undefined2 *)(iVar1 + 0x3a) = *(undefined2 *)(iVar1 + 0x48);
-    *DAT_08021ca0 = 1;
+    primary->fields.dc_output_current_ma = primary->fields.reset_current_ma;
+    primary->fields.task_charge_current_ma = primary->fields.reset_current_ma;
+    STOCK_SETTINGS_SAVE_PENDING = 1;
   }
-  return;
 }
 
-char write_settings_records(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
-
+static char write_settings_records(void)
 {
-  char *pcVar1;
-  char cVar2;
-  char cVar3;
+  flash_write_status = 0;
+  bool primary_matches = primary_settings_match_flash();
+  bool secondary_matches = secondary_settings_match_flash();
 
-  *settings_store_status_ptr = '\0';
-  cVar2 = primary_settings_match_flash(DAT_0802395c,primary_settings_comparison_buffer_ptr,param_3,param_4,param_4);
-  cVar3 = secondary_settings_match_flash(DAT_08023964,secondary_settings_comparison_buffer_ptr);
-  *(undefined1 *)(DAT_0802396c + 0x1d) = *DAT_08023968;
-  *(undefined1 *)(DAT_0802396c + 0x1e) = DAT_08023968[1];
-  if (cVar2 == '\0') {
-    cVar2 = write_internal_flash_halfwords(DAT_08023970,DAT_0802395c,0x45);
-    pcVar1 = settings_store_status_ptr;
-    *settings_store_status_ptr = cVar2;
-    if (*pcVar1 != '\0') {
-      return *pcVar1;
+  /* Stock tests for a changed record before writing the mirrored bytes back. */
+  memcpy(STOCK_SECONDARY_SETTINGS.fields.mirrored_bytes, mirrored_secondary_settings_bytes,
+         sizeof(mirrored_secondary_settings_bytes));
+
+  if (!primary_matches) {
+    flash_write_status = write_internal_flash_halfwords(
+        (int)(uintptr_t)STOCK_PRIMARY_SETTINGS.halfwords, STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
+        PRIMARY_SETTINGS_RECORD_BYTES / sizeof(uint16_t));
+    if (flash_write_status != 0) {
+      return flash_write_status;
     }
   }
-  if (cVar3 == '\0') {
-    cVar2 = write_internal_flash_halfwords(DAT_0802396c,DAT_08023964,0x12);
-    pcVar1 = settings_store_status_ptr;
-    *settings_store_status_ptr = cVar2;
-    if (*pcVar1 != '\0') {
-      return *pcVar1;
-    }
+  if (!secondary_matches) {
+    flash_write_status = write_internal_flash_halfwords(
+        (int)(uintptr_t)STOCK_SECONDARY_SETTINGS.halfwords, STOCK_SECONDARY_SETTINGS_FLASH_ADDRESS,
+        SECONDARY_SETTINGS_RECORD_BYTES / sizeof(uint16_t));
   }
-  return *settings_store_status_ptr;
+  return flash_write_status;
 }
 
-undefined4 primary_settings_match_flash(undefined4 param_1,int param_2)
-
+static bool primary_settings_match_flash(void)
 {
-  uint uVar1;
-
-  copy_flash_halfwords(param_2,param_1,0x89);
-  uVar1 = 0;
-  while( true ) {
-    if (0x88 < uVar1) {
-      return 1;
-    }
-    if (*(char *)(param_2 + uVar1) != *(char *)(DAT_0801011c + uVar1)) break;
-    uVar1 = uVar1 + 1 & 0xffff;
-  }
-  return 0;
+  copy_flash_halfwords(primary_flash_comparison.halfwords,
+                       (const uint16_t *)(uintptr_t)STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
+                       PRIMARY_SETTINGS_COMPARED_BYTES);
+  return memcmp(primary_flash_comparison.bytes, STOCK_PRIMARY_SETTINGS.bytes,
+                PRIMARY_SETTINGS_COMPARED_BYTES) == 0;
 }
 
-undefined4 secondary_settings_match_flash(undefined4 param_1,int param_2)
-
+static bool secondary_settings_match_flash(void)
 {
-  uint uVar1;
-
-  copy_flash_halfwords(param_2,param_1,0x23);
-  uVar1 = 0;
-  while( true ) {
-    if (0x22 < uVar1) {
-      return 1;
-    }
-    if (*(char *)(param_2 + uVar1) != *(char *)(DAT_080105d8 + uVar1)) break;
-    uVar1 = uVar1 + 1 & 0xffff;
-  }
-  return 0;
+  copy_flash_halfwords(secondary_flash_comparison.halfwords,
+                       (const uint16_t *)(uintptr_t)STOCK_SECONDARY_SETTINGS_FLASH_ADDRESS,
+                       SECONDARY_SETTINGS_COMPARED_BYTES);
+  return memcmp(secondary_flash_comparison.bytes, STOCK_SECONDARY_SETTINGS.bytes,
+                SECONDARY_SETTINGS_COMPARED_BYTES) == 0;
 }
-
-#endif

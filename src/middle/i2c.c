@@ -8,72 +8,60 @@
 
 #include "middle/i2c.h"
 #include "b6neo_hardware.h"
+#include "init.h"
+#include "stm32f1xx_hal.h"
+
+/* The stock I2C1 handle occupies zero-initialized SRAM at 0x20002E80. */
+I2C_HandleTypeDef usb_pd_i2c_handle;
 
 /* Stock v2.17 routines retained for porting review. */
-#if 0
 
 /* Restore the stock I2C1 setup after the foreground loop deinitializes
  * the bus. The USB-PD client retries controller setup afterward. */
 void reinitialize_usb_pd_i2c(void)
-
 {
-  undefined4 *puVar1;
-  int iVar2;
-  
-  puVar1 = DAT_080232ac;
-  *DAT_080232ac = (uintptr_t)B6NEO_USB_PD_I2C;
-  puVar1[1] = B6NEO_USB_PD_I2C_CLOCK_HZ;
-  puVar1 = DAT_080232ac;
-  DAT_080232ac[2] = 0;
-  puVar1[3] = 0;
-  puVar1[4] = 0x4000;
-  puVar1[5] = 0;
-  puVar1[6] = 0;
-  puVar1[7] = 0;
-  puVar1[8] = 0x80;
-  iVar2 = HAL_I2C_Init();
-  if (iVar2 != 0) {
+  usb_pd_i2c_handle.Instance = B6NEO_USB_PD_I2C;
+  usb_pd_i2c_handle.Init = (I2C_InitTypeDef){
+    .ClockSpeed = B6NEO_USB_PD_I2C_CLOCK_HZ,
+    .DutyCycle = I2C_DUTYCYCLE_2,
+    .OwnAddress1 = 0,
+    .AddressingMode = I2C_ADDRESSINGMODE_7BIT,
+    .DualAddressMode = I2C_DUALADDRESS_DISABLE,
+    .OwnAddress2 = 0,
+    .GeneralCallMode = I2C_GENERALCALL_DISABLE,
+    .NoStretchMode = I2C_NOSTRETCH_ENABLE,
+  };
+  if (HAL_I2C_Init(&usb_pd_i2c_handle) != HAL_OK) {
     fatal_error_handler();
   }
-  return;
 }
 
 /* Configure the remapped USB-PD I2C1 pins, then enable and reset the peripheral. */
-void HAL_I2C_MspInit(int *i2c_handle)
-
+void HAL_I2C_MspInit(I2C_HandleTypeDef *i2c_handle)
 {
-  undefined4 local_18;
-  undefined4 local_14;
-  undefined4 local_10;
-  undefined4 local_c;
-  
-  local_10 = 0;
-  if (*i2c_handle == DAT_080163bc) {
-    *(uint *)(DAT_080163c0 + 0x18) = *(uint *)(DAT_080163c0 + 0x18) | 8;
-    local_18 = 0x300;
-    local_14 = 0x12;
-    local_c = 3;
-    HAL_GPIO_Init(DAT_080163c4,&local_18);
-    *(uint *)(DAT_080163c8 + 4) = *(uint *)(DAT_080163c8 + 4) | 0x7000002;
-    *(uint *)(DAT_080163c0 + 0x1c) = *(uint *)(DAT_080163c0 + 0x1c) | 0x200000;
-    *(uint *)*i2c_handle = *(uint *)*i2c_handle | 0x8000;
-    *(uint *)*i2c_handle = *(uint *)*i2c_handle & 0xffff7fff;
+  GPIO_InitTypeDef pin_config = {
+    .Pin = B6NEO_USB_PD_I2C_SCL_PIN | B6NEO_USB_PD_I2C_SDA_PIN,
+    .Mode = GPIO_MODE_AF_OD,
+    .Pull = GPIO_NOPULL,
+    .Speed = GPIO_SPEED_FREQ_HIGH,
+  };
+
+  if (i2c_handle->Instance == B6NEO_USB_PD_I2C) {
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    HAL_GPIO_Init(B6NEO_USB_PD_I2C_SCL_PORT, &pin_config);
+    /* Preserve the stock MAPR write, including its simultaneous SWJ bits. */
+    SET_BIT(AFIO->MAPR, AFIO_MAPR_SWJ_CFG_Msk | AFIO_MAPR_I2C1_REMAP);
+    __HAL_RCC_I2C1_CLK_ENABLE();
+    i2c_handle->Instance->CR1 |= I2C_CR1_SWRST;
+    i2c_handle->Instance->CR1 &= ~I2C_CR1_SWRST;
   }
-  return;
 }
 
-void HAL_I2C_MspDeInit(int *i2c_handle)
-
+void HAL_I2C_MspDeInit(I2C_HandleTypeDef *i2c_handle)
 {
-  int iVar1;
-
-  iVar1 = DAT_08016320;
-  if (*i2c_handle == DAT_0801631c) {
-    *(uint *)(DAT_08016320 + 0x1c) = *(uint *)(DAT_08016320 + 0x1c) & 0xffdfffff;
-    HAL_GPIO_DeInit(DAT_08016324,iVar1 >> 0x16);
-    HAL_GPIO_DeInit(DAT_08016324,0x200);
+  if (i2c_handle->Instance == B6NEO_USB_PD_I2C) {
+    __HAL_RCC_I2C1_CLK_DISABLE();
+    HAL_GPIO_DeInit(B6NEO_USB_PD_I2C_SCL_PORT, B6NEO_USB_PD_I2C_SCL_PIN);
+    HAL_GPIO_DeInit(B6NEO_USB_PD_I2C_SDA_PORT, B6NEO_USB_PD_I2C_SDA_PIN);
   }
-  return;
 }
-
-#endif

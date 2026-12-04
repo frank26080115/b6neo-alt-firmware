@@ -50,11 +50,12 @@
  * commands, assert PB11 low, and pulse PD2 low. lcd_read_data8 pulses PB15
  * low and puts PD2 high. lcd_reset_and_init pulses PB12 low.
  * Old GPIO references include DAT_080194c8, gpiob_bsrr_addr_080194c4,
- * gpiod_brr_addr_080194cc, and gpiob_bsrr_addr_08019388.
+ * gpiod_brr_addr_080194cc, gpiob_bsrr_addr_08019388, DAT_08019428,
+ * and DAT_08019474.
  */
 #define B6NEO_LCD_DATA_PORT              GPIOC
 #define B6NEO_LCD_DATA_SHIFT             6u
-#define B6NEO_LCD_DATA_MASK              0x3FC0u
+#define B6NEO_LCD_DATA_MASK              (0xFFu << B6NEO_LCD_DATA_SHIFT)
 #define B6NEO_LCD_REGISTER_SELECT_PORT   GPIOB
 #define B6NEO_LCD_REGISTER_SELECT_PIN    GPIO_PIN_3
 #define B6NEO_LCD_CHIP_SELECT_PORT       GPIOB
@@ -88,8 +89,9 @@
  * normal and complementary outputs. board_configure_power_stage_pwm
  * (FUN_08023304) reconfigures the same TIM1 handle during application startup.
  * The stock Debug screen's Bo and Bu compare values are TIM1 CCR1 and CCR2.
- * Rel_en drives PB5 high to enable the output. See start_output_pwm_channels and
- * disable_pb5_and_clear_output_pwm (gpiob_brr_addr_0803f82c).
+ * Rel_en drives PB5 high to enable the output. See start_output_pwm_channels,
+ * disable_pb5_and_clear_output_pwm (gpiob_brr_addr_0803f82c), and
+ * stop_charger_output_and_clear_mode (gpiob_brr_addr_08025a04).
  */
 #define B6NEO_POWER_STAGE_PWM_TIMER      TIM1
 #define B6NEO_BOOST_PWM_CHANNEL          TIM_CHANNEL_1
@@ -105,6 +107,7 @@
 #define B6NEO_OUTPUT_ENABLE_PORT         GPIOB
 #define B6NEO_OUTPUT_ENABLE_PIN          GPIO_PIN_5
 #define B6NEO_OUTPUT_ENABLE_STATE        GPIO_PIN_SET
+#define B6NEO_OUTPUT_DISABLE_STATE       GPIO_PIN_RESET
 
 /*
  * PB4 is set when the USB-PD input is accepted and is also driven by the
