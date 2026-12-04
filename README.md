@@ -1,16 +1,17 @@
 # b6neo-alt-firmware
 Modified firmware for the SkyRC B6neo
 
-## Build the scaffold
+## Build
 
 Double-click **build.bat** or run it from a terminal. The script uses GNU Make
 and the Arm GNU Toolchain from PATH or the STM32CubeIDE installation referenced
 in GOAL.md. Set the `STM32CUBEIDE_DIR` environment variable if CubeIDE is
 installed elsewhere. With both tools on PATH, `make` also works directly.
 
-The HAL requires CMSIS Core headers in `libs/CMSIS/Core/Include` and STM32F1
-device headers in `libs/cmsis-device-f1/Include`. Supply those headers or set
-`CMSIS_CORE_INC` and `CMSIS_DEVICE_INC` to their locations.
+The repository includes the CMSIS Core headers for Cortex-M3 with GCC and the
+STM32F103xE device headers. To use another compatible SDK, set `CMSIS_CORE_INC`
+and `CMSIS_DEVICE_INC` to its include directories. [Arm CMSIS 5.9.0](https://github.com/ARM-software/CMSIS_5/tree/5.9.0/CMSIS/Core/Include),
+[STM32F1 CMSIS Device 4.3.5](https://github.com/STMicroelectronics/cmsis-device-f1/tree/v4.3.5/Include)
 
 The build writes the raw application to `build/b6neo.bin` and produces an ELF
 and map for inspection in the same directory.

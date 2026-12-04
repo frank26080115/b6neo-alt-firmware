@@ -16,7 +16,6 @@
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
 #include "init.h"
-#include "misc_utils.h"
 
 enum
 {
@@ -66,6 +65,7 @@ static const adc_scan_entry_t adc1_scan_schedule[ADC1_SCAN_ENTRY_COUNT] = {
 
 static void wait_for_adc_mux_settling(uint32_t settling_passes);
 static void select_cell_voltage_mux_channel(uint8_t mux_position);
+static void sort_u16_descending(uint16_t* samples, uint16_t sample_count);
 
 /* 0x0800CB48 - Disable both ADCs, calibrate ADC1 twice, start ADC1 DMA,
  * then calibrate ADC2 twice. The caller starts
@@ -229,4 +229,21 @@ static void select_cell_voltage_mux_channel(uint8_t mux_position)
     HAL_GPIO_WritePin(B6NEO_CELL_MUX_SELECT_PORT,
                       B6NEO_CELL_MUX_SELECT_0_PIN,
                       (mux_position & ADC_MUX_SELECT_LOW_BIT) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+/* Sort unsigned 16-bit values in descending order for the ADC filter. */
+static void sort_u16_descending(uint16_t* samples, uint16_t sample_count)
+{
+    for (uint16_t unsorted_count = sample_count; unsorted_count > 1; --unsorted_count)
+    {
+        for (uint16_t index = 0; index + 1 < unsorted_count; ++index)
+        {
+            if (samples[index] < samples[index + 1])
+            {
+                uint16_t smaller_sample = samples[index];
+                samples[index]          = samples[index + 1];
+                samples[index + 1]      = smaller_sample;
+            }
+        }
+    }
 }

@@ -21,12 +21,12 @@
 #include "lv_utils.h"
 #include "middle/lv_extras.h"
 #include "middle/pwm.h"
-#include "misc_utils.h"
 #include "calibration.h"
 #include "main.h"
 #include "nvm_config.h"
 #include "sys_upgrade.h"
 #include "usb_pd.h"
+#include "stm32f1xx_hal.h"
 
 /* Stock 0x20001FDC has 24 indexed messages for each language. */
 enum
@@ -178,6 +178,7 @@ static void        build_voltage_calibration_footer(lv_obj_t* calibration_panel)
 static lv_obj_t*   build_startup_warning_overlay(lv_obj_t* parent);
 
 /* Stock menu availability is computed from the live supply when the menu is built. */
+/* PSA100 is a SkyRC 20 V power supply. */
 uint8_t psa100_profile_available;            /* Stock 0x20002DBE. */
 uint8_t highest_selectable_dc_input_profile; /* Stock 0x20002DBF. */
 uint8_t startup_pd_preview_active;           /* Stock 0x20002B46. */
@@ -261,11 +262,9 @@ typedef struct
     b6neo_screen_id_t      latest_requested_id;
     b6neo_screen_id_t      requested_id;
     b6neo_screen_id_t      serviced_id;
-    screen_registration_t* registrations;
-    b6neo_screen_id_t*     stack;
-    uint8_t                stack_capacity;     /* Stock +0x38 */
-    uint8_t                stack_top;          /* Stock +0x39 */
-    uint8_t                registration_count; /* Stock +0x3A */
+    screen_registration_t  registrations[B6NEO_SCREEN_COUNT];
+    b6neo_screen_id_t       stack[SCREEN_STACK_CAPACITY];
+    uint8_t                stack_top;
     uint8_t                transition_busy;
 } screen_manager_t;
 
@@ -1399,11 +1398,20 @@ uint8_t battery_meter_start_pending;   /* Stock 0x20002D20 */
 uint8_t battery_meter_resistance_view; /* Stock 0x20002D22 */
 uint8_t battery_meter_test_status;     /* Stock 0x20000208 */
 
+static void build_calibrate_screen(lv_obj_t* screen);
+static void build_calibrate_status_label(lv_obj_t* calibration_panel);
+static void build_charge_setting_menu(lv_obj_t* menu_panel);
+static void build_charge_setting_screen(lv_obj_t* screen);
+static void build_dc_power_menu(lv_obj_t* menu_panel);
+static void build_main_charger_screen(lv_obj_t* screen);
+static void build_preference_menu(lv_obj_t* menu_panel);
+static void refresh_cell_monitor_cycle_or_input_view(void);
+static void refresh_voltage_calibration_screen(void);
+static void update_output_debug_screen(void);
 static void                  create_screen_containers(void);
 static void                  register_application_screens(void);
 static void                  initialize_screen_manager(void);
 static lv_obj_t*             get_screen_container_by_id(b6neo_screen_id_t screen_id);
-static void                  allocate_screen_manager_tables(int registration_count, int stack_capacity);
 static void                  clear_screen_manager_stack(void);
 static void                  request_screen_transition(b6neo_screen_id_t screen_id);
 static bool                  clear_screen_registration(b6neo_screen_id_t screen_id);
@@ -1465,7 +1473,6 @@ static void                  build_cell_voltage_grid(lv_obj_t* panel, lv_obj_t* 
 static void                  set_cell_voltage_label(lv_obj_t* label, unsigned int cell_index, uint16_t millivolts);
 static void                  refresh_battery_meter_units(void);
 static void                  refresh_dashboard_battery_gauge(uint8_t charge_percent, charger_output_mode_t output_mode);
-static void                  refresh_main_charger_readouts(void);
 static void                  refresh_cell_monitor_measurements_or_input_view(void);
 static charger_output_mode_t get_dashboard_output_direction(void);
 static void
@@ -1487,7 +1494,14 @@ void initialize_and_register_screens(void)
 
 static void initialize_screen_manager(void)
 {
-    allocate_screen_manager_tables(B6NEO_SCREEN_COUNT, SCREEN_STACK_CAPACITY);
+    screen_manager.requested_id = B6NEO_SCREEN_NONE;
+    screen_manager.serviced_id = B6NEO_SCREEN_NONE;
+    screen_manager.transition_busy = 0;
+    for (b6neo_screen_id_t screen_id = B6NEO_SCREEN_NONE; screen_id < B6NEO_SCREEN_COUNT; ++screen_id)
+    {
+        clear_screen_registration(screen_id);
+    }
+    clear_screen_manager_stack();
 }
 
 void refresh_charge_setting_menu_highlight(void)
@@ -2783,7 +2797,7 @@ void initialize_main_charger_screen(void)
 }
 
 /* 0x08020AA4 - Dispatch to the DC dashboard when DC Power is active or its layout is latched for the current screen. */
-static void refresh_main_charger_readouts(void)
+void refresh_main_charger_readouts(void)
 {
     uint16_t display_current_ma = charger_runtime_state.displayed_output_current_ma;
     uint16_t display_voltage_mv;
@@ -3166,7 +3180,7 @@ static void build_cell_monitor_input_supply_labels(lv_obj_t* monitor_panel)
 }
 
 /* 0x0801F2B0 - Build the Preference list and its current-value labels. */
-void build_preference_menu(lv_obj_t* menu_panel)
+static void build_preference_menu(lv_obj_t* menu_panel)
 
 {
     lv_obj_t* menu_widget;
@@ -3460,8 +3474,8 @@ static void register_system_info_screen(b6neo_screen_id_t screen_id)
 
 uint32_t push_screen_and_request_transition(b6neo_screen_id_t screen_id)
 {
-    if ((unsigned int)screen_id >= screen_manager.registration_count || screen_manager.transition_busy ||
-        screen_manager.stack_top >= screen_manager.stack_capacity - 1 ||
+    if ((unsigned int)screen_id >= B6NEO_SCREEN_COUNT || screen_manager.transition_busy ||
+        screen_manager.stack_top >= SCREEN_STACK_CAPACITY - 1 ||
         screen_manager.stack[screen_manager.stack_top] == screen_id)
     {
         return 0;
@@ -3498,25 +3512,6 @@ uint32_t pop_two_screens_and_request_transition(void)
     screen_manager.stack_top -= 2;
     request_screen_transition(screen_manager.stack[screen_manager.stack_top]);
     return 1;
-}
-
-static void allocate_screen_manager_tables(int registration_count, int stack_capacity)
-{
-    screen_manager.registration_count = (uint8_t)registration_count;
-    screen_manager.requested_id       = B6NEO_SCREEN_NONE;
-    screen_manager.serviced_id        = B6NEO_SCREEN_NONE;
-    screen_manager.transition_busy    = 0;
-
-    screen_manager.registrations = lv_mem_alloc(registration_count * sizeof(screen_registration_t));
-    for (b6neo_screen_id_t screen_id = B6NEO_SCREEN_NONE; screen_id < registration_count; screen_id++)
-    {
-        clear_screen_registration(screen_id);
-    }
-
-    screen_manager.stack_capacity = (uint8_t)stack_capacity;
-    screen_manager.stack =
-        (b6neo_screen_id_t*)allocate_aligned_heap_block(stack_capacity * sizeof(screen_manager.stack[0]));
-    clear_screen_manager_stack();
 }
 
 /* Refresh the battery task dashboard. The Done status replaces both large readouts. */
@@ -3877,7 +3872,7 @@ static lv_obj_t* get_screen_container_by_id(b6neo_screen_id_t screen_id)
 
 /* 0x0800D14C - Set the active chemistry-by-task name table for the current UI language. */
 
-void build_charge_setting_screen(lv_obj_t* screen)
+static void build_charge_setting_screen(lv_obj_t* screen)
 
 {
     lv_style_t* source_style_address;
@@ -4158,7 +4153,7 @@ void update_charge_setting_row_visibility(void)
 /* Build the idle/charging dashboard with battery header, volts, amps, watts, mAh, Wh and time.
  * The same screen
  * switches to the DC Power readout and Set row. Manual pp. 13 and 23-24. */
-void build_main_charger_screen(lv_obj_t* screen)
+static void build_main_charger_screen(lv_obj_t* screen)
 
 {
     lv_obj_t*   header;
@@ -4283,7 +4278,7 @@ void build_main_charger_screen(lv_obj_t* screen)
     return;
 }
 
-void build_calibrate_screen(lv_obj_t* screen)
+static void build_calibrate_screen(lv_obj_t* screen)
 {
     const uint16_t panel_color_rgb565 = 0x1187;
     /* These templates and font descriptors still use the stock theme assets. */
@@ -4995,7 +4990,7 @@ lv_obj_t* build_dc_power_battery_warning_dialog(lv_obj_t* parent)
 }
 
 /* 0x08011B5C - Build the Voltage, Current, Start and Back rows. */
-void build_dc_power_menu(lv_obj_t* menu_panel)
+static void build_dc_power_menu(lv_obj_t* menu_panel)
 
 {
     lv_obj_t* menu_widget;
@@ -5155,7 +5150,7 @@ static void refresh_cell_monitor_measurements_or_input_view(void)
 }
 
 /* 0x08012D58 - Refresh the Cell Monitor layout with five charge/discharge cycle slots or the input supply readout. */
-void refresh_cell_monitor_cycle_or_input_view(void)
+static void refresh_cell_monitor_cycle_or_input_view(void)
 
 {
     unsigned cycle_number;
@@ -5317,7 +5312,7 @@ static void refresh_battery_meter_units(void)
 }
 
 /* 0x0801314C - Update reference readings, selection colors and the status label on the existing Calibration screen. */
-void refresh_voltage_calibration_screen(void)
+static void refresh_voltage_calibration_screen(void)
 {
     const calibration_workflow_t status_snapshot = calibration_workflow;
     refresh_voltage_calibration_reference_readouts();
@@ -5361,7 +5356,7 @@ void refresh_voltage_calibration_screen(void)
 }
 
 /* 0x080134B8 - Refresh screen 9 in manual Debug mode. Highlight the selected output control in red. */
-void update_output_debug_screen(void)
+static void update_output_debug_screen(void)
 {
     enum
     {
@@ -5932,7 +5927,7 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
 /* 0x08019AB8 - Add the bottom-center "< Stop >" status label to the Calibrate diagnostics screen.
  *
  * refresh_calibration_measurements later updates this label as calibration progresses. */
-void build_calibrate_status_label(lv_obj_t* calibration_panel)
+static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 
 {
 
@@ -6023,7 +6018,7 @@ static charger_output_mode_t get_dashboard_output_direction(void)
 }
 
 /* 0x0801AB24 - Build the Charge Setting list and its value labels. Task mode selects which current rows appear. */
-void build_charge_setting_menu(lv_obj_t* menu_panel)
+static void build_charge_setting_menu(lv_obj_t* menu_panel)
 
 {
     lv_obj_t* menu_widget;
@@ -6373,7 +6368,7 @@ void refresh_charge_setting_row_opacity(void)
 
 static void request_screen_transition(b6neo_screen_id_t screen_id)
 {
-    if ((unsigned int)screen_id < screen_manager.registration_count && !screen_manager.transition_busy)
+    if ((unsigned int)screen_id < B6NEO_SCREEN_COUNT && !screen_manager.transition_busy)
     {
         screen_manager.requested_id        = screen_id;
         screen_manager.latest_requested_id = screen_id;
@@ -6399,7 +6394,7 @@ void set_requested_screen_id(b6neo_screen_id_t screen_id)
 
 static bool clear_screen_registration(b6neo_screen_id_t screen_id)
 {
-    if ((unsigned int)screen_id < screen_manager.registration_count)
+    if ((unsigned int)screen_id < B6NEO_SCREEN_COUNT)
     {
         screen_manager.registrations[screen_id] = (screen_registration_t){0};
         return true;
@@ -6468,7 +6463,7 @@ static bool register_screen_callbacks(b6neo_screen_id_t       screen_id,
                                       screen_callback_t       cleanup,
                                       screen_event_callback_t event)
 {
-    if ((unsigned int)screen_id < screen_manager.registration_count)
+    if ((unsigned int)screen_id < B6NEO_SCREEN_COUNT)
     {
         screen_manager.registrations[screen_id] = (screen_registration_t){
             .initialize = initialize,
@@ -6828,12 +6823,6 @@ static void stop_confirmation_event_cb(lv_obj_t* widget, lv_event_t event)
     }
 }
 
-void release_screen_manager_tables(void)
-{
-    lv_mem_free(screen_manager.registrations);
-    release_aligned_heap_block((int)(uintptr_t)screen_manager.stack);
-}
-
 static void create_charge_setting_row_highlight(lv_obj_t* parent, charge_setting_row_t row)
 {
     lv_obj_t* highlight            = lv_obj_create(parent, NULL);
@@ -6863,7 +6852,7 @@ void apply_condition_preset_label_style(lv_obj_t* label)
     lv_obj_set_style(label, &condition_value_label_style);
 }
 
-/* 0x0801F1C4 - Recovered from Thumb. Clear the allocated screen stack and reset
+/* 0x0801F1C4 - Recovered from Thumb. Clear the screen stack and reset
  * its depth when no transition is in
  * progress. Literal 0x0801F1F4 is 0x2000C3D8. */
 static void clear_screen_manager_stack(void)
@@ -6873,7 +6862,7 @@ static void clear_screen_manager_stack(void)
         return;
     }
 
-    for (uint8_t index = 0; index < screen_manager.stack_capacity; index++)
+    for (uint8_t index = 0; index < SCREEN_STACK_CAPACITY; index++)
     {
         screen_manager.stack[index] = B6NEO_SCREEN_NONE;
     }
@@ -6888,7 +6877,7 @@ void service_screen_manager(void)
     if (screen_manager.requested_id != screen_manager.serviced_id)
     {
         screen_manager.transition_busy = 1;
-        if (screen_manager.serviced_id < screen_manager.registration_count)
+        if (screen_manager.serviced_id < B6NEO_SCREEN_COUNT)
         {
             screen_callback_t cleanup = screen_manager.registrations[screen_manager.serviced_id].cleanup;
             if (cleanup != NULL)
@@ -6899,7 +6888,7 @@ void service_screen_manager(void)
 
         screen_manager.previous_id = screen_manager.serviced_id;
         screen_manager.active_id   = screen_manager.requested_id;
-        if (screen_manager.requested_id < screen_manager.registration_count)
+        if (screen_manager.requested_id < B6NEO_SCREEN_COUNT)
         {
             screen_callback_t initialize = screen_manager.registrations[screen_manager.requested_id].initialize;
             if (initialize != NULL)
@@ -6912,7 +6901,7 @@ void service_screen_manager(void)
     else
     {
         screen_manager.transition_busy = 0;
-        if (screen_manager.active_id < screen_manager.registration_count)
+        if (screen_manager.active_id < B6NEO_SCREEN_COUNT)
         {
             screen_callback_t update = screen_manager.registrations[screen_manager.active_id].update;
             if (update != NULL)

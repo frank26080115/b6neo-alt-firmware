@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "stm32f1xx_hal_dma.h"
 #include "stm32f1xx_hal_tim.h"
 
 /*

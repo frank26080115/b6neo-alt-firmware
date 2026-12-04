@@ -198,6 +198,8 @@ extern const char* const        on_off_labels[6][2];
 void     handle_task_parameters_input(void);
 void     handle_system_settings_menu_input(void);
 void     handle_preference_menu_input(void);
+void return_to_dashboard_for_dc_power(void);
+void return_from_cell_monitor(void);
 void     handle_dc_power_menu_input(void);
 void     handle_system_info_input(void);
 void     handle_factory_settings_input(void);

@@ -17,6 +17,7 @@
 #include "charge_mgnt.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "b6neo_common.h"
@@ -455,6 +456,15 @@ static uint8_t              update_cell_voltage_extrema_and_sum(charger_runtime_
 static float                calibrated_adc_voltage_mv(unsigned result_slot, unsigned calibration_index);
 static float                decode_calibration_coefficient(unsigned coefficient_index);
 static uint16_t             apply_terminal_voltage_correction(uint16_t voltage_mv);
+static void service_pack_measurements_20ms(void);
+static void check_reversed_output_polarity_before_start(void);
+static void reset_session_elapsed_counters(void);
+static void dispatch_output_feedback(void);
+static void dispatch_lithium_task_mode(void);
+static void dispatch_nickel_task_mode(void);
+static void dispatch_lead_acid_task_mode(void);
+static void start_lithium_storage_discharge(void);
+static void start_nickel_charge_output(int reset_completed_cycles);
 void                        calibrate_output_current_and_dispatch_feedback(void);
 
 /* 0x080402DC - Run the input, protection and power-budget service every 100 HAL ticks. */
@@ -1412,7 +1422,7 @@ static charger_fault_code_t check_balance_connection_during_task(charger_runtime
 }
 
 /* 0x0801E56C - Run the selected regulator from current measurement processing. */
-void dispatch_output_feedback(void)
+static void dispatch_output_feedback(void)
 
 {
     const battery_task_settings_prefix_t* task    = &STOCK_PRIMARY_SETTINGS.fields.task;
@@ -1726,7 +1736,6 @@ static void start_battery_discharge_output(charger_runtime_measurements_t*  runt
 void try_start_battery_meter_resistance_test(int show_fault_dialog)
 
 {
-    int       pack_voltage_comparison;
     lv_obj_t* fault_dialog;
 
     check_reversed_output_polarity_before_start();
@@ -1740,10 +1749,9 @@ void try_start_battery_meter_resistance_test(int show_fault_dialog)
             }
             else
             {
-                pack_voltage_comparison = compare_with_tolerance(charger_runtime_state.cell_voltage_sum_mv,
-                                                                 charger_runtime_state.output_voltage_mv,
-                                                                 1000);
-                if ((pack_voltage_comparison == 0) || (charger_runtime_state.detected_series_cells == 0))
+                const int pack_voltage_error_mv =
+                    (int)charger_runtime_state.cell_voltage_sum_mv - charger_runtime_state.output_voltage_mv;
+                if (abs(pack_voltage_error_mv) <= 1000 || charger_runtime_state.detected_series_cells == 0)
                 {
                     if (charger_input_state.input_voltage_mv <= 28000)
                     {
@@ -2447,7 +2455,6 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
                                                       bool                                  startup_check)
 
 {
-    int  comparison_result;
     bool skip_startup_check;
 
     /* Settings +2 is chemistry and +3 is the working cell count; +1
@@ -2493,8 +2500,8 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.configured_cell_count_change = 0;
             return CHARGER_FAULT_CELL_COUNT;
         }
-        comparison_result = compare_with_tolerance(runtime->cell_voltage_sum_mv, runtime->output_voltage_mv, 1500);
-        if ((comparison_result == 0) || (runtime->detected_series_cells == 0))
+        const int pack_voltage_error_mv = (int)runtime->cell_voltage_sum_mv - runtime->output_voltage_mv;
+        if (abs(pack_voltage_error_mv) <= 1500 || runtime->detected_series_cells == 0)
         {
             if (task_fault_samples.balance_sum_vs_output != 0)
             {
@@ -2510,9 +2517,8 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.balance_sum_vs_output = 0;
             return CHARGER_FAULT_CELL_COUNT;
         }
-        if ((runtime->detected_series_cells == 0) ||
-            (comparison_result = compare_with_tolerance(runtime->cells.min_mv, runtime->cells.max_mv, 600),
-             comparison_result == 0))
+        if (runtime->detected_series_cells == 0 ||
+            abs((int)runtime->cells.max_mv - runtime->cells.min_mv) <= 600)
         {
             if (task_fault_samples.cell_voltage_spread != 0)
             {
@@ -2748,7 +2754,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
  * plus 20000 raw units. With output below 2000 mV and both fault
  * bytes clear,
  * latch charger fault 11 ("Reversed Polarity!"). The PC0 circuit is unverified. */
-void check_reversed_output_polarity_before_start(void)
+static void check_reversed_output_polarity_before_start(void)
 
 {
     if (adc1_scaled_results[ADC1_RESULT_OUTPUT_VOLTAGE] + 20000U < adc1_scaled_results[ADC1_RESULT_POLARITY_SENSE])
@@ -2768,7 +2774,7 @@ void check_reversed_output_polarity_before_start(void)
     return;
 }
 
-void reset_session_elapsed_counters(void)
+static void reset_session_elapsed_counters(void)
 
 {
 
@@ -3485,7 +3491,7 @@ static void refresh_pack_and_cell_voltage_estimates(charger_runtime_measurements
 
 /* 0x0801416C - Refresh pack and cell voltage estimates every 20 HAL ticks. DC Power mode uses the raw output reading.
  */
-void service_pack_measurements_20ms(void)
+static void service_pack_measurements_20ms(void)
 
 {
 
@@ -4257,8 +4263,6 @@ static bool should_check_charge_termination(charger_runtime_measurements_t*  run
 void step_lithium_storage_task(void)
 
 {
-    int voltage_comparison;
-
     if (STOCK_LITHIUM_STORAGE_TIMER_STARTED == 0)
     {
         STOCK_LITHIUM_STORAGE_TIMER_STARTED = 1;
@@ -4271,29 +4275,30 @@ void step_lithium_storage_task(void)
         {
             if (charger_runtime_state.task_state == BATTERY_TASK_PHASE_PREPARE)
             {
+                int voltage_error_mv;
+                int tolerance_mv;
                 if (charger_runtime_state.balance_connected == 0)
                 {
                     const uint16_t corrected_pack_mv =
                         apply_terminal_voltage_correction(charger_runtime_state.displayed_pack_voltage_mv);
-                    voltage_comparison =
-                        compare_with_tolerance(corrected_pack_mv,
-                                               (uint16_t)STOCK_PRIMARY_SETTINGS.fields.task.configured_series_cells *
-                                                   (int16_t)STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv,
-                                               10);
+                    const int pack_target_mv = STOCK_PRIMARY_SETTINGS.fields.task.configured_series_cells *
+                                               (int16_t)STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv;
+                    voltage_error_mv = corrected_pack_mv - pack_target_mv;
+                    tolerance_mv = 10;
                 }
                 else
                 {
-                    voltage_comparison = compare_with_tolerance(charger_runtime_state.cells.min_mv,
-                                                                STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv,
-                                                                0);
+                    voltage_error_mv = (int)charger_runtime_state.cells.min_mv -
+                                       STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv;
+                    tolerance_mv = 0;
                 }
-                if (voltage_comparison == 0)
+                if (abs(voltage_error_mv) <= tolerance_mv)
                 {
                     charger_runtime_state.task_state  = BATTERY_TASK_PHASE_STOPPED;
                     lithium_storage_direction         = LITHIUM_STORAGE_DIRECTION_CHARGE;
                     charger_runtime_state.output_mode = CHARGER_OUTPUT_CHARGE;
                 }
-                else if (voltage_comparison == 1)
+                else if (voltage_error_mv > tolerance_mv)
                 {
                     lithium_storage_direction = LITHIUM_STORAGE_DIRECTION_DISCHARGE;
                     start_lithium_storage_discharge();
@@ -4319,7 +4324,7 @@ void step_lithium_storage_task(void)
     return;
 }
 
-void start_lithium_storage_discharge(void)
+static void start_lithium_storage_discharge(void)
 
 {
 
@@ -4360,7 +4365,7 @@ void start_lithium_storage_discharge(void)
 }
 
 /* 0x0801A69C - Dispatch lithium Balance CHG, Charge, Storage, Discharge and the separate mode-6 sequence. */
-void dispatch_lithium_task_mode(void)
+static void dispatch_lithium_task_mode(void)
 
 {
 
@@ -4759,7 +4764,7 @@ static bool update_nickel_charge_current_and_detect_peak(charger_runtime_measure
     return 0;
 }
 
-void start_nickel_charge_output(int reset_completed_cycles)
+static void start_nickel_charge_output(int reset_completed_cycles)
 
 {
 
@@ -4981,7 +4986,7 @@ static void service_nickel_postcharge_current(charger_runtime_measurements_t* ru
 }
 
 /* 0x0801DF40 (FUN_0801df40) - Dispatch NiMH/NiCd task modes from settings +0x0B. */
-void dispatch_nickel_task_mode(void)
+static void dispatch_nickel_task_mode(void)
 
 {
     const battery_task_settings_prefix_t* settings = &STOCK_PRIMARY_SETTINGS.fields.task;
@@ -5280,7 +5285,7 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
 }
 
 /* 0x08020A4C (FUN_08020a4c) - Dispatch Normal, AGM and Cold Charge modes (0-2) or shared discharge (3). */
-void dispatch_lead_acid_task_mode(void)
+static void dispatch_lead_acid_task_mode(void)
 
 {
     lead_acid_task_mode_t task_mode;

@@ -33,7 +33,7 @@ typedef enum
 {
     DC_INPUT_PROFILE_ADAPTER = 0,
     DC_INPUT_PROFILE_BATTERY = 1,
-    DC_INPUT_PROFILE_PSA100  = 2,
+    DC_INPUT_PROFILE_PSA100  = 2, // SkyRC PSA100 is a dedicated 20V output power supply
 } dc_input_profile_t;
 
 /* Unmapped fields retain their stock bytes when a settings record is rewritten. */

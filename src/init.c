@@ -549,7 +549,7 @@ void set_balance_discharge_mask(uint32_t cell_mask)
 void fatal_error_handler(void)
 
 {
-    disableIRQinterrupts();
+    __disable_irq();
     do
     {
         // WARNING: Do nothing block with infinite loop

@@ -12,6 +12,7 @@
 #include "calibration.h"
 #include "charge_mgnt.h"
 #include "lv_utils.h"
+#include "middle/lcd.h"
 #include "nvm_config.h"
 #include "screens.h"
 #include "main.h"
@@ -96,7 +97,7 @@ lv_obj_t* dc_input_rows[DC_INPUT_ROW_COUNT];
 system_setting_widgets_t system_setting_widgets = {0};
 lv_obj_t*                system_setting_rows[SYSTEM_SETTING_ROW_COUNT];
 
-/* Buttons for the Adapter, Battery and PSA100 profiles. */
+/* Buttons for the Adapter, Battery and PSA100 profiles. PSA100 is a SkyRC 20 V power supply. */
 lv_obj_t* dc_input_profile_buttons[3];
 
 static uint8_t dashboard_rebuild_requested = 0;
@@ -175,6 +176,8 @@ static const char* const task_limit_disabled_labels[] = {
     "Выкл",
 };
 
+static void leave_dc_power_screen(void);
+static void leave_dc_input_source_screen(void);
 static uint8_t preference_language_index(void);
 static void    close_task_parameter_roller(lv_obj_t* roller, task_parameters_row_t row);
 static void    close_preference_roller(lv_obj_t* roller);
@@ -1867,7 +1870,7 @@ void return_from_cell_monitor(void)
     }
 }
 
-void leave_dc_power_screen(void)
+static void leave_dc_power_screen(void)
 
 {
     dc_power_widgets.roller_open = 0;
@@ -1876,7 +1879,7 @@ void leave_dc_power_screen(void)
     return;
 }
 
-void leave_dc_input_source_screen(void)
+static void leave_dc_input_source_screen(void)
 
 {
     settings_save_pending = 1;

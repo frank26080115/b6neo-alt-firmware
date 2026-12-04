@@ -20,5 +20,7 @@ void lcd_reset_and_init(void);
 void lcd_lvgl_flush(lv_disp_drv_t* display_driver, const lv_area_t* area, lv_color_t* pixels);
 void lv_port_disp_hardware_init_stub(void);
 void lcd_service_backlight(lcd_backlight_state_t* backlight_state);
+void lcd_apply_saved_backlight_brightness(void);
+void lcd_set_backlight_duty_percent(uint32_t duty_percent);
 
 #endif /* B6NEO_MIDDLE_LCD_H */

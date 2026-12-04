@@ -1,6 +1,7 @@
 #ifndef B6NEO_MIDDLE_I2C_H
 #define B6NEO_MIDDLE_I2C_H
 
+#include "stm32f1xx_hal_dma.h"
 #include "stm32f1xx_hal_i2c.h"
 
 /*

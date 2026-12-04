@@ -56,6 +56,8 @@ SECTIONS
         . = ALIGN(4);
         __bss_end = .;
     } > RAM AT > RAM
+
+    __heap_start = ALIGN(__bss_end, 8);
 }
 
 ASSERT(ORIGIN(FLASH) == 0x0800C000, "Application flash must start after the bootloader")
@@ -64,4 +66,4 @@ ASSERT((LENGTH(FLASH) & 0x7FF) == 0, "Application flash must end on an erase-pag
 ASSERT((ADDR(.isr_vector) & 0x1FF) == 0, "Vector table must be 512-byte aligned")
 ASSERT(SIZEOF(.isr_vector) == 76 * 4, "Expected 16 core vectors and 60 STM32F103xE IRQ vectors")
 ASSERT((__stack_top & 7) == 0, "Initial stack must be 8-byte aligned")
-ASSERT(__bss_end <= __stack_limit, "Static data overlaps the 1 KiB stack reserve")
+ASSERT(__heap_start <= __stack_limit, "Static data overlaps the 1 KiB stack reserve")

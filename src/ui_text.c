@@ -31,6 +31,7 @@ const char* const system_upgrade_question[6] = {
     "Обновление системы?",
 };
 
+/* PSA100 is a SkyRC 20 V power supply. */
 const char* const dc_input_profile_labels[6][3] = {
     {"Adapter", "Battery", "PSA100"},
     {"适配器 ", "电池 ", "PSA100 "},
