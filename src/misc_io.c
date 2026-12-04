@@ -2,8 +2,10 @@
  * Shared fan, buzzer, and button services.
  *
  * Own the temperature-based fan policy, audible feedback, and keypad
- * debounce and hold handling. Board GPIO and timer setup stay in the
- * hardware layer. The LVGL callback routes actions to the screens.
+
+ * * debounce and hold handling. Board GPIO and timer setup stay in the
+ * hardware layer. The LVGL callback routes
+ * actions to the screens.
  */
 
 #include "misc_io.h"
@@ -20,61 +22,56 @@
 #include "b6neo_types.h"
 
 /* Stock 0x20003614: track one press from the first active sample to
- * release or hold detection. Timing values are set during application startup. */
+ * release or hold detection. Timing values are set
+ * during application startup. */
 typedef struct
 {
-  uint8_t tracking_press;
-  uint32_t press_started_ms;
-  uint16_t debounce_ms;
-  uint16_t hold_threshold_ms;
+    uint8_t  tracking_press;
+    uint32_t press_started_ms;
+    uint16_t debounce_ms;
+    uint16_t hold_threshold_ms;
 } keypad_timing_t;
 
 typedef struct
 {
-  uint8_t request;
-  uint8_t step;
+    uint8_t request;
+    uint8_t step;
 } buzzer_sequence_t;
 
 _Static_assert(offsetof(keypad_timing_t, press_started_ms) == 4, "keypad tick offset");
 
-b6neo_keypad_action_t keypad_action = B6NEO_KEY_NONE; /* Stock action at 0x2000019C. */
-uint8_t keypad_hold_rearm_request;             /* Stock 0x20000194. */
-static keypad_timing_t keypad_timing;
-static uint8_t keypad_hold_armed = 1;          /* Stock 0x2000019E. */
+b6neo_keypad_action_t        keypad_action = B6NEO_KEY_NONE; /* Stock action at 0x2000019C. */
+uint8_t                      keypad_hold_rearm_request;      /* Stock 0x20000194. */
+static keypad_timing_t       keypad_timing;
+static uint8_t               keypad_hold_armed       = 1;              /* Stock 0x2000019E. */
 static b6neo_keypad_action_t keypad_candidate_action = B6NEO_KEY_NONE; /* Stock candidate at 0x2000019D. */
-static uint32_t last_key_action_tick_ms;       /* Stock 0x20000198. */
 
-static buzzer_sequence_t repeating_alert = { .step = 0x10 };      /* Stock 0x200001FC and 0x20000202. */
-static buzzer_sequence_t three_tone_sequence = { .step = 4 };     /* Stock 0x200001FD and 0x20000201. */
-static buzzer_sequence_t completion_sequence = { .step = 0x0B };  /* Stock 0x200001FE and 0x200001FF. */
-static uint8_t buzzer_duty_percent = 10;       /* Stock 0x20000200. */
-static uint32_t completion_repeat_ticks;       /* Stock 0x20000204. */
-static uint32_t last_buzzer_sequence_tick_ms;  /* Stock 0x20000098. */
+static buzzer_sequence_t repeating_alert     = {.step = 0x10}; /* Stock 0x200001FC and 0x20000202. */
+static buzzer_sequence_t three_tone_sequence = {.step = 4};    /* Stock 0x200001FD and 0x20000201. */
+static buzzer_sequence_t completion_sequence = {.step = 0x0B}; /* Stock 0x200001FE and 0x200001FF. */
+static uint8_t           buzzer_duty_percent = 10;             /* Stock 0x20000200. */
+static uint32_t          completion_repeat_ticks;              /* Stock 0x20000204. */
+static uint32_t          last_buzzer_sequence_tick_ms;         /* Stock 0x20000098. */
 
 enum
 {
-  BUZZER_TIMER_HZ = 1000000,
+    BUZZER_TIMER_HZ = 1000000,
 };
 
 /* Stock 0x0804071A: descending ADC thresholds for 0.0 through 110.0 degrees. */
 static const uint16_t ntc_adc_thresholds[] = {
-  784, 775, 766, 757, 747, 738, 728, 717, 707, 696, 685, 674,
-  662, 651, 639, 627, 616, 604, 593, 581, 569, 558, 546, 535,
-  523, 512, 501, 490, 479, 469, 459, 448, 438, 427, 416, 406,
-  395, 385, 375, 364, 354, 345, 335, 326, 318, 310, 302, 294,
-  286, 278, 270, 263, 256, 248, 241, 234, 228, 221, 215, 209,
-  203, 197, 191, 186, 180, 175, 169, 164, 159, 154, 150, 145,
-  141, 137, 133, 129, 126, 123, 119, 116, 113, 110, 107, 104,
-  101, 99, 96, 93, 90, 88, 85, 83, 81, 79, 77, 75,
-  73, 70, 68, 66, 64, 62, 60, 59, 57, 55, 54, 53,
-  51, 50, 49,
+    784, 775, 766, 757, 747, 738, 728, 717, 707, 696, 685, 674, 662, 651, 639, 627, 616, 604, 593, 581, 569, 558, 546,
+    535, 523, 512, 501, 490, 479, 469, 459, 448, 438, 427, 416, 406, 395, 385, 375, 364, 354, 345, 335, 326, 318, 310,
+    302, 294, 286, 278, 270, 263, 256, 248, 241, 234, 228, 221, 215, 209, 203, 197, 191, 186, 180, 175, 169, 164, 159,
+    154, 150, 145, 141, 137, 133, 129, 126, 123, 119, 116, 113, 110, 107, 104, 101, 99,  96,  93,  90,  88,  85,  83,
+    81,  79,  77,  75,  73,  70,  68,  66,  64,  62,  60,  59,  57,  55,  54,  53,  51,  50,  49,
 };
 
 static b6neo_keypad_action_t scan_debounced_keypad_action(int rearm_hold);
-static int temperature_from_adc_lookup(int adc_sample);
-static uint32_t step_three_tone_sequence(uint32_t request);
-static void step_repeating_buzzer_alert(uint32_t request);
-static void step_completion_buzzer_sequence(uint32_t request);
+static int                   temperature_from_adc_lookup(int adc_sample);
+static uint32_t              step_three_tone_sequence(uint32_t request);
+static void                  step_repeating_buzzer_alert(uint32_t request);
+static void                  step_completion_buzzer_sequence(uint32_t request);
 
 /* Stock v2.17 routines retained for review while their dependencies are ported. */
 
@@ -83,421 +80,510 @@ void service_buzzer(void)
 
 {
 
-  if (stock_charger_input_status->tone_ticks_remaining == 0) {
-    HAL_TIM_PWM_Stop(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL);
-  }
-  else {
-    stock_charger_input_status->tone_ticks_remaining = stock_charger_input_status->tone_ticks_remaining + -1;
-    HAL_TIM_PWM_Start(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL);
-  }
-  const int32_t sequence_elapsed_ms = elapsed_hal_ticks(last_buzzer_sequence_tick_ms);
-  /* Tone durations count SysTicks. Sequence decisions use HAL_GetTick. */
-  if (sequence_elapsed_ms >= 200) {
-    step_three_tone_sequence(0);
-    step_repeating_buzzer_alert(0);
-    step_completion_buzzer_sequence(0);
-    if (0xfd < stock_charger_runtime->task_status) {
-      if (((uint32_t)stock_charger_runtime->output_voltage_mv <
-           ((uint32_t)stock_charger_runtime->terminal_pack_voltage_mv * 5) / 10) && (completion_sequence.step < 0xb)) {
-        completion_sequence.step = 0xb;
-      }
+    if (charger_input_state.tone_ticks_remaining == 0)
+    {
+        HAL_TIM_PWM_Stop(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL);
     }
-    last_buzzer_sequence_tick_ms = HAL_GetTick();
-  }
-  return;
+    else
+    {
+        --charger_input_state.tone_ticks_remaining;
+        HAL_TIM_PWM_Start(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL);
+    }
+    const int32_t sequence_elapsed_ms = elapsed_hal_ticks(last_buzzer_sequence_tick_ms);
+    /* Tone durations count SysTicks. Sequence decisions use HAL_GetTick. */
+    if (sequence_elapsed_ms >= 200)
+    {
+        step_three_tone_sequence(0);
+        step_repeating_buzzer_alert(0);
+        step_completion_buzzer_sequence(0);
+        if (charger_runtime_state.task_status >= CHARGER_TASK_STATUS_STOPPED)
+        {
+            if (((uint32_t)charger_runtime_state.output_voltage_mv <
+                 ((uint32_t)charger_runtime_state.terminal_pack_voltage_mv * 5) / 10) &&
+                (completion_sequence.step < 0xb))
+            {
+                completion_sequence.step = 0xb;
+            }
+        }
+        last_buzzer_sequence_tick_ms = HAL_GetTick();
+    }
+    return;
 }
 
 /* 0x08013B34 - Convert the sampled temperature and drive PB7 using startup and temperature hysteresis. */
 void update_temperature_and_fan_control(void)
 
 {
-  uint16_t temperature_tenths;
-  uint32_t now_ms;
-  uint16_t idle_threshold_offset;
+    uint16_t temperature_tenths;
+    uint32_t now_ms;
+    uint16_t idle_threshold_offset;
 
-  temperature_tenths = temperature_from_adc_lookup((stock_adc1_scaled_results[ADC1_RESULT_THERMISTOR] & 0xfffff) >> 4);
-  *stock_charger_input_status->temperature_tenths = temperature_tenths;
-  if (8000 < stock_charger_input_status->input_voltage_mv) {
-    if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == 0) {
-      idle_threshold_offset = 150;
+    temperature_tenths = temperature_from_adc_lookup((adc1_scaled_results[ADC1_RESULT_THERMISTOR] & 0xfffff) >> 4);
+    charger_control_state.board_temperature_tenths_c = temperature_tenths;
+    if (8000 < charger_input_state.input_voltage_mv)
+    {
+        if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE)
+        {
+            idle_threshold_offset = 150;
+        }
+        else
+        {
+            idle_threshold_offset = 0;
+        }
+        now_ms = HAL_GetTick();
+        if (now_ms < 3000)
+        {
+            HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, B6NEO_FAN_ON_STATE);
+        }
+        else if (charger_control_state.board_temperature_tenths_c > (uint16_t)(idle_threshold_offset + 410U))
+        {
+            HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, B6NEO_FAN_ON_STATE);
+        }
+        else if (charger_control_state.board_temperature_tenths_c < (uint16_t)(idle_threshold_offset + 370U))
+        {
+            HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, GPIO_PIN_RESET);
+        }
     }
-    else {
-      idle_threshold_offset = 0;
-    }
-    now_ms = HAL_GetTick();
-    if (now_ms < 3000) {
-      HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, B6NEO_FAN_ON_STATE);
-    }
-    else if (*stock_charger_input_status->temperature_tenths > (uint16_t)(idle_threshold_offset + 410U)) {
-      HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, B6NEO_FAN_ON_STATE);
-    }
-    else if (*stock_charger_input_status->temperature_tenths < (uint16_t)(idle_threshold_offset + 370U)) {
-      HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, GPIO_PIN_RESET);
-    }
-  }
-  return;
+    return;
 }
 
 /* 0x08019208 - Sample the keypad if input is at least 7.5 V.
- * Publish the action, request a 2700 Hz key tone and timestamp the event. */
+ * Publish the action, request a 2700 Hz key tone and
+ * timestamp the event. */
 b6neo_keypad_action_t poll_keypad_action_and_beep(void)
 
 {
-  if (stock_charger_input_status->input_voltage_mv < 7500) {
-    return B6NEO_KEY_NONE;
-  }
-  keypad_action = scan_debounced_keypad_action(keypad_hold_rearm_request);
-  if (keypad_action != B6NEO_KEY_NONE) {
-    set_buzzer_tone(0xa8c,0x32,1);
-    last_key_action_tick_ms = HAL_GetTick();
-  }
-  return keypad_action;
+    if (charger_input_state.input_voltage_mv < 7500)
+    {
+        return B6NEO_KEY_NONE;
+    }
+    keypad_action = scan_debounced_keypad_action(keypad_hold_rearm_request);
+    if (keypad_action != B6NEO_KEY_NONE)
+    {
+        set_buzzer_tone(2700, 50, 1);
+    }
+    return keypad_action;
 }
 
 /* 0x080191F4 - Initialize debounce and default hold timing. */
 void initialize_keypad_timing(void)
 
 {
-  keypad_timing.debounce_ms = 5;
-  keypad_timing.hold_threshold_ms = 1000;
-  return;
+    keypad_timing.debounce_ms       = 5;
+    keypad_timing.hold_threshold_ms = 1000;
+    return;
 }
 
 /* 0x08021E54 - Set the TIM2 CH1 period, PWM duty and tone duration. */
-void set_buzzer_tone(int frequency_hz,int duration_ticks,int enabled)
+void set_buzzer_tone(int frequency_hz, int duration_ticks, int enabled)
 
 {
-  uint32_t timer_period;
+    uint32_t timer_period;
 
-  timer_period = BUZZER_TIMER_HZ / frequency_hz & 0xffff;
-  stock_charger_input_status->tone_ticks_remaining = (uint16_t)duration_ticks;
-  if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == '\0') {
-    buzzer_duty_percent = 0;
-  }
-  else if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == '\x01') {
-    buzzer_duty_percent = 2;
-    stock_charger_input_status->tone_ticks_remaining = (uint16_t)((duration_ticks - (duration_ticks >> 0x1f) & 0x1ffffU) >> 1);
-  }
-  else if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == '\x02') {
-    buzzer_duty_percent = 5;
-  }
-  else if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == '\x03') {
-    buzzer_duty_percent = 10;
-  }
-  if (buzzer_duty_percent == 0) {
-    stock_charger_input_status->tone_ticks_remaining = 0;
-  }
-  else {
-    __HAL_TIM_SET_AUTORELOAD(&buzzer_pwm_timer, timer_period);
-    if (enabled == 0) {
-      stock_charger_input_status->tone_compare = 0;
+    timer_period                             = BUZZER_TIMER_HZ / frequency_hz & 0xffff;
+    charger_input_state.tone_ticks_remaining = (uint16_t)duration_ticks;
+    if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == 0)
+    {
+        buzzer_duty_percent = 0;
     }
-    else {
-      stock_charger_input_status->tone_compare = (uint16_t)((timer_period * buzzer_duty_percent) / 100);
+    else if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == 1)
+    {
+        buzzer_duty_percent = 2;
+        charger_input_state.tone_ticks_remaining =
+            (uint16_t)((duration_ticks - (duration_ticks >> 0x1f) & 0x1ffffU) >> 1);
     }
-    __HAL_TIM_SET_COMPARE(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL,
-                          stock_charger_input_status->tone_compare);
-  }
-  return;
+    else if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == 2)
+    {
+        buzzer_duty_percent = 5;
+    }
+    else if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == 3)
+    {
+        buzzer_duty_percent = 10;
+    }
+    if (buzzer_duty_percent == 0)
+    {
+        charger_input_state.tone_ticks_remaining = 0;
+    }
+    else
+    {
+        __HAL_TIM_SET_AUTORELOAD(&buzzer_pwm_timer, timer_period);
+        if (enabled == 0)
+        {
+            charger_input_state.tone_compare = 0;
+        }
+        else
+        {
+            charger_input_state.tone_compare = (uint16_t)((timer_period * buzzer_duty_percent) / 100);
+        }
+        __HAL_TIM_SET_COMPARE(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL, charger_input_state.tone_compare);
+    }
+    return;
 }
 
 /* 0x08018F98 - Poll three active-low inputs. Qualify a tap on release
- * after 5 ms. Recognize holds and PC15 key combinations at the hold threshold.
+ * after 5 ms. Recognize holds and PC15 key
+ * combinations at the hold threshold.
  * Menus generally use PC14 for down, PA10 for up and PC15 for confirm. */
 static b6neo_keypad_action_t scan_debounced_keypad_action(int rearm_hold)
 
 {
-  GPIO_PinState pin_state;
-  uint32_t now_ms;
+    GPIO_PinState pin_state;
+    uint32_t      now_ms;
 
-  /* The screen handler can rearm an ongoing hold for repeat input. */
-  if (rearm_hold != 0) {
-    keypad_hold_armed = '\x01';
-  }
-  if ((keypad_hold_armed != '\0') &&
-     (((((pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN), pin_state == GPIO_PIN_RESET ||
-         (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state == GPIO_PIN_RESET)) ||
-        (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN), pin_state == GPIO_PIN_RESET)) ||
-       ((pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN), pin_state == GPIO_PIN_RESET &&
-        (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state == GPIO_PIN_RESET)))) && (keypad_timing.tracking_press == '\0')))) {
-    /* Start timing on the first active-low sample. */
-    keypad_timing.tracking_press = 1;
-    keypad_timing.press_started_ms = HAL_GetTick();
-  }
-  now_ms = HAL_GetTick();
-  if (((keypad_hold_armed != '\0') &&
-      ((uint32_t)keypad_timing.debounce_ms <= (uint32_t)(now_ms - keypad_timing.press_started_ms))) &&
-     (keypad_timing.tracking_press == '\x01')) {
-    pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN);
-    if (pin_state == GPIO_PIN_RESET) {
-      keypad_candidate_action = B6NEO_KEY_PC14_TAP;
+    /* The screen handler can rearm an ongoing hold for repeat input. */
+    if (rearm_hold != 0)
+    {
+        keypad_hold_armed = 1;
     }
-    else {
-      pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN);
-      if (pin_state == GPIO_PIN_RESET) {
-        keypad_candidate_action = B6NEO_KEY_PA10_TAP;
-      }
-      else {
-        pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
-        if (pin_state == GPIO_PIN_RESET) {
-          keypad_candidate_action = B6NEO_KEY_PC15_TAP;
+    if ((keypad_hold_armed != 0) &&
+        (((((pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN),
+             pin_state == GPIO_PIN_RESET || (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN),
+                                             pin_state == GPIO_PIN_RESET)) ||
+            (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN),
+             pin_state == GPIO_PIN_RESET)) ||
+           ((pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN),
+             pin_state == GPIO_PIN_RESET && (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN),
+                                             pin_state == GPIO_PIN_RESET)))) &&
+          (keypad_timing.tracking_press == 0))))
+    {
+        /* Start timing on the first active-low sample. */
+        keypad_timing.tracking_press   = 1;
+        keypad_timing.press_started_ms = HAL_GetTick();
+    }
+    now_ms = HAL_GetTick();
+    if (((keypad_hold_armed != 0) &&
+         ((uint32_t)keypad_timing.debounce_ms <= (uint32_t)(now_ms - keypad_timing.press_started_ms))) &&
+        (keypad_timing.tracking_press == 1))
+    {
+        pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN);
+        if (pin_state == GPIO_PIN_RESET)
+        {
+            keypad_candidate_action = B6NEO_KEY_PC14_TAP;
         }
-      }
+        else
+        {
+            pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN);
+            if (pin_state == GPIO_PIN_RESET)
+            {
+                keypad_candidate_action = B6NEO_KEY_PA10_TAP;
+            }
+            else
+            {
+                pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
+                if (pin_state == GPIO_PIN_RESET)
+                {
+                    keypad_candidate_action = B6NEO_KEY_PC15_TAP;
+                }
+            }
+        }
+        if ((((active_screen_id == B6NEO_SCREEN_MAIN_CHARGER) &&
+              (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN),
+               pin_state == GPIO_PIN_RESET)) &&
+             (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state != GPIO_PIN_RESET)) &&
+            (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN), pin_state != GPIO_PIN_RESET))
+        {
+            /* Main screen with PC15 alone uses a five-second hold. */
+            keypad_timing.hold_threshold_ms = 5000;
+        }
+        else
+        {
+            if (keypad_candidate_action == B6NEO_KEY_PC15_TAP)
+            {
+                keypad_timing.hold_threshold_ms = 2000;
+            }
+            else
+            {
+                keypad_timing.hold_threshold_ms = 1000;
+            }
+        }
+        now_ms = HAL_GetTick();
+        if ((uint32_t)keypad_timing.hold_threshold_ms <= (uint32_t)(now_ms - keypad_timing.press_started_ms))
+        {
+            keypad_hold_armed = 0;
+            pin_state         = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
+            if (((pin_state == GPIO_PIN_RESET) &&
+                 (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN),
+                  pin_state == GPIO_PIN_RESET)) &&
+                (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN),
+                 pin_state == GPIO_PIN_RESET))
+            {
+                return B6NEO_KEY_ALL_THREE_HOLD;
+            }
+            pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
+            if (((pin_state == GPIO_PIN_RESET) &&
+                 (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN),
+                  pin_state == GPIO_PIN_RESET)) &&
+                (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN),
+                 pin_state != GPIO_PIN_RESET))
+            {
+                return B6NEO_KEY_PC15_PA10_HOLD;
+            }
+            pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
+            if (((pin_state == GPIO_PIN_RESET) &&
+                 (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN),
+                  pin_state != GPIO_PIN_RESET)) &&
+                (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN),
+                 pin_state == GPIO_PIN_RESET))
+            {
+                return B6NEO_KEY_PC15_PC14_HOLD;
+            }
+            pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN);
+            if (pin_state == GPIO_PIN_RESET)
+            {
+                return B6NEO_KEY_PC14_HOLD;
+            }
+            pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN);
+            if (pin_state == GPIO_PIN_RESET)
+            {
+                return B6NEO_KEY_PA10_HOLD;
+            }
+            pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
+            if (pin_state == GPIO_PIN_RESET)
+            {
+                return B6NEO_KEY_PC15_HOLD;
+            }
+        }
     }
-    if ((((active_screen_id == B6NEO_SCREEN_MAIN_CHARGER) && (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN), pin_state == GPIO_PIN_RESET)) &&
-        (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state != GPIO_PIN_RESET)) &&
-       (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN), pin_state != GPIO_PIN_RESET)) {
-      /* Main screen with PC15 alone uses a five-second hold. */
-      keypad_timing.hold_threshold_ms = 5000;
+    pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN);
+    if (((pin_state == GPIO_PIN_SET) &&
+         (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state == GPIO_PIN_SET)) &&
+        (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN), pin_state == GPIO_PIN_SET))
+    {
+        now_ms = HAL_GetTick();
+        if ((((uint32_t)keypad_timing.debounce_ms <= (uint32_t)(now_ms - keypad_timing.press_started_ms)) &&
+             (now_ms = HAL_GetTick(),
+              (uint32_t)(now_ms - keypad_timing.press_started_ms) <= (uint32_t)keypad_timing.hold_threshold_ms)) &&
+            (keypad_timing.tracking_press != 0))
+        {
+            keypad_timing.tracking_press = 0;
+            return keypad_candidate_action;
+        }
+        keypad_hold_armed            = 1;
+        keypad_timing.tracking_press = 0;
+        keypad_hold_rearm_request    = 0;
     }
-    else {
-      if (keypad_candidate_action == B6NEO_KEY_PC15_TAP) {
-        keypad_timing.hold_threshold_ms = 2000;
-      }
-      else {
-        keypad_timing.hold_threshold_ms = 1000;
-      }
-    }
-    now_ms = HAL_GetTick();
-    if ((uint32_t)keypad_timing.hold_threshold_ms <= (uint32_t)(now_ms - keypad_timing.press_started_ms)) {
-      keypad_hold_armed = '\0';
-      pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
-      if (((pin_state == GPIO_PIN_RESET) && (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state == GPIO_PIN_RESET)) &&
-         (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN), pin_state == GPIO_PIN_RESET)) {
-        return B6NEO_KEY_ALL_THREE_HOLD;
-      }
-      pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
-      if (((pin_state == GPIO_PIN_RESET) && (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state == GPIO_PIN_RESET)) &&
-         (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN), pin_state != GPIO_PIN_RESET)) {
-        return B6NEO_KEY_PC15_PA10_HOLD;
-      }
-      pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
-      if (((pin_state == GPIO_PIN_RESET) && (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state != GPIO_PIN_RESET)) &&
-         (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN), pin_state == GPIO_PIN_RESET)) {
-        return B6NEO_KEY_PC15_PC14_HOLD;
-      }
-      pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN);
-      if (pin_state == GPIO_PIN_RESET) {
-        return B6NEO_KEY_PC14_HOLD;
-      }
-      pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN);
-      if (pin_state == GPIO_PIN_RESET) {
-        return B6NEO_KEY_PA10_HOLD;
-      }
-      pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN);
-      if (pin_state == GPIO_PIN_RESET) {
-        return B6NEO_KEY_PC15_HOLD;
-      }
-    }
-  }
-  pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN);
-  if (((pin_state == GPIO_PIN_SET) && (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state == GPIO_PIN_SET)) &&
-     (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_CONFIRM_PORT, B6NEO_BUTTON_CONFIRM_PIN), pin_state == GPIO_PIN_SET)) {
-    now_ms = HAL_GetTick();
-    if ((((uint32_t)keypad_timing.debounce_ms <= (uint32_t)(now_ms - keypad_timing.press_started_ms)) &&
-        (now_ms = HAL_GetTick(),
-        (uint32_t)(now_ms - keypad_timing.press_started_ms) <= (uint32_t)keypad_timing.hold_threshold_ms)) &&
-       (keypad_timing.tracking_press != '\0')) {
-      keypad_timing.tracking_press = '\0';
-      return keypad_candidate_action;
-    }
-    keypad_hold_armed = '\x01';
-    keypad_timing.tracking_press = '\0';
-    keypad_hold_rearm_request = 0;
-  }
-  return B6NEO_KEY_NONE;
+    return B6NEO_KEY_NONE;
 }
 
 /* A request is consumed when service_buzzer next processes the pattern. */
 void request_repeating_buzzer_alert(void)
 {
-  repeating_alert.request = 1;
+    repeating_alert.request = 1;
 }
 
 void request_three_tone_sequence(void)
 {
-  three_tone_sequence.request = 1;
+    three_tone_sequence.request = 1;
 }
 
 void request_completion_buzzer_sequence(void)
 {
-  completion_sequence.request = 1;
+    completion_sequence.request = 1;
 }
 
 void silence_completion_buzzer_sequence(void)
 {
-  if (completion_sequence.step < 0x0B) {
-    completion_sequence.step = 0x0B;
-  }
+    if (completion_sequence.step < 0x0B)
+    {
+        completion_sequence.step = 0x0B;
+    }
 }
 
 /* 0x08022110 - Advance the three-tone pattern when the previous tone has ended. */
 static uint32_t step_three_tone_sequence(uint32_t request)
 
 {
-  uint8_t step;
-  uint32_t sequence_done;
+    uint8_t  step;
+    uint32_t sequence_done;
 
-  if (three_tone_sequence.request == request) {
-    if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == '\0') {
-      sequence_done = 1;
-    }
-    else if (stock_charger_input_status->tone_ticks_remaining == 0) {
-      step = three_tone_sequence.step;
-      if (step == '\0') {
-        set_buzzer_tone(0xa8c,700,1);
-        three_tone_sequence.step = three_tone_sequence.step + '\x01';
-      }
-      else if (step == '\x01') {
-        set_buzzer_tone(0xaf0,600,1);
-        three_tone_sequence.step = three_tone_sequence.step + '\x01';
-      }
-      else if (step == '\x02') {
-        set_buzzer_tone(0xb54,500,1);
-        three_tone_sequence.step = three_tone_sequence.step + '\x01';
-      }
-      else {
-        if (step != '\x03') {
-          return 1;
+    if (three_tone_sequence.request == request)
+    {
+        if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == 0)
+        {
+            sequence_done = 1;
         }
-        three_tone_sequence.step = UINT8_MAX;
-      }
-      sequence_done = 0;
+        else if (charger_input_state.tone_ticks_remaining == 0)
+        {
+            step = three_tone_sequence.step;
+            if (step == 0)
+            {
+                set_buzzer_tone(2700, 700, 1);
+                ++three_tone_sequence.step;
+            }
+            else if (step == 1)
+            {
+                set_buzzer_tone(2800, 600, 1);
+                ++three_tone_sequence.step;
+            }
+            else if (step == 2)
+            {
+                set_buzzer_tone(2900, 500, 1);
+                ++three_tone_sequence.step;
+            }
+            else
+            {
+                if (step != 3)
+                {
+                    return 1;
+                }
+                three_tone_sequence.step = UINT8_MAX;
+            }
+            sequence_done = 0;
+        }
+        else
+        {
+            sequence_done = 0;
+        }
     }
-    else {
-      sequence_done = 0;
+    else
+    {
+        three_tone_sequence.request = (uint8_t)request;
+        sequence_done               = 0;
+        three_tone_sequence.step    = 0;
     }
-  }
-  else {
-    three_tone_sequence.request = (uint8_t)request;
-    sequence_done = 0;
-    three_tone_sequence.step = '\0';
-  }
-  return sequence_done;
+    return sequence_done;
 }
 
 /* 0x08022090 - Advance the alternating tone and silence pattern. */
 static void step_repeating_buzzer_alert(uint32_t request)
 
 {
-  uint8_t previous_step;
-  if (repeating_alert.request == request) {
-    if ((STOCK_SECONDARY_SETTINGS.fields.buzzer_volume != '\0') && (stock_charger_input_status->tone_ticks_remaining == 0)) {
-      previous_step = repeating_alert.step;
-      repeating_alert.step = repeating_alert.step + 1;
-      if (previous_step < 0x10) {
-        if ((uint32_t)repeating_alert.step + ((int)(uint32_t)repeating_alert.step >> 1) * -2 == 1) {
-          set_buzzer_tone(0xa8c,200,1);
+    uint8_t previous_step;
+    if (repeating_alert.request == request)
+    {
+        if ((STOCK_SECONDARY_SETTINGS.fields.buzzer_volume != 0) && (charger_input_state.tone_ticks_remaining == 0))
+        {
+            previous_step = repeating_alert.step;
+            ++repeating_alert.step;
+            if (previous_step < 0x10)
+            {
+                if ((uint32_t)repeating_alert.step + ((int)(uint32_t)repeating_alert.step >> 1) * -2 == 1)
+                {
+                    set_buzzer_tone(2700, 200, 1);
+                }
+                else
+                {
+                    set_buzzer_tone(2700, 100, 0);
+                }
+            }
+            else
+            {
+                repeating_alert.step = 0x10;
+            }
         }
-        else {
-          set_buzzer_tone(0xa8c,100,0);
-        }
-      }
-      else {
-        repeating_alert.step = 0x10;
-      }
     }
-  }
-  else {
-    repeating_alert.request = (uint8_t)request;
-    repeating_alert.step = 0;
-  }
-  return;
+    else
+    {
+        repeating_alert.request = (uint8_t)request;
+        repeating_alert.step    = 0;
+    }
+    return;
 }
 
 /* 0x08021F08 - Advance the multi-tone completion pattern. Preference settings control repeat behavior. */
 static void step_completion_buzzer_sequence(uint32_t request)
 
 {
-  if (completion_sequence.request == request) {
-    if ((STOCK_SECONDARY_SETTINGS.fields.buzzer_volume != '\0') && (stock_charger_input_status->tone_ticks_remaining == 0)) {
-      switch(completion_sequence.step) {
-      case '\0':
-        completion_repeat_ticks = 0;
-        set_buzzer_tone(0xb86,0xfa,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\x01':
-        set_buzzer_tone(0xb22,0xfa,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\x02':
-        set_buzzer_tone(0xabe,0xfa,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\x03':
-        set_buzzer_tone(0xb86,0xfa,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\x04':
-        set_buzzer_tone(0xb22,600,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\x05':
-        set_buzzer_tone(0xb86,0xfa,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\x06':
-        set_buzzer_tone(0xb22,0xfa,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\a':
-        set_buzzer_tone(0xabe,0xfa,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\b':
-        set_buzzer_tone(0xb86,0xfa,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\t':
-        set_buzzer_tone(0xb22,600,1);
-        completion_sequence.step = completion_sequence.step + '\x01';
-        break;
-      case '\n':
-        if (STOCK_SECONDARY_SETTINGS.fields.repeat_completion_buzzer == '\x01') {
-          completion_repeat_ticks = completion_repeat_ticks + 1;
-          if (completion_repeat_ticks >= 9000) {
-            completion_sequence.step = '\0';
-          }
+    if (completion_sequence.request == request)
+    {
+        if ((STOCK_SECONDARY_SETTINGS.fields.buzzer_volume != 0) && (charger_input_state.tone_ticks_remaining == 0))
+        {
+            switch (completion_sequence.step)
+            {
+            case 0:
+                completion_repeat_ticks = 0;
+                set_buzzer_tone(2950, 250, 1);
+                ++completion_sequence.step;
+                break;
+            case 1:
+                set_buzzer_tone(2850, 250, 1);
+                ++completion_sequence.step;
+                break;
+            case 2:
+                set_buzzer_tone(2750, 250, 1);
+                ++completion_sequence.step;
+                break;
+            case 3:
+                set_buzzer_tone(2950, 250, 1);
+                ++completion_sequence.step;
+                break;
+            case 4:
+                set_buzzer_tone(2850, 600, 1);
+                ++completion_sequence.step;
+                break;
+            case 5:
+                set_buzzer_tone(2950, 250, 1);
+                ++completion_sequence.step;
+                break;
+            case 6:
+                set_buzzer_tone(2850, 250, 1);
+                ++completion_sequence.step;
+                break;
+            case 7:
+                set_buzzer_tone(2750, 250, 1);
+                ++completion_sequence.step;
+                break;
+            case 8:
+                set_buzzer_tone(2950, 250, 1);
+                ++completion_sequence.step;
+                break;
+            case 9:
+                set_buzzer_tone(2850, 600, 1);
+                ++completion_sequence.step;
+                break;
+            case 10:
+                if (STOCK_SECONDARY_SETTINGS.fields.repeat_completion_buzzer == 1)
+                {
+                    completion_repeat_ticks = completion_repeat_ticks + 1;
+                    if (completion_repeat_ticks >= 9000)
+                    {
+                        completion_sequence.step = 0;
+                    }
+                }
+                else
+                {
+                    completion_sequence.step = UINT8_MAX;
+                }
+            }
         }
-        else {
-          completion_sequence.step = UINT8_MAX;
-        }
-      }
     }
-  }
-  else {
-    completion_sequence.request = (uint8_t)request;
-    completion_sequence.step = '\0';
-  }
-  return;
+    else
+    {
+        completion_sequence.request = (uint8_t)request;
+        completion_sequence.step    = 0;
+    }
+    return;
 }
 
 /* 0x0800E778 - Interpolate the temperature lookup table. */
 static int temperature_from_adc_lookup(int adc_sample)
 
 {
-  const size_t threshold_count = sizeof(ntc_adc_thresholds) / sizeof(ntc_adc_thresholds[0]);
-  uint32_t previous_threshold;
-  int temperature_tenths;
-  uint32_t threshold_index;
+    const size_t threshold_count = sizeof(ntc_adc_thresholds) / sizeof(ntc_adc_thresholds[0]);
+    uint32_t     previous_threshold;
+    int          temperature_tenths;
+    uint32_t     threshold_index;
 
-  threshold_index = 0;
-  while (threshold_index < threshold_count &&
-         adc_sample <= (int)((uint32_t)ntc_adc_thresholds[threshold_index] * 4)) {
-    threshold_index = threshold_index + 1 & 0xff;
-  }
-  if (threshold_index == 0) {
-    temperature_tenths = 0;
-  }
-  else {
-    if (threshold_index == threshold_count) {
-      threshold_index = threshold_count - 1;
+    threshold_index = 0;
+    while (threshold_index < threshold_count && adc_sample <= (int)((uint32_t)ntc_adc_thresholds[threshold_index] * 4))
+    {
+        threshold_index = threshold_index + 1 & 0xff;
     }
-    previous_threshold = ntc_adc_thresholds[threshold_index - 1] & 0x3fff;
-    temperature_tenths = (threshold_index - 1 & 0xff) * 10 +
-            ((int)((adc_sample + previous_threshold * -4) * 10) /
-             (int)((ntc_adc_thresholds[threshold_index] & 0x3fff) * 4 + previous_threshold * -4) & 0xffU);
-  }
-  return temperature_tenths;
+    if (threshold_index == 0)
+    {
+        temperature_tenths = 0;
+    }
+    else
+    {
+        if (threshold_index == threshold_count)
+        {
+            threshold_index = threshold_count - 1;
+        }
+        previous_threshold = ntc_adc_thresholds[threshold_index - 1] & 0x3fff;
+        temperature_tenths = (threshold_index - 1 & 0xff) * 10 +
+                             ((int)((adc_sample + previous_threshold * -4) * 10) /
+                                  (int)((ntc_adc_thresholds[threshold_index] & 0x3fff) * 4 + previous_threshold * -4) &
+                              0xffU);
+    }
+    return temperature_tenths;
 }

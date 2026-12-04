@@ -9,10 +9,10 @@
  * Board and application bring-up entry point and initialization status.
  */
 
-extern volatile uint8_t board_application_ready;
-extern TIM_HandleTypeDef buzzer_pwm_timer;
-extern TIM_HandleTypeDef board_service_timer;
-extern TIM_HandleTypeDef lcd_backlight_pwm_timer;
+extern volatile uint8_t   board_application_ready;
+extern TIM_HandleTypeDef  buzzer_pwm_timer;
+extern TIM_HandleTypeDef  board_service_timer;
+extern TIM_HandleTypeDef  lcd_backlight_pwm_timer;
 extern IWDG_HandleTypeDef board_watchdog;
 
 void fatal_error_handler(void);
@@ -27,5 +27,6 @@ void board_init_tim3(void);
 void board_init_tim1(void);
 void board_init_tim4(void);
 void board_init_i2c1(void);
+void set_balance_discharge_mask(uint32_t cell_mask);
 
 #endif /* B6NEO_INIT_H */

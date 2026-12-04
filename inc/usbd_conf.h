@@ -8,11 +8,11 @@
 
 #define USBD_MAX_NUM_INTERFACES 2U
 #define USBD_SELF_POWERED       1U
-#define USBD_MAX_POWER         0U
-#define USBD_DEBUG_LEVEL       0U
+#define USBD_MAX_POWER          0U
+#define USBD_DEBUG_LEVEL        0U
 
-void *usb_device_allocate(size_t size);
-void usb_device_release(void *memory);
+void* usb_device_allocate(size_t size);
+void  usb_device_release(void* memory);
 
 #define USBD_malloc usb_device_allocate
 #define USBD_free   usb_device_release

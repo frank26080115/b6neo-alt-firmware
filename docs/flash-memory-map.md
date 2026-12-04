@@ -57,21 +57,20 @@ their pages.
 - The copied stock write routines are present in the source for review.
   The USB CDC bring-up entry point has no path that calls them.
 
-## Stock write behavior to review
+## Record writes
 
-- `write_internal_flash_halfwords` at `0x080236EC` snapshots `0x400` **bytes**
-  before erasing a `0x800`-byte page and programming `0x400` **halfwords**.
-  The upper half of the page can be rewritten from stale scratch data. That
-  half includes the active calibration record. Its multi-page path also
-  advances the destination by the halfword count as if it were a byte count.
-- `write_factory_calibration_record` passes the 60-byte record size as a
-  halfword count. `write_system_upgrade_request_record` passes 20 halfwords
-  from a 20-byte buffer. The areas beyond the logical record sizes are reserved
-  and any stray writes within them must not be treated as format fields.
-- Any later record writer needs to preserve the full erase page, including
-  neighboring records and unidentified bytes, and verify the result. The
-  paired settings records and paired calibration records share erase pages,
-  so the second record provides no independent copy if its page rewrite fails.
+The stock halfword writer at `0x080236EC` saved only the lower 1 KiB before
+erasing and rewriting a 2 KiB page. The port snapshots the full page so a
+calibration write retains the neighboring record and reserved bytes. Each
+calibration writer supplies 30 halfwords and verifies those bytes after the
+write. The factory and active records share an erase page, so they provide
+no independent recovery copy if erasing or rewriting that page is interrupted.
+
+The stock multi-page path still advances the destination by the halfword count
+as if it were a byte count. The current calibration writes fit in one page.
+The stock factory writer requests 120 bytes, beyond the 60-byte record described
+above. The System Upgrade request path still carries the stock 20-halfword
+count from a 20-byte buffer.
 
 The record addresses were checked against the corresponding literals in the
 stock update image. The application base is also written to VTOR by

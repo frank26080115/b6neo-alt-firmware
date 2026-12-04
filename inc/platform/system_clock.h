@@ -12,5 +12,6 @@ void SystemInit(void);
 
 /* Called after HAL_Init to switch to the HSE PLL and supply the USB clock. */
 bool system_clock_configure_usb(void);
+void SystemClock_Config(void);
 
 #endif /* B6NEO_PLATFORM_SYSTEM_CLOCK_H */

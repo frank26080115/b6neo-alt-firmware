@@ -23,40 +23,38 @@ typedef struct
 /* Active entry in the stock ADC1 scan at 0x200034B8. */
 typedef struct
 {
-    uint8_t entry_index;
-    uint8_t result_slot;
-    uint8_t unknown_02[2];
+    uint8_t  entry_index;
+    uint8_t  result_slot;
     uint32_t scaled_result;
-    uint16_t cleared_on_start_08;
-    uint8_t adc_channel;
+    uint8_t  adc_channel;
 } adc_scan_progress_t;
 
 enum
 {
-    ADC1_DMA_WARMUP_SAMPLES = 4,
-    ADC1_DMA_FILTER_SAMPLES = 32,
-    ADC1_DMA_TRANSFER_SAMPLES = ADC1_DMA_WARMUP_SAMPLES + ADC1_DMA_FILTER_SAMPLES,
+    ADC1_DMA_WARMUP_SAMPLES        = 4,
+    ADC1_DMA_FILTER_SAMPLES        = 32,
+    ADC1_DMA_TRANSFER_SAMPLES      = ADC1_DMA_WARMUP_SAMPLES + ADC1_DMA_FILTER_SAMPLES,
     ADC1_SCAN_FIRST_NON_CELL_ENTRY = 12,
-    ADC1_SCAN_ENTRY_COUNT = 20,
-    ADC1_RESULT_CELL_3 = 2,
-    ADC1_RESULT_INPUT_VOLTAGE = 6,
-    ADC1_RESULT_OUTPUT_VOLTAGE = 7,
-    ADC1_RESULT_AUX_ANALOG = 8,
-    ADC1_RESULT_OUTPUT_CURRENT = 9,
-    ADC1_RESULT_THERMISTOR = 10,
-    ADC1_RESULT_POLARITY_SENSE = 13,
+    ADC1_SCAN_ENTRY_COUNT          = 20,
+    ADC1_RESULT_CELL_3             = 2,
+    ADC1_RESULT_INPUT_VOLTAGE      = 6,
+    ADC1_RESULT_OUTPUT_VOLTAGE     = 7,
+    ADC1_RESULT_AUX_ANALOG         = 8,
+    ADC1_RESULT_OUTPUT_CURRENT     = 9,
+    ADC1_RESULT_THERMISTOR         = 10,
+    ADC1_RESULT_POLARITY_SENSE     = 13,
+    ADC1_RESULT_COUNT              = 15,
 };
 
-extern ADC_HandleTypeDef *const stock_adc1_handle;
-extern ADC_HandleTypeDef *const stock_adc2_handle;
-extern adc_scan_progress_t *const stock_adc1_scan_progress;
-extern uint32_t *const stock_adc1_scaled_results;
-extern uint16_t *const stock_adc1_dma_samples;
+extern ADC_HandleTypeDef   scan_adc;
+extern ADC_HandleTypeDef   fast_output_voltage_adc;
+extern adc_scan_progress_t adc1_scan_progress;
+extern uint32_t            adc1_scaled_results[ADC1_RESULT_COUNT];
+extern uint16_t            adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
 
 void calibrate_adcs_and_start_adc1_dma(void);
 /* Sort the samples in place and average the middle half. */
-uint16_t average_middle_half_adc_samples(uint16_t *samples, uint8_t sample_count);
-void configure_and_start_next_adc_sample(ADC_HandleTypeDef *adc, adc_scan_progress_t *scan,
-                                        uint32_t sample_time);
+uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count);
+void     configure_and_start_next_adc_sample(ADC_HandleTypeDef* adc, adc_scan_progress_t* scan, uint32_t sample_time);
 
 #endif /* B6NEO_MIDDLE_ADC_H */
