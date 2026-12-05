@@ -4,6 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifndef B6NEO_ENABLE_REGULATORY
+#define B6NEO_ENABLE_REGULATORY 0
+#endif
+
 /*
  * Screen initialization and UI update interfaces.
  */
@@ -127,10 +131,10 @@ const char*       localized_minute_unit(uint8_t language_index);
 
 void              initialize_and_register_screens(void);
 void              service_screen_manager(void);
-void              open_charge_setting_roller(int row_index);
-void              open_task_parameters_roller(int row_index);
-void              open_system_settings_roller(preference_row_t row_index);
-void              open_dc_power_setting_roller(dc_power_row_t row_index);
+bool              open_charge_setting_editor(int row_index);
+bool              open_task_parameter_editor(int row_index);
+bool              open_system_settings_editor(preference_row_t row_index);
+bool              open_dc_power_setting_editor(dc_power_row_t row_index);
 void              open_dc_input_source_setting_popup(dc_input_row_t popup_index);
 struct _lv_obj_t* build_dc_power_battery_warning_dialog(struct _lv_obj_t* parent);
 struct _lv_obj_t* build_charge_start_fault_dialog(struct _lv_obj_t* parent);

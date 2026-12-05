@@ -124,9 +124,11 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     case B6NEO_SCREEN_SYSTEM_UPGRADE:
         handle_system_upgrade_input();
         break;
+#if B6NEO_ENABLE_REGULATORY
     case B6NEO_SCREEN_REGULATORY:
         handle_regulatory_input();
         break;
+#endif
     case B6NEO_SCREEN_DC_INPUT_SOURCE:
         handle_dc_input_source_menu_input();
         break;

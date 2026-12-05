@@ -11,6 +11,7 @@ USB_DEVICE_DIR := libs/stm32-mw-usb-device-2.11.7
 LVGL_DIR := libs/lvgl-6.1.2
 CMSIS_CORE_INC ?= libs/CMSIS/Core/Include
 CMSIS_DEVICE_INC ?= libs/cmsis-device-f1/Include
+B6NEO_MEMORY_TRACE ?= 0
 
 C_SOURCES := $(wildcard src/*.c src/data/*.c src/middle/*.c src/platform/*.c)
 C_SOURCES += $(addprefix $(HAL_DIR)/Src/,stm32f1xx_hal.c stm32f1xx_hal_cortex.c \
@@ -28,7 +29,8 @@ OBJECT_DIRS := $(sort $(patsubst %/,%,$(dir $(OBJECTS))))
 
 ARCH_FLAGS := -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DSTM32F103xE -DLV_CONF_INCLUDE_SIMPLE -Iinc -I$(LVGL_DIR) -I"$(CMSIS_CORE_INC)" -I"$(CMSIS_DEVICE_INC)" \
-            -I$(HAL_DIR)/Inc -I$(USB_DEVICE_DIR)/Core/Inc -I$(USB_DEVICE_DIR)/Class/CDC/Inc -Ilibs/embedded_cli
+            -I$(HAL_DIR)/Inc -I$(USB_DEVICE_DIR)/Core/Inc -I$(USB_DEVICE_DIR)/Class/CDC/Inc -Ilibs/embedded_cli \
+            -DB6NEO_MEMORY_TRACE=$(B6NEO_MEMORY_TRACE)
 CFLAGS := -std=c11 -Os -g3 -Wall -Wextra -ffreestanding -ffunction-sections -fdata-sections
 LDFLAGS := -nostartfiles --specs=nosys.specs -T$(LINKER_SCRIPT)
 LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map

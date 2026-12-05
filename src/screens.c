@@ -11,7 +11,6 @@
 #include "screens.h"
 
 #include <stddef.h>
-#include <stdio.h>
 #include "ui_handle.h"
 #include "ui_text.h"
 #include "ui_fonts.h"
@@ -27,6 +26,7 @@
 #include "nvm_config.h"
 #include "sys_upgrade.h"
 #include "usb_pd.h"
+#include "usb_cli.h"
 #include "version.h"
 #include "stm32f1xx_hal.h"
 
@@ -327,7 +327,9 @@ typedef struct
 static const uint16_t preference_palette_rgb565[]       = {0xFFFF, 0x1187, 0x1187};
 static const uint16_t dc_power_palette_rgb565[]         = {0xFFFF, 0xFFFF, 0x1187, 0x1187};
 static const uint16_t system_info_palette_rgb565[]      = {0xFFFF, 0x1187, 0x1187};
+#if B6NEO_ENABLE_REGULATORY
 static const uint16_t regulatory_palette_rgb565[]       = {0xFFFF, 0x1187, 0x1187, 0xFFFF};
+#endif
 static const uint16_t dc_input_palette_rgb565[]         = {0xFFFF, 0xFFFF, 0x1187, 0x1187};
 static const uint16_t task_parameters_palette_rgb565[]  = {0xFFFF, 0x1187, 0x1187};
 static const uint16_t factory_settings_palette_rgb565[] = {0xFFFF, 0x1187};
@@ -443,6 +445,7 @@ static const char* const system_upgrade_title[] = {
     ">Mise à jour système",
     ">Обновление системы",
 };
+#if B6NEO_ENABLE_REGULATORY
 static const char* const regulatory_title[] = {
     ">Regulatory",
     ">认证",
@@ -451,6 +454,7 @@ static const char* const regulatory_title[] = {
     ">Réglementation",
     ">Сертификация",
 };
+#endif
 static const char* const dc_input_source_title[] = {
     "DC Input Source",
     "直流输入源 ",
@@ -583,9 +587,11 @@ static lv_style_t     startup_warning_title_style;
 static lv_style_t     startup_warning_message_style;
 static lv_style_t     startup_warning_hint_style;
 static lv_style_t     startup_warning_border_style;
+#if B6NEO_ENABLE_REGULATORY
 static lv_style_t     regulatory_title_style;
 static lv_style_t     regulatory_label_style;
 static lv_style_t     regulatory_header_style;
+#endif
 static lv_style_t     dc_input_title_style;
 static lv_style_t     dc_input_value_style;
 static lv_style_t     dc_input_panel_style;
@@ -813,22 +819,6 @@ static const char* const on_off_picker_text[] = {
     "OFF\nON",
     "Выкл\nВкл",
 };
-static const char* const backlight_picker_text[] = {
-    "Low\nMiddle\nHigh",
-    " 低 \n 中 \n 高 ",
-    "ロー \nミドル \nハイ ",
-    "schwach\nmittel\nhoch",
-    "Faible\nMoyen\nHaut",
-    "Низкий\nСредний\nВысокий",
-};
-static const char* const buzzer_picker_text[] = {
-    "OFF\nLow\nMiddle\nHigh",
-    " 关 \n 低 \n 中 \n 高 ",
-    "OFF\nロー \nミドル \nハイ ",
-    "OFF\nschwach\nmittel\nhoch",
-    "OFF\nFaible\nMoyen\nHaut",
-    "Выкл \n Низкий \n Средний \n Высокий ",
-};
 static const char* const completion_signal_picker_text[] = {
     "Once\nRepeat",
     "一次 \n重复 ",
@@ -949,244 +939,7 @@ static const char* const dc_input_back_row_titles[] = {
     "RETOUR",
     "Назад",
 };
-static const char charge_current_picker_text[]     = "0.2A\n0.3A\n0.4A\n0.5A\n0.6A\n0.7A\n0.8A\n0.9A\n1.0A\n1.1A\n"
-                                                     "1.2A\n1.3A\n1.4A\n1.5A\n1.6A\n1.7A\n1.8A\n1.9A\n2.0A\n2.1A\n"
-                                                     "2.2A\n2.3A\n2.4A\n2.5A\n2.6A\n2.7A\n2.8A\n2.9A\n3.0A\n3.1A\n"
-                                                     "3.2A\n3.3A\n3.4A\n3.5A\n3.6A\n3.7A\n3.8A\n3.9A\n4.0A\n4.1A\n"
-                                                     "4.2A\n4.3A\n4.4A\n4.5A\n4.6A\n4.7A\n4.8A\n4.9A\n5.0A\n5.1A\n"
-                                                     "5.2A\n5.3A\n5.4A\n5.5A\n5.6A\n5.7A\n5.8A\n5.9A\n6.0A\n6.1A\n"
-                                                     "6.2A\n6.3A\n6.4A\n6.5A\n6.6A\n6.7A\n6.8A\n6.9A\n7.0A\n7.1A\n"
-                                                     "7.2A\n7.3A\n7.4A\n7.5A\n7.6A\n7.7A\n7.8A\n7.9A\n8.0A\n8.1A\n"
-                                                     "8.2A\n8.3A\n8.4A\n8.5A\n8.6A\n8.7A\n8.8A\n8.9A\n9.0A\n9.1A\n"
-                                                     "9.2A\n9.3A\n9.4A\n9.5A\n9.6A\n9.7A\n9.8A\n9.9A\n10.0A";
-static const char discharge_current_picker_text[]  = "0.1A\n0.2A\n0.3A\n0.4A\n0.5A\n0.6A\n0.7A\n0.8A\n0.9A\n1.0A\n"
-                                                     "1.1A\n1.2A\n1.3A\n1.4A\n1.5A\n1.6A\n1.7A\n1.8A\n1.9A\n2.0A";
-static const char cycle_delay_picker_text[]        = "10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n"
-                                                     "20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n"
-                                                     "30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n"
-                                                     "40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n"
-                                                     "50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n"
-                                                     "60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n"
-                                                     "70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n"
-                                                     "80\n81\n82\n83\n84\n85\n86\n87\n88\n89\n"
-                                                     "90\n91\n92\n93\n94\n95\n96\n97\n98\n99\n"
-                                                     "100\n101\n102\n103\n104\n105\n106\n107\n108\n109\n"
-                                                     "110\n111\n112\n113\n114\n115\n116\n117\n118\n119\n"
-                                                     "120";
-static const char temperature_cutoff_picker_text[] = "40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n"
-                                                     "50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n"
-                                                     "60\n61\n62\n63\n64\n65";
-static const char safety_timer_picker_text[] =
-    "OFF\n1min\n2min\n3min\n4min\n5min\n6min\n7min\n8min\n9min\n"
-    "10min\n11min\n12min\n13min\n14min\n15min\n16min\n17min\n18min\n19min\n"
-    "20min\n21min\n22min\n23min\n24min\n25min\n26min\n27min\n28min\n29min\n"
-    "30min\n31min\n32min\n33min\n34min\n35min\n36min\n37min\n38min\n39min\n"
-    "40min\n41min\n42min\n43min\n44min\n45min\n46min\n47min\n48min\n49min\n"
-    "50min\n51min\n52min\n53min\n54min\n55min\n56min\n57min\n58min\n59min\n"
-    "60min\n61min\n62min\n63min\n64min\n65min\n66min\n67min\n68min\n69min\n"
-    "70min\n71min\n72min\n73min\n74min\n75min\n76min\n77min\n78min\n79min\n"
-    "80min\n81min\n82min\n83min\n84min\n85min\n86min\n87min\n88min\n89min\n"
-    "90min\n91min\n92min\n93min\n94min\n95min\n96min\n97min\n98min\n99min\n"
-    "100min\n101min\n102min\n103min\n104min\n105min\n106min\n107min\n108min\n109min\n"
-    "110min\n111min\n112min\n113min\n114min\n115min\n116min\n117min\n118min\n119min\n"
-    "120min\n121min\n122min\n123min\n124min\n125min\n126min\n127min\n128min\n129min\n"
-    "130min\n131min\n132min\n133min\n134min\n135min\n136min\n137min\n138min\n139min\n"
-    "140min\n141min\n142min\n143min\n144min\n145min\n146min\n147min\n148min\n149min\n"
-    "150min\n151min\n152min\n153min\n154min\n155min\n156min\n157min\n158min\n159min\n"
-    "160min\n161min\n162min\n163min\n164min\n165min\n166min\n167min\n168min\n169min\n"
-    "170min\n171min\n172min\n173min\n174min\n175min\n176min\n177min\n178min\n179min\n"
-    "180min\n181min\n182min\n183min\n184min\n185min\n186min\n187min\n188min\n189min\n"
-    "190min\n191min\n192min\n193min\n194min\n195min\n196min\n197min\n198min\n199min\n"
-    "200min\n201min\n202min\n203min\n204min\n205min\n206min\n207min\n208min\n209min\n"
-    "210min\n211min\n212min\n213min\n214min\n215min\n216min\n217min\n218min\n219min\n"
-    "220min\n221min\n222min\n223min\n224min\n225min\n226min\n227min\n228min\n229min\n"
-    "230min\n231min\n232min\n233min\n234min\n235min\n236min\n237min\n238min\n239min\n"
-    "240min\n241min\n242min\n243min\n244min\n245min\n246min\n247min\n248min\n249min\n"
-    "250min\n251min\n252min\n253min\n254min\n255min\n256min\n257min\n258min\n259min\n"
-    "260min\n261min\n262min\n263min\n264min\n265min\n266min\n267min\n268min\n269min\n"
-    "270min\n271min\n272min\n273min\n274min\n275min\n276min\n277min\n278min\n279min\n"
-    "280min\n281min\n282min\n283min\n284min\n285min\n286min\n287min\n288min\n289min\n"
-    "290min\n291min\n292min\n293min\n294min\n295min\n296min\n297min\n298min\n299min\n"
-    "300min\n301min\n302min\n303min\n304min\n305min\n306min\n307min\n308min\n309min\n"
-    "310min\n311min\n312min\n313min\n314min\n315min\n316min\n317min\n318min\n319min\n"
-    "320min\n321min\n322min\n323min\n324min\n325min\n326min\n327min\n328min\n329min\n"
-    "330min\n331min\n332min\n333min\n334min\n335min\n336min\n337min\n338min\n339min\n"
-    "340min\n341min\n342min\n343min\n344min\n345min\n346min\n347min\n348min\n349min\n"
-    "350min\n351min\n352min\n353min\n354min\n355min\n356min\n357min\n358min\n359min\n"
-    "360min\n361min\n362min\n363min\n364min\n365min\n366min\n367min\n368min\n369min\n"
-    "370min\n371min\n372min\n373min\n374min\n375min\n376min\n377min\n378min\n379min\n"
-    "380min\n381min\n382min\n383min\n384min\n385min\n386min\n387min\n388min\n389min\n"
-    "390min\n391min\n392min\n393min\n394min\n395min\n396min\n397min\n398min\n399min\n"
-    "400min\n401min\n402min\n403min\n404min\n405min\n406min\n407min\n408min\n409min\n"
-    "410min\n411min\n412min\n413min\n414min\n415min\n416min\n417min\n418min\n419min\n"
-    "420min\n421min\n422min\n423min\n424min\n425min\n426min\n427min\n428min\n429min\n"
-    "430min\n431min\n432min\n433min\n434min\n435min\n436min\n437min\n438min\n439min\n"
-    "440min\n441min\n442min\n443min\n444min\n445min\n446min\n447min\n448min\n449min\n"
-    "450min\n451min\n452min\n453min\n454min\n455min\n456min\n457min\n458min\n459min\n"
-    "460min\n461min\n462min\n463min\n464min\n465min\n466min\n467min\n468min\n469min\n"
-    "470min\n471min\n472min\n473min\n474min\n475min\n476min\n477min\n478min\n479min\n"
-    "480min\n481min\n482min\n483min\n484min\n485min\n486min\n487min\n488min\n489min\n"
-    "490min\n491min\n492min\n493min\n494min\n495min\n496min\n497min\n498min\n499min\n"
-    "500min\n501min\n502min\n503min\n504min\n505min\n506min\n507min\n508min\n509min\n"
-    "510min\n511min\n512min\n513min\n514min\n515min\n516min\n517min\n518min\n519min\n"
-    "520min\n521min\n522min\n523min\n524min\n525min\n526min\n527min\n528min\n529min\n"
-    "530min\n531min\n532min\n533min\n534min\n535min\n536min\n537min\n538min\n539min\n"
-    "540min\n541min\n542min\n543min\n544min\n545min\n546min\n547min\n548min\n549min\n"
-    "550min\n551min\n552min\n553min\n554min\n555min\n556min\n557min\n558min\n559min\n"
-    "560min\n561min\n562min\n563min\n564min\n565min\n566min\n567min\n568min\n569min\n"
-    "570min\n571min\n572min\n573min\n574min\n575min\n576min\n577min\n578min\n579min\n"
-    "580min\n581min\n582min\n583min\n584min\n585min\n586min\n587min\n588min\n589min\n"
-    "590min\n591min\n592min\n593min\n594min\n595min\n596min\n597min\n598min\n599min\n"
-    "600min\n601min\n602min\n603min\n604min\n605min\n606min\n607min\n608min\n609min\n"
-    "610min\n611min\n612min\n613min\n614min\n615min\n616min\n617min\n618min\n619min\n"
-    "620min\n621min\n622min\n623min\n624min\n625min\n626min\n627min\n628min\n629min\n"
-    "630min\n631min\n632min\n633min\n634min\n635min\n636min\n637min\n638min\n639min\n"
-    "640min\n641min\n642min\n643min\n644min\n645min\n646min\n647min\n648min\n649min\n"
-    "650min\n651min\n652min\n653min\n654min\n655min\n656min\n657min\n658min\n659min\n"
-    "660min\n661min\n662min\n663min\n664min\n665min\n666min\n667min\n668min\n669min\n"
-    "670min\n671min\n672min\n673min\n674min\n675min\n676min\n677min\n678min\n679min\n"
-    "680min\n681min\n682min\n683min\n684min\n685min\n686min\n687min\n688min\n689min\n"
-    "690min\n691min\n692min\n693min\n694min\n695min\n696min\n697min\n698min\n699min\n"
-    "700min\n701min\n702min\n703min\n704min\n705min\n706min\n707min\n708min\n709min\n"
-    "710min\n711min\n712min\n713min\n714min\n715min\n716min\n717min\n718min\n719min\n"
-    "720min";
-static const char capacity_limit_picker_text[] =
-    "OFF\n100mAh\n200mAh\n300mAh\n400mAh\n500mAh\n600mAh\n700mAh\n800mAh\n900mAh\n"
-    "1000mAh\n1100mAh\n1200mAh\n1300mAh\n1400mAh\n1500mAh\n1600mAh\n1700mAh\n1800mAh\n1900mAh\n"
-    "2000mAh\n2100mAh\n2200mAh\n2300mAh\n2400mAh\n2500mAh\n2600mAh\n2700mAh\n2800mAh\n2900mAh\n"
-    "3000mAh\n3100mAh\n3200mAh\n3300mAh\n3400mAh\n3500mAh\n3600mAh\n3700mAh\n3800mAh\n3900mAh\n"
-    "4000mAh\n4100mAh\n4200mAh\n4300mAh\n4400mAh\n4500mAh\n4600mAh\n4700mAh\n4800mAh\n4900mAh\n"
-    "5000mAh\n5100mAh\n5200mAh\n5300mAh\n5400mAh\n5500mAh\n5600mAh\n5700mAh\n5800mAh\n5900mAh\n"
-    "6000mAh\n6100mAh\n6200mAh\n6300mAh\n6400mAh\n6500mAh\n6600mAh\n6700mAh\n6800mAh\n6900mAh\n"
-    "7000mAh\n7100mAh\n7200mAh\n7300mAh\n7400mAh\n7500mAh\n7600mAh\n7700mAh\n7800mAh\n7900mAh\n"
-    "8000mAh\n8100mAh\n8200mAh\n8300mAh\n8400mAh\n8500mAh\n8600mAh\n8700mAh\n8800mAh\n8900mAh\n"
-    "9000mAh\n9100mAh\n9200mAh\n9300mAh\n9400mAh\n9500mAh\n9600mAh\n9700mAh\n9800mAh\n9900mAh\n"
-    "10000mAh\n10100mAh\n10200mAh\n10300mAh\n10400mAh\n10500mAh\n10600mAh\n10700mAh\n10800mAh\n10900mAh\n"
-    "11000mAh\n11100mAh\n11200mAh\n11300mAh\n11400mAh\n11500mAh\n11600mAh\n11700mAh\n11800mAh\n11900mAh\n"
-    "12000mAh\n12100mAh\n12200mAh\n12300mAh\n12400mAh\n12500mAh\n12600mAh\n12700mAh\n12800mAh\n12900mAh\n"
-    "13000mAh\n13100mAh\n13200mAh\n13300mAh\n13400mAh\n13500mAh\n13600mAh\n13700mAh\n13800mAh\n13900mAh\n"
-    "14000mAh\n14100mAh\n14200mAh\n14300mAh\n14400mAh\n14500mAh\n14600mAh\n14700mAh\n14800mAh\n14900mAh\n"
-    "15000mAh\n15100mAh\n15200mAh\n15300mAh\n15400mAh\n15500mAh\n15600mAh\n15700mAh\n15800mAh\n15900mAh\n"
-    "16000mAh\n16100mAh\n16200mAh\n16300mAh\n16400mAh\n16500mAh\n16600mAh\n16700mAh\n16800mAh\n16900mAh\n"
-    "17000mAh\n17100mAh\n17200mAh\n17300mAh\n17400mAh\n17500mAh\n17600mAh\n17700mAh\n17800mAh\n17900mAh\n"
-    "18000mAh\n18100mAh\n18200mAh\n18300mAh\n18400mAh\n18500mAh\n18600mAh\n18700mAh\n18800mAh\n18900mAh\n"
-    "19000mAh\n19100mAh\n19200mAh\n19300mAh\n19400mAh\n19500mAh\n19600mAh\n19700mAh\n19800mAh\n19900mAh\n"
-    "20000mAh\n20100mAh\n20200mAh\n20300mAh\n20400mAh\n20500mAh\n20600mAh\n20700mAh\n20800mAh\n20900mAh\n"
-    "21000mAh\n21100mAh\n21200mAh\n21300mAh\n21400mAh\n21500mAh\n21600mAh\n21700mAh\n21800mAh\n21900mAh\n"
-    "22000mAh\n22100mAh\n22200mAh\n22300mAh\n22400mAh\n22500mAh\n22600mAh\n22700mAh\n22800mAh\n22900mAh\n"
-    "23000mAh\n23100mAh\n23200mAh\n23300mAh\n23400mAh\n23500mAh\n23600mAh\n23700mAh\n23800mAh\n23900mAh\n"
-    "24000mAh\n24100mAh\n24200mAh\n24300mAh\n24400mAh\n24500mAh\n24600mAh\n24700mAh\n24800mAh\n24900mAh\n"
-    "25000mAh\n25100mAh\n25200mAh\n25300mAh\n25400mAh\n25500mAh\n25600mAh\n25700mAh\n25800mAh\n25900mAh\n"
-    "26000mAh\n26100mAh\n26200mAh\n26300mAh\n26400mAh\n26500mAh\n26600mAh\n26700mAh\n26800mAh\n26900mAh\n"
-    "27000mAh\n27100mAh\n27200mAh\n27300mAh\n27400mAh\n27500mAh\n27600mAh\n27700mAh\n27800mAh\n27900mAh\n"
-    "28000mAh\n28100mAh\n28200mAh\n28300mAh\n28400mAh\n28500mAh\n28600mAh\n28700mAh\n28800mAh\n28900mAh\n"
-    "29000mAh\n29100mAh\n29200mAh\n29300mAh\n29400mAh\n29500mAh\n29600mAh\n29700mAh\n29800mAh\n29900mAh\n"
-    "30000mAh\n30100mAh\n30200mAh\n30300mAh\n30400mAh\n30500mAh\n30600mAh\n30700mAh\n30800mAh\n30900mAh\n"
-    "31000mAh\n31100mAh\n31200mAh\n31300mAh\n31400mAh\n31500mAh\n31600mAh\n31700mAh\n31800mAh\n31900mAh\n"
-    "32000mAh\n32100mAh\n32200mAh\n32300mAh\n32400mAh\n32500mAh\n32600mAh\n32700mAh\n32800mAh\n32900mAh\n"
-    "33000mAh\n33100mAh\n33200mAh\n33300mAh\n33400mAh\n33500mAh\n33600mAh\n33700mAh\n33800mAh\n33900mAh\n"
-    "34000mAh\n34100mAh\n34200mAh\n34300mAh\n34400mAh\n34500mAh\n34600mAh\n34700mAh\n34800mAh\n34900mAh\n"
-    "35000mAh\n35100mAh\n35200mAh\n35300mAh\n35400mAh\n35500mAh\n35600mAh\n35700mAh\n35800mAh\n35900mAh\n"
-    "36000mAh\n36100mAh\n36200mAh\n36300mAh\n36400mAh\n36500mAh\n36600mAh\n33700mAh\n36800mAh\n36900mAh\n"
-    "37000mAh\n37100mAh\n37200mAh\n37300mAh\n37400mAh\n37500mAh\n37600mAh\n37700mAh\n37800mAh\n37900mAh\n"
-    "38000mAh\n38100mAh\n38200mAh\n38300mAh\n38400mAh\n38500mAh\n38600mAh\n38700mAh\n38800mAh\n38900mAh\n"
-    "39000mAh\n39100mAh\n39200mAh\n39300mAh\n39400mAh\n39500mAh\n39600mAh\n39700mAh\n39800mAh\n39900mAh\n"
-    "40000mAh\n40100mAh\n40200mAh\n40300mAh\n40400mAh\n40500mAh\n40600mAh\n40700mAh\n40800mAh\n40900mAh\n"
-    "41000mAh\n41100mAh\n41200mAh\n41300mAh\n41400mAh\n41500mAh\n41600mAh\n41700mAh\n41800mAh\n41900mAh\n"
-    "42000mAh\n42100mAh\n42200mAh\n42300mAh\n42400mAh\n42500mAh\n42600mAh\n42700mAh\n42800mAh\n42900mAh\n"
-    "43000mAh\n43100mAh\n43200mAh\n43300mAh\n43400mAh\n43500mAh\n43600mAh\n43700mAh\n43800mAh\n43900mAh\n"
-    "44000mAh\n44100mAh\n44200mAh\n44300mAh\n44400mAh\n44500mAh\n44600mAh\n44700mAh\n44800mAh\n44900mAh\n"
-    "45000mAh\n45100mAh\n45200mAh\n45300mAh\n45400mAh\n45500mAh\n45600mAh\n45700mAh\n45800mAh\n45900mAh\n"
-    "46000mAh\n46100mAh\n46200mAh\n46300mAh\n46400mAh\n46500mAh\n46600mAh\n46700mAh\n46800mAh\n46900mAh\n"
-    "47000mAh\n47100mAh\n47200mAh\n47300mAh\n47400mAh\n47500mAh\n47600mAh\n47700mAh\n47800mAh\n47900mAh\n"
-    "48000mAh\n48100mAh\n48200mAh\n48300mAh\n48400mAh\n48500mAh\n48600mAh\n48700mAh\n48800mAh\n48900mAh\n"
-    "49000mAh\n49100mAh\n49200mAh\n49300mAh\n49400mAh\n49500mAh\n49600mAh\n49700mAh\n49800mAh\n49900mAh\n"
-    "50000mAh";
 static const char language_picker_text[]   = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский ";
-static const char dc_voltage_picker_text[] = "5.0V\n5.1V\n5.2V\n5.3V\n5.4V\n5.5V\n5.6V\n5.7V\n5.8V\n5.9V\n"
-                                             "6.0V\n6.1V\n6.2V\n6.3V\n6.4V\n6.5V\n6.6V\n6.7V\n6.8V\n6.9V\n"
-                                             "7.0V\n7.1V\n7.2V\n7.3V\n7.4V\n7.5V\n7.6V\n7.7V\n7.8V\n7.9V\n"
-                                             "8.0V\n8.1V\n8.2V\n8.3V\n8.4V\n8.5V\n8.6V\n8.7V\n8.8V\n8.9V\n"
-                                             "9.0V\n9.1V\n9.2V\n9.3V\n9.4V\n9.5V\n9.6V\n9.7V\n9.8V\n9.9V\n"
-                                             "10.0V\n10.1V\n10.2V\n10.3V\n10.4V\n10.5V\n10.6V\n10.7V\n10.8V\n10.9V\n"
-                                             "11.0V\n11.1V\n11.2V\n11.3V\n11.4V\n11.5V\n11.6V\n11.7V\n11.8V\n11.9V\n"
-                                             "12.0V\n12.1V\n12.2V\n12.3V\n12.4V\n12.5V\n12.6V\n12.7V\n12.8V\n12.9V\n"
-                                             "13.0V\n13.1V\n13.2V\n13.3V\n13.4V\n13.5V\n13.6V\n13.7V\n13.8V\n13.9V\n"
-                                             "14.0V\n14.1V\n14.2V\n14.3V\n14.4V\n14.5V\n14.6V\n14.7V\n14.8V\n14.9V\n"
-                                             "15.0V\n15.1V\n15.2V\n15.3V\n15.4V\n15.5V\n15.6V\n15.7V\n15.8V\n15.9V\n"
-                                             "16.0V\n16.1V\n16.2V\n16.3V\n16.4V\n16.5V\n16.6V\n16.7V\n16.8V\n16.9V\n"
-                                             "17.0V\n17.1V\n17.2V\n17.3V\n17.4V\n17.5V\n17.6V\n17.7V\n17.8V\n17.9V\n"
-                                             "18.0V\n18.1V\n18.2V\n18.3V\n18.4V\n18.5V\n18.6V\n18.7V\n18.8V\n18.9V\n"
-                                             "19.0V\n19.1V\n19.2V\n19.3V\n19.4V\n19.5V\n19.6V\n19.7V\n19.8V\n19.9V\n"
-                                             "20.0V\n20.1V\n20.2V\n20.3V\n20.4V\n20.5V\n20.6V\n20.7V\n20.8V\n20.9V\n"
-                                             "21.0V\n21.1V\n21.2V\n21.3V\n21.4V\n21.5V\n21.6V\n21.7V\n21.8V\n21.9V\n"
-                                             "22.0V\n22.1V\n22.2V\n22.3V\n22.4V\n22.5V\n22.6V\n22.7V\n22.8V\n22.9V\n"
-                                             "23.0V\n23.1V\n23.2V\n23.3V\n23.4V\n23.5V\n23.6V\n23.7V\n23.8V\n23.9V\n"
-                                             "24.0V\n24.1V\n24.2V\n24.3V\n24.4V\n24.5V\n24.6V\n24.7V\n24.8V\n24.9V\n"
-                                             "25.0V\n25.1V\n25.2V\n25.3V\n25.4V\n25.5V\n25.6V\n25.7V\n25.8V\n25.9V\n"
-                                             "26.0V\n26.1V\n26.2V\n26.3V\n26.4V\n26.5V\n26.6V\n26.7V\n26.8V\n26.9V\n"
-                                             "27.0V";
-static const char dc_current_picker_text[] = "1.0A\n1.1A\n1.2A\n1.3A\n1.4A\n1.5A\n1.6A\n1.7A\n1.8A\n1.9A\n"
-                                             "2.0A\n2.1A\n2.2A\n2.3A\n2.4A\n2.5A\n2.6A\n2.7A\n2.8A\n2.9A\n"
-                                             "3.0A\n3.1A\n3.2A\n3.3A\n3.4A\n3.5A\n3.6A\n3.7A\n3.8A\n3.9A\n"
-                                             "4.0A\n4.1A\n4.2A\n4.3A\n4.4A\n4.5A\n4.6A\n4.7A\n4.8A\n4.9A\n"
-                                             "5.0A\n5.1A\n5.2A\n5.3A\n5.4A\n5.5A\n5.6A\n5.7A\n5.8A\n5.9A\n"
-                                             "6.0A\n6.1A\n6.2A\n6.3A\n6.4A\n6.5A\n6.6A\n6.7A\n6.8A\n6.9A\n"
-                                             "7.0A\n7.1A\n7.2A\n7.3A\n7.4A\n7.5A\n7.6A\n7.7A\n7.8A\n7.9A\n"
-                                             "8.0A\n8.1A\n8.2A\n8.3A\n8.4A\n8.5A\n8.6A\n8.7A\n8.8A\n8.9A\n"
-                                             "9.0A\n9.1A\n9.2A\n9.3A\n9.4A\n9.5A\n9.6A\n9.7A\n9.8A\n9.9A\n"
-                                             "10.0A";
-static const char* const lithium_storage_picker_options[] = {
-    "   3.75V\n   3.76V\n   3.77V\n   3.78V\n   3.79V\n   3.80V\n   3.81V\n   3.82V\n   3.83V\n   3.84V\n"
-    " 3.85V\n   3.86V\n   3.87V\n   3.88V\n   3.89V\n   3.90V",
-    "   3.70V\n   3.71V\n   3.72V\n   3.73V\n   3.74V\n   3.75V\n   3.76V\n   3.77V\n   3.78V\n   3.79V\n"
-    " 3.80V\n   3.81V\n   3.82V\n   3.83V\n   3.84V\n   3.85V",
-    "   3.25V\n   3.26V\n   3.27V\n   3.28V\n   3.29V\n 3.30V\n   3.31V\n   3.32V\n   3.33V\n   3.34V\n"
-    "   3.35V\n   3.36V\n   3.37V\n   3.38V\n   3.39V\n   3.40V",
-    "   3.85V\n   3.86V\n   3.87V\n   3.88V\n   3.89V\n 3.90V\n   3.91V\n   3.92V\n   3.93V\n   3.94V\n"
-    "   3.95V",
-};
-static const char* const lead_acid_charge_picker_options[] = {
-    "   2.30V\n   2.31V\n   2.32V\n   2.33V\n   2.34V\n   2.35V\n   2.36V\n   2.37V\n   2.38V\n   2.39V\n"
-    " 2.40V\n   2.41V\n   2.42V\n   2.43V\n   2.44V\n   2.45V\n   2.46V\n   2.47V\n   2.48V\n   2.49V\n"
-    "   2.50V\n   2.51V\n   2.52V\n   2.53V\n   2.54V\n   2.55V\n   2.56V\n   2.57V\n   2.58V\n   2.59V\n"
-    "   2.60V\n   2.61V\n   2.62V\n   2.63V\n   2.64V\n   2.65V\n   2.66V\n   2.67V\n   2.68V\n   2.69V\n"
-    "   2.70V\n   2.71V\n   2.72V\n   2.73V\n   2.74V\n   2.75V",
-    "   2.30V\n   2.31V\n   2.32V\n   2.33V\n   2.34V\n   2.35V\n   2.36V\n   2.37V\n   2.38V\n   2.39V\n"
-    "   2.40V\n   2.41V\n   2.42V\n   2.43V\n   2.44V\n 2.45V\n   2.46V\n   2.47V\n   2.48V\n   2.49V\n"
-    "   2.50V\n   2.51V\n   2.52V\n   2.53V\n   2.54V\n   2.55V\n   2.56V\n   2.57V\n   2.58V\n   2.59V\n"
-    "   2.60V\n   2.61V\n   2.62V\n   2.63V\n   2.64V\n   2.65V\n   2.66V\n   2.67V\n   2.68V\n   2.69V\n"
-    "   2.70V\n   2.71V\n   2.72V\n   2.73V\n   2.74V\n   2.75V",
-    "   2.30V\n   2.31V\n   2.32V\n   2.33V\n   2.34V\n   2.35V\n   2.36V\n   2.37V\n   2.38V\n   2.39V\n"
-    "   2.40V\n   2.41V\n   2.42V\n   2.43V\n   2.44V\n 2.45V\n   2.46V\n   2.47V\n   2.48V\n   2.49V\n"
-    "   2.50V\n   2.51V\n   2.52V\n   2.53V\n   2.54V\n   2.55V\n   2.56V\n   2.57V\n   2.58V\n   2.59V\n"
-    "   2.60V\n   2.61V\n   2.62V\n   2.63V\n   2.64V\n   2.65V\n   2.66V\n   2.67V\n   2.68V\n   2.69V\n"
-    "   2.70V\n   2.71V\n   2.72V\n   2.73V\n   2.74V\n   2.75V",
-};
-static const char* const condition_discharge_picker_options[] = {
-    "   3.00V\n   3.10V\n   3.20V\n 3.30V\n   3.40V",
-    "   2.90V\n   3.00V\n   3.10V\n 3.20V\n   3.30V",
-    "   2.60V\n   2.70V\n   2.80V\n 2.90V\n   3.00V",
-    "   3.10V\n   3.20V\n   3.30V\n 3.40V\n   3.50V",
-    "   0.60V\n   0.70V\n   0.80V\n 0.9V\n   1.00V",
-    "   0.60V\n   0.70V\n   0.80V\n 0.9V\n   1.00V",
-    "   1.80V\n 1.90V\n   2.00V",
-};
-static const char* const condition_charge_picker_options[] = {
-    "   4.15V\n   4.16V\n   4.17V\n   4.18V\n   4.19V\n 4.20V\n   4.21V\n   4.22V\n   4.23V\n   4.24V\n"
-    "   4.25V",
-    "   4.05V\n   4.06V\n   4.07V\n   4.08V\n   4.09V\n 4.10V\n   4.11V\n   4.12V\n   4.13V\n   4.14V\n"
-    "   4.15V\n   4.16V\n   4.17V\n   4.18V\n   4.19V\n   4.20V\n   4.21V\n   4.22V\n   4.23V\n   4.24V\n"
-    "   4.25V",
-    "   3.58V\n   3.59V\n   3.60V\n   3.61V\n   3.62V\n   3.63V\n   3.64V\n 3.65V\n   3.66V\n   3.67V\n"
-    "   3.68V\n   3.69V\n   3.70V",
-    "   4.25V\n   4.26V\n   4.27V\n   4.28V\n   4.29V\n   4.30V\n   4.31V\n   4.32V\n   4.33V\n   4.34V\n"
-    " 4.35V\n   4.36V\n   4.37V\n   4.38V\n   4.39V\n   4.40V\n   4.41V\n   4.42V\n   4.43V\n   4.44V\n"
-    "   4.45V\n   4.46V\n   4.47V\n   4.48V\n   4.49V\n   4.50V",
-    "   -3ΔmV\n   -4ΔmV\n   -5ΔmV\n -6ΔmV\n   -7ΔmV\n   -8ΔmV\n   -9ΔmV\n   -10ΔmV\n   -11ΔmV\n   -12ΔmV",
-    "   -3ΔmV\n   -4ΔmV\n   -5ΔmV\n -6ΔmV\n   -7ΔmV\n   -8ΔmV\n   -9ΔmV\n   -10ΔmV\n   -11ΔmV\n   -12ΔmV",
-    " ",
-};
 /* Stock 0x0805855C holds five RGB565 values, each in a 32-bit word.
  * The separate palette at 0x08058554 uses the same
  * final two colors. */
@@ -1282,6 +1035,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Mise à jour système",
             "Обновление системы",
         },
+#if B6NEO_ENABLE_REGULATORY
     [SYSTEM_SETTING_ROW_REGULATORY] =
         {
             "Regulatory",
@@ -1291,6 +1045,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Réglementation",
             "Сертификация",
         },
+#endif
     [SYSTEM_SETTING_ROW_BACK] =
         {
             "Back",
@@ -1325,7 +1080,9 @@ static lv_obj_t* system_info_screen_root;         /* 0x20002D24 */
 static lv_obj_t* factory_settings_screen_root;    /* 0x20002D28 */
 static lv_obj_t* system_upgrade_screen_root;      /* 0x20002D3C */
 static lv_obj_t* voltage_calibration_screen_root; /* 0x20002D4C */
+#if B6NEO_ENABLE_REGULATORY
 static lv_obj_t* regulatory_screen_root;          /* 0x20002D9C */
+#endif
 static lv_obj_t* dc_input_source_screen_root;     /* 0x20002DA0 */
 
 /* Stock ROM cell-number glyphs, in balance-lead order. */
@@ -1474,6 +1231,9 @@ static void                  register_task_parameters_screen(b6neo_screen_id_t s
 static void                  register_system_settings_screen(b6neo_screen_id_t screen_id);
 static void                  initialize_dc_power_screen(void);
 static void                  clear_dc_power_screen(void);
+static lv_obj_t* create_numeric_editor(lv_obj_t* parent, int32_t minimum, int32_t maximum, int32_t value,
+                                       uint8_t decimals, const char* unit, lv_event_cb_t callback,
+                                       lv_obj_t** unit_out);
 static void                  build_dc_input_source_menu(lv_obj_t* menu_panel);
 static void                  update_calibdiag_screen(lv_obj_t* diagnostic_panel);
 static void                  register_dc_power_screen(b6neo_screen_id_t screen_id);
@@ -1492,9 +1252,11 @@ static void                  register_system_upgrade_screen(b6neo_screen_id_t sc
 static void                  initialize_voltage_calibration_screen(void);
 static void                  clear_voltage_calibration_screen(void);
 static void                  register_voltage_calibration_screen(b6neo_screen_id_t screen_id);
+#if B6NEO_ENABLE_REGULATORY
 static void                  initialize_regulatory_screen(void);
 static void                  clear_regulatory_screen(void);
 static void                  register_regulatory_screen(b6neo_screen_id_t screen_id);
+#endif
 static void                  register_dc_input_source_screen(b6neo_screen_id_t screen_id);
 static void                  build_cell_monitor_screen(lv_obj_t* screen);
 static void                  build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj_t* label_template);
@@ -1604,6 +1366,25 @@ void dispatch_active_screen_event(uint32_t event, uint32_t value)
  * clears the busy flag and runs its update. */
 void service_screen_manager(void)
 {
+#if B6NEO_MEMORY_TRACE
+    static const char* const screen_tags[B6NEO_SCREEN_COUNT] = {
+        [B6NEO_SCREEN_MAIN_CHARGER]        = "screen/main",
+        [B6NEO_SCREEN_CELL_MONITOR]        = "screen/cell-monitor",
+        [B6NEO_SCREEN_CHARGE_SETTING]      = "screen/charge-setting",
+        [B6NEO_SCREEN_SYSTEM_SETTING]      = "screen/system-setting",
+        [B6NEO_SCREEN_SYSTEM_SETTINGS]     = "screen/preferences",
+        [B6NEO_SCREEN_SYSTEM_INFO]         = "screen/system-info",
+        [B6NEO_SCREEN_TASK_PARAMETERS]     = "screen/task-parameters",
+        [B6NEO_SCREEN_FACTORY_SETTINGS]    = "screen/factory-settings",
+        [B6NEO_SCREEN_CALIBRATE]           = "screen/calibrate",
+        [B6NEO_SCREEN_VOLTAGE_CALIBRATION] = "screen/voltage-calibration",
+        [B6NEO_SCREEN_DC_POWER]            = "screen/dc-power",
+        [B6NEO_SCREEN_BATTERY_METER]       = "screen/battery-meter",
+        [B6NEO_SCREEN_SYSTEM_UPGRADE]      = "screen/system-upgrade",
+        [B6NEO_SCREEN_REGULATORY]          = "screen/regulatory",
+        [B6NEO_SCREEN_DC_INPUT_SOURCE]     = "screen/dc-input-source",
+    };
+#endif
     if (screen_manager.requested_id != screen_manager.serviced_id)
     {
         screen_manager.transition_busy = 1;
@@ -1624,6 +1405,7 @@ void service_screen_manager(void)
             if (initialize != NULL)
             {
                 initialize();
+                usb_cli_report_memory(screen_tags[screen_manager.active_id]);
             }
         }
         screen_manager.serviced_id = screen_manager.requested_id;
@@ -1666,7 +1448,9 @@ static void register_application_screens(void)
     register_system_upgrade_screen(B6NEO_SCREEN_SYSTEM_UPGRADE);
     register_calibrate_screen(B6NEO_SCREEN_CALIBRATE);
     register_voltage_calibration_screen(B6NEO_SCREEN_VOLTAGE_CALIBRATION);
+#if B6NEO_ENABLE_REGULATORY
     register_regulatory_screen(B6NEO_SCREEN_REGULATORY);
+#endif
     register_dc_input_source_screen(B6NEO_SCREEN_DC_INPUT_SOURCE);
     active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
     push_screen_and_request_transition(active_screen_id);
@@ -1730,6 +1514,7 @@ static void register_system_settings_screen(b6neo_screen_id_t screen_id)
                               ignore_screen_event);
 }
 
+#if B6NEO_ENABLE_REGULATORY
 static void register_regulatory_screen(b6neo_screen_id_t screen_id)
 {
     regulatory_screen_root = get_screen_container_by_id(screen_id);
@@ -1739,6 +1524,7 @@ static void register_regulatory_screen(b6neo_screen_id_t screen_id)
                               clear_regulatory_screen,
                               ignore_screen_event);
 }
+#endif
 
 /* 0x0801F004 - Register screen 12 and its callbacks. */
 static void register_battery_meter_screen(b6neo_screen_id_t screen_id)
@@ -1914,6 +1700,7 @@ void initialize_dc_input_source_screen(void)
     return;
 }
 
+#if B6NEO_ENABLE_REGULATORY
 static void initialize_regulatory_screen(void)
 
 {
@@ -1969,6 +1756,7 @@ static void initialize_regulatory_screen(void)
     lv_obj_align(content_widget, label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 10);
     return;
 }
+#endif
 
 static void initialize_voltage_calibration_screen(void)
 
@@ -2339,6 +2127,12 @@ static void create_screen_containers(void)
 {
     for (b6neo_screen_id_t screen_id = B6NEO_SCREEN_NONE; screen_id < B6NEO_SCREEN_COUNT; screen_id++)
     {
+#if !B6NEO_ENABLE_REGULATORY
+        if (screen_id == B6NEO_SCREEN_REGULATORY)
+        {
+            continue;
+        }
+#endif
         screen_container_t* container = &screen_containers[screen_id];
         container->root               = lv_cont_create(lv_scr_act(), NULL);
         lv_coord_t height             = get_active_screen_height();
@@ -2427,11 +2221,18 @@ lv_obj_t* build_output_validation_fault_dialog(lv_obj_t* parent)
     lv_mbox_set_recolor(message_box, true);
     if (fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE || fault_code == CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE)
     {
-        char   fault_message[200];
-        double limit_v = fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE
-                             ? STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv / 1000.0
-                             : 28.0;
-        snprintf(fault_message, sizeof(fault_message), "%s%0.1fV", get_charger_fault_message(fault_code), limit_v);
+        /* Room for the translated prefix and the voltage suffix in UTF-8. */
+        char fault_message[64];
+        const unsigned limit_mv = fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE
+                                      ? STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv
+                                      : 28000;
+        const unsigned tenths_v = (limit_mv + 50u) / 100u;
+        lv_snprintf(fault_message,
+                    sizeof(fault_message),
+                    "%s%u.%uV",
+                    get_charger_fault_message(fault_code),
+                    tenths_v / 10u,
+                    tenths_v % 10u);
         lv_mbox_set_text(message_box, fault_message);
     }
     else
@@ -2443,6 +2244,7 @@ lv_obj_t* build_output_validation_fault_dialog(lv_obj_t* parent)
     lv_obj_align(message_box, parent, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_event_cb(message_box, output_validation_fault_event_cb);
     lv_mbox_set_style(message_box, LV_MBOX_STYLE_BG, &output_validation_fault_box_style);
+    usb_cli_report_memory("dialog/output-validation-fault");
     return message_box;
 }
 
@@ -2949,6 +2751,7 @@ lv_obj_t* build_main_screen_fault_overlay(lv_obj_t* parent, uint32_t accent_rgb5
     }
     lv_obj_align(warning_text, fault_overlay, LV_ALIGN_IN_TOP_LEFT, 8, 50);
     lv_obj_set_auto_realign(warning_text, 1);
+    usb_cli_report_memory("dialog/main-fault");
     return fault_overlay;
 }
 
@@ -3209,6 +3012,7 @@ lv_obj_t* build_charge_start_fault_dialog(lv_obj_t* parent)
     lv_obj_align(message_box, parent, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_event_cb(message_box, charge_start_fault_event_cb);
     lv_mbox_set_style(message_box, LV_MBOX_STYLE_BG, &charge_start_fault_box_style);
+    usb_cli_report_memory("dialog/charge-start-fault");
     return message_box;
 }
 
@@ -3433,6 +3237,9 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
     lv_obj_t* button_matrix = lv_mbox_get_btnm(message_box);
     lv_obj_set_size(button_matrix, 100, 25);
     lv_btnm_set_pressed(button_matrix, 1);
+    usb_cli_report_memory(parent == system_upgrade_prompt.content ? "dialog/system-upgrade-confirm"
+                                                        : "dialog/factory-reset-confirm");
+
 }
 
 /* 0x080115A0 - Create YES at prompt state +0x78 and NO at +0x7C. The initial button state highlights NO. */
@@ -3555,6 +3362,7 @@ lv_obj_t* build_dc_power_battery_warning_dialog(lv_obj_t* parent)
     lv_label_set_text(ok_text_label, "OK");
     lv_obj_set_style(ok_text_label, &cutoff_warning_styles.ok_label);
     lv_obj_align(ok_button, warning_panel, LV_ALIGN_IN_BOTTOM_MID, 0, -4);
+    usb_cli_report_memory("dialog/dc-power-battery-warning");
     return warning_panel;
 }
 
@@ -3716,6 +3524,7 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
                       "LiPo batteries pose a severe risk of fire explosion, if not properly handled. Before use, read "
                       "and follow instructions, and precautions.");
     lv_obj_align(lipo_notice_label, notice_divider, LV_ALIGN_OUT_BOTTOM_MID, 0, 0);
+    usb_cli_report_memory("dialog/startup-warning");
     return overlay;
 }
 
@@ -4466,11 +4275,13 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
     /* A cutoff setting up to 100 represents a drop in mV. Larger settings are absolute. */
     if (cutoff_setting <= 100)
     {
-        snprintf(cutoff_text, sizeof(cutoff_text), "-%dΔmV", cutoff_setting);
+        lv_snprintf(cutoff_text, sizeof(cutoff_text), "-%dΔmV", cutoff_setting);
     }
     else
     {
-        snprintf(cutoff_text, sizeof(cutoff_text), "%0.2fV", (double)(cutoff_setting / 1000.0f));
+        /* Keep the warning on LVGL's small integer formatter inside the keypad callback. */
+        const int centivolts = (cutoff_setting + 5) / 10;
+        lv_snprintf(cutoff_text, sizeof(cutoff_text), "%d.%02dV", centivolts / 100, centivolts % 100);
     }
 
     lv_obj_t* cutoff_threshold = lv_label_create(dialog, NULL);
@@ -4510,6 +4321,7 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
     lv_label_set_text(ok_label, "OK");
     lv_obj_set_style(ok_label, &cutoff_warning_styles.ok_label);
     lv_obj_align(ok_button, dialog, LV_ALIGN_IN_BOTTOM_MID, 0, -4);
+    usb_cli_report_memory("dialog/cutoff-voltage-warning");
     return dialog;
 }
 
@@ -4984,6 +4796,8 @@ void update_stop_confirm_dialog(lv_obj_t* parent, uint16_t accent_rgb565)
 
     dialog->root = root;
     lv_obj_set_event_cb(root, stop_confirmation_event_cb);
+    usb_cli_report_memory("dialog/stop-confirm");
+
 }
 
 /* 0x08020AA4 - Dispatch to the DC dashboard when DC Power is active or its layout is latched for the current screen. */
@@ -6204,15 +6018,123 @@ void refresh_dc_input_source_menu_highlight(void)
 // Dialogs and Input Popups
 // -----------------------------------------------------------------------------
 
-/* 0x080107E0 - Open the picker for a Charge Setting row. Row 1 is Battery Cell. */
-/* The right-side picker shown on manual pp. 13-15 and 17-22 includes the Condition cutoff and current options. */
-void open_charge_setting_roller(int row_index)
-
+/* 0x080107E0 - Open the numeric editor or the chemistry/task list for a Charge Setting row. */
+bool open_charge_setting_editor(int row_index)
 {
-    lv_obj_t*                 roller;
-    uint16_t                  selected_cell_option = 0;
-    const battery_chemistry_t chemistry            = STOCK_PRIMARY_SETTINGS.fields.task.chemistry;
-    roller                                         = lv_roller_create(charge_setting_screen_root, 0);
+    primary_settings_record_t* settings  = &STOCK_PRIMARY_SETTINGS;
+    const battery_chemistry_t  chemistry = settings->fields.task.chemistry;
+    lv_obj_t* const            parent    = charge_setting_screen_root;
+    if (chemistry >= BATTERY_CHEMISTRY_COUNT)
+    {
+        return false;
+    }
+
+    lv_obj_t* editor;
+    switch (row_index)
+    {
+    case CHARGE_SETTING_ROW_CELL_COUNT:
+    {
+        const bool    lead_acid = chemistry == BATTERY_CHEMISTRY_LEAD_ACID;
+        const int32_t minimum   = lead_acid ? 3 : 1;
+        const int32_t maximum   = chemistry <= BATTERY_CHEMISTRY_LIHV || lead_acid ? 6 : 15;
+        const uint8_t cells     = charger_runtime_state.balance_connected
+                                      ? settings->fields.task.working_series_cells
+                                      : settings->fields.task.remembered_series_cells[chemistry];
+        /* The lead-acid menu offers 3S and 6S. */
+        const int32_t value = lead_acid ? (cells >= 6 ? 6 : 3) : cells;
+        editor = create_numeric_editor(parent, minimum, maximum, value, 0, "S", commit_battery_cell_selection, NULL);
+        break;
+    }
+    case CHARGE_SETTING_ROW_CONDITION:
+    {
+        const battery_condition_editor_t condition = get_battery_condition_editor();
+        if (condition.step == 0)
+        {
+            return false;
+        }
+        editor = create_numeric_editor(parent,
+                                       condition.minimum,
+                                       condition.maximum,
+                                       condition.value,
+                                       condition.delta_peak ? 0 : 2,
+                                       condition.delta_peak ? "?mV" : "V",
+                                       condition_spinbox_event_cb,
+                                       &charge_setting_widgets.condition_unit_label);
+        if (editor != NULL)
+        {
+            lv_event_send(editor, LV_EVENT_REFRESH, NULL);
+        }
+        break;
+    }
+    case CHARGE_SETTING_ROW_CYCLE_COUNT:
+        editor = create_numeric_editor(parent,
+                                       1,
+                                       5,
+                                       settings->fields.cycle_count,
+                                       0,
+                                       NULL,
+                                       cycle_count_spinbox_event_cb,
+                                       NULL);
+        break;
+    case CHARGE_SETTING_ROW_CHARGE_CURRENT:
+        editor = create_numeric_editor(parent,
+                                       2,
+                                       100,
+                                       settings->fields.charge_current_by_chemistry_ma[chemistry] / 100,
+                                       1,
+                                       "A",
+                                       charge_current_spinbox_event_cb,
+                                       NULL);
+        break;
+    case CHARGE_SETTING_ROW_DISCHARGE_CURRENT:
+        editor = create_numeric_editor(parent,
+                                       1,
+                                       20,
+                                       settings->fields.discharge_current_by_chemistry_ma[chemistry] / 100,
+                                       1,
+                                       "A",
+                                       discharge_current_spinbox_event_cb,
+                                       NULL);
+        break;
+    case CHARGE_SETTING_ROW_CYCLE_DELAY:
+        editor = create_numeric_editor(parent,
+                                       10,
+                                       120,
+                                       settings->fields.cycle_delay_minutes,
+                                       0,
+                                       localized_minute_unit(STOCK_SECONDARY_SETTINGS.fields.language_index),
+                                       cycle_delay_spinbox_event_cb,
+                                       NULL);
+        break;
+    case CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF:
+        editor = create_numeric_editor(parent,
+                                       40,
+                                       65,
+                                       settings->fields.temperature_cutoff_c,
+                                       0,
+                                       "?C",
+                                       temperature_cutoff_spinbox_event_cb,
+                                       NULL);
+        break;
+    default:
+        editor = NULL;
+        break;
+    }
+    if (row_index != CHARGE_SETTING_ROW_BATTERY_TYPE && row_index != CHARGE_SETTING_ROW_TASK_MODE)
+    {
+        if (editor == NULL)
+        {
+            return false;
+        }
+        charge_setting_widgets.key_target = editor;
+        return true;
+    }
+
+    lv_obj_t* roller = lv_roller_create(parent, NULL);
+    if (roller == NULL)
+    {
+        return false;
+    }
     initialize_menu_roller_styles(B6NEO_MENU_FONT);
     switch (row_index)
     {
@@ -6221,44 +6143,6 @@ void open_charge_setting_roller(int row_index)
         lv_roller_set_options(roller, "LiPo\nLi-ion\nLiFe\nLiHV\nNiMH\nNiCd\nPB", 0);
         lv_roller_set_selected(roller, STOCK_PRIMARY_SETTINGS.fields.task.chemistry, 0);
         lv_obj_set_event_cb(roller, battery_type_roller_event_cb);
-        break;
-    case CHARGE_SETTING_ROW_CELL_COUNT:
-        menu_roller_background_style.body.padding.left = 30;
-        if (chemistry <= BATTERY_CHEMISTRY_LIHV)
-        {
-            lv_roller_set_options(roller, "1S\n2S\n3S\n4S\n5S\n6S", 0);
-        }
-        else if (chemistry < BATTERY_CHEMISTRY_LEAD_ACID)
-        {
-            lv_roller_set_options(roller, "1S\n2S\n3S\n4S\n5S\n6S\n7S\n8S\n9S\n10S\n11S\n12S\n13S\n14S\n15S", 0);
-        }
-        else
-        {
-            /* PB offers only 3S and 6S. The 12S mapping below has no third entry in this list. */
-            lv_roller_set_options(roller, "3S\n6S", 0);
-        }
-        if (charger_runtime_state.balance_connected == 0)
-        {
-            STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells =
-                STOCK_PRIMARY_SETTINGS.fields.task.remembered_series_cells[chemistry];
-        }
-        if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID)
-        {
-            if (STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells == 6)
-            {
-                selected_cell_option = 1;
-            }
-            else if (STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells == 12)
-            {
-                selected_cell_option = 2;
-            }
-        }
-        else if (STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells != 0)
-        {
-            selected_cell_option = STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells - 1;
-        }
-        lv_roller_set_selected(roller, selected_cell_option, LV_ANIM_OFF);
-        lv_obj_set_event_cb(roller, commit_battery_cell_selection);
         break;
     case CHARGE_SETTING_ROW_TASK_MODE:
         menu_roller_background_style.body.padding.left = 0;
@@ -6281,83 +6165,8 @@ void open_charge_setting_roller(int row_index)
         lv_roller_set_selected(roller, STOCK_PRIMARY_SETTINGS.fields.task.task_mode, 0);
         lv_obj_set_event_cb(roller, task_mode_roller_event_cb);
         break;
-    case CHARGE_SETTING_ROW_CONDITION:
-    {
-        const primary_settings_record_t*    settings  = &STOCK_PRIMARY_SETTINGS;
-        const uint8_t                       task_mode = settings->fields.task.task_mode;
-        const battery_condition_direction_t direction =
-            is_battery_discharge_task_selected() ? BATTERY_CONDITION_DISCHARGE : BATTERY_CONDITION_CHARGE;
-        const char* options;
-        uint16_t    selected_preset;
-
-        menu_roller_background_style.body.padding.left = 0;
-        lv_roller_set_options_recolor(roller, 1);
-        if (chemistry <= BATTERY_CHEMISTRY_LIHV && task_mode == LITHIUM_TASK_STORAGE)
-        {
-            options         = (lithium_storage_picker_options)[chemistry];
-            selected_preset = ((uint32_t)settings->fields.lithium_storage_voltage_mv[chemistry] -
-                               lithium_storage_presets_mv[chemistry][0]) /
-                                  10 &
-                              0xff;
-        }
-        else if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID && task_mode < LEAD_ACID_TASK_DISCHARGE)
-        {
-            options         = (lead_acid_charge_picker_options)[task_mode];
-            selected_preset = settings->fields.lead_acid_charge_preset_index[task_mode];
-        }
-        else if (chemistry <= BATTERY_CHEMISTRY_LEAD_ACID)
-        {
-            const char* const* options_by_chemistry = direction == BATTERY_CONDITION_DISCHARGE
-                                                          ? condition_discharge_picker_options
-                                                          : condition_charge_picker_options;
-            options                                 = options_by_chemistry[chemistry];
-            selected_preset = settings->fields.condition_preset_index_by_chemistry[chemistry][direction];
-        }
-        else
-        {
-            break;
-        }
-        lv_roller_set_options(roller, options, LV_ROLLER_MODE_NORMAL);
-        lv_roller_set_selected(roller, selected_preset, LV_ANIM_OFF);
-        lv_obj_set_event_cb(roller, condition_roller_event_cb);
+    default:
         break;
-    }
-    case CHARGE_SETTING_ROW_CYCLE_COUNT:
-        menu_roller_background_style.body.padding.left = 30;
-        lv_roller_set_options(roller, "1\n2\n3\n4\n5", 0);
-        lv_roller_set_selected(roller, STOCK_PRIMARY_SETTINGS.fields.cycle_count - 1, 0);
-        lv_obj_set_event_cb(roller, cycle_count_roller_event_cb);
-        break;
-    case CHARGE_SETTING_ROW_CHARGE_CURRENT:
-        menu_roller_background_style.body.padding.left = 30;
-        lv_roller_set_style(roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
-        lv_roller_set_options(roller, charge_current_picker_text, 0);
-        lv_roller_set_selected(
-            roller,
-            (int)(STOCK_PRIMARY_SETTINGS.fields.charge_current_by_chemistry_ma[chemistry] - 200) / 100 & 0xffff,
-            0);
-        lv_obj_set_event_cb(roller, charge_current_roller_event_cb);
-        break;
-    case CHARGE_SETTING_ROW_DISCHARGE_CURRENT:
-        menu_roller_background_style.body.padding.left = 30;
-        lv_roller_set_options(roller, discharge_current_picker_text, 0);
-        lv_roller_set_selected(
-            roller,
-            (int)(STOCK_PRIMARY_SETTINGS.fields.discharge_current_by_chemistry_ma[chemistry] - 100) / 100 & 0xffff,
-            0);
-        lv_obj_set_event_cb(roller, discharge_current_roller_event_cb);
-        break;
-    case CHARGE_SETTING_ROW_CYCLE_DELAY:
-        menu_roller_background_style.body.padding.left = 30;
-        lv_roller_set_options(roller, cycle_delay_picker_text, 0);
-        lv_roller_set_selected(roller, STOCK_PRIMARY_SETTINGS.fields.cycle_delay_minutes - 10, 0);
-        lv_obj_set_event_cb(roller, cycle_delay_roller_event_cb);
-        break;
-    case CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF:
-        menu_roller_background_style.body.padding.left = 30;
-        lv_roller_set_options(roller, temperature_cutoff_picker_text, 0);
-        lv_roller_set_selected(roller, STOCK_PRIMARY_SETTINGS.fields.temperature_cutoff_c - 40, 0);
-        lv_obj_set_event_cb(roller, temperature_cutoff_roller_event_cb);
     }
     lv_page_set_anim_time(roller, 0);
     lv_roller_set_style(roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
@@ -6366,64 +6175,95 @@ void open_charge_setting_roller(int row_index)
     lv_roller_set_fix_width(roller, 110);
     lv_roller_set_align(roller, LV_LABEL_ALIGN_CENTER);
     lv_obj_align(roller, charge_setting_screen_root, LV_ALIGN_IN_TOP_RIGHT, 0, 29);
+    usb_cli_report_memory("dialog/charge-setting-picker");
     charge_setting_widgets.key_target = roller;
-    return;
+    return true;
 }
 
-/* 0x08010D84 - Open the picker for Safety Timer, Max.Capacity, Trickle Charge or Holding Voltage. Manual p. 30. */
-void open_task_parameters_roller(int row_index)
-
+/* 0x08010D84 - Open a numeric limit or an On/Off editor for the selected task parameter. */
+bool open_task_parameter_editor(int row_index)
 {
-    const secondary_settings_record_t* const settings = &STOCK_SECONDARY_SETTINGS;
-    lv_obj_t*                                roller;
+    const secondary_settings_record_t* settings = &STOCK_SECONDARY_SETTINGS;
+    const uint8_t                      language = settings->fields.language_index;
+    if (row_index == TASK_PARAMETERS_ROW_SAFETY_TIMER || row_index == TASK_PARAMETERS_ROW_CAPACITY)
+    {
+        const bool    is_timer     = row_index == TASK_PARAMETERS_ROW_SAFETY_TIMER;
+        const int32_t minutes      = settings->fields.safety_timer_enabled ? settings->fields.safety_timer_minutes : 0;
+        const int32_t capacity_mah = settings->fields.capacity_limit_enabled
+                                         ? settings->fields.capacity_limit_mah / CAPACITY_STEP_MAH * CAPACITY_STEP_MAH
+                                         : 0;
+        lv_obj_t*     spinbox      = create_numeric_editor(task_parameters_screen_root,
+                                                           0,
+                                                           is_timer ? SAFETY_TIMER_MAX_MINUTES : CAPACITY_MAX_MAH,
+                                                           is_timer ? minutes : capacity_mah,
+                                                           0,
+                                                           is_timer ? localized_minute_unit(language) : "mAh",
+                                                           task_limit_spinbox_event_cb,
+                                                           &task_parameters_menu.limit_unit_label);
+        if (spinbox == NULL)
+        {
+            return false;
+        }
+        task_parameters_menu.key_target = spinbox;
+        lv_event_send(spinbox, LV_EVENT_REFRESH, NULL);
+        return true;
+    }
 
-    roller = lv_roller_create(task_parameters_screen_root, NULL);
-    if (row_index == TASK_PARAMETERS_ROW_SAFETY_TIMER)
+    const bool is_trickle_charge = row_index == TASK_PARAMETERS_ROW_TRICKLE_CHARGE;
+    if (!is_trickle_charge && row_index != TASK_PARAMETERS_ROW_HOLDING_VOLTAGE)
     {
-        menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_options(roller, safety_timer_picker_text, 0);
-        lv_roller_set_selected(roller, settings->fields.safety_timer_minutes, 0);
-        lv_obj_set_event_cb(roller, safety_timer_roller_event_cb);
+        return false;
     }
-    else if (row_index == TASK_PARAMETERS_ROW_CAPACITY)
+    lv_obj_t* roller = lv_roller_create(task_parameters_screen_root, NULL);
+    if (roller == NULL)
     {
-        menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_options(roller, capacity_limit_picker_text, 0);
-        lv_roller_set_selected(roller, settings->fields.capacity_limit_mah / 100, 0);
-        lv_obj_set_event_cb(roller, capacity_limit_roller_event_cb);
+        return false;
     }
-    else if (row_index == TASK_PARAMETERS_ROW_TRICKLE_CHARGE)
-    {
-        menu_roller_background_style.body.padding.left = 30;
-        lv_roller_set_options(roller, on_off_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
-        lv_roller_set_selected(roller, settings->fields.trickle_charge_current_ma != 0, 0);
-        lv_obj_set_event_cb(roller, trickle_charge_roller_event_cb);
-    }
-    else if (row_index == TASK_PARAMETERS_ROW_HOLDING_VOLTAGE)
-    {
-        menu_roller_background_style.body.padding.left = 30;
-        lv_roller_set_options(roller, on_off_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
-        lv_roller_set_selected(roller, settings->fields.holding_voltage_enabled != 0, 0);
-        lv_obj_set_event_cb(roller, holding_voltage_roller_event_cb);
-    }
+
+    menu_roller_background_style.body.padding.left = 30;
+    lv_roller_set_options(roller, on_off_picker_text[language], LV_ROLLER_MODE_NORMAL);
+    lv_roller_set_selected(roller,
+                           is_trickle_charge ? settings->fields.trickle_charge_current_ma != 0
+                                             : settings->fields.holding_voltage_enabled != 0,
+                           LV_ANIM_OFF);
+    lv_obj_set_event_cb(roller, is_trickle_charge ? trickle_charge_roller_event_cb : holding_voltage_roller_event_cb);
     lv_page_set_anim_time(roller, 0);
     lv_roller_set_style(roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
     lv_roller_set_style(roller, LV_ROLLER_STYLE_SEL, &menu_roller_selected_style);
     lv_roller_set_visible_row_count(roller, 6);
     lv_roller_set_fix_width(roller, 110);
     lv_obj_align(roller, task_parameters_screen_root, LV_ALIGN_IN_TOP_RIGHT, 0, 29);
+    usb_cli_report_memory("dialog/task-parameter-picker");
     task_parameters_menu.key_target = roller;
-    return;
+    return true;
 }
 
 /* 0x08010F54 - Open the picker for Language, Min.Input Voltage, LCD BackLight, Volume or Completion Signal. Manual
  * p. 30. */
-void open_system_settings_roller(preference_row_t row_index)
-
+bool open_system_settings_editor(preference_row_t row_index)
 {
-    lv_obj_t* roller;
+    if (row_index == PREFERENCE_ROW_BRIGHTNESS || row_index == PREFERENCE_ROW_BUZZER_VOLUME)
+    {
+        const bool                         brightness = row_index == PREFERENCE_ROW_BRIGHTNESS;
+        const secondary_settings_record_t* settings   = &STOCK_SECONDARY_SETTINGS;
+        const int32_t level    = brightness ? settings->fields.lcd_brightness : settings->fields.buzzer_volume;
+        lv_event_cb_t callback = brightness ? lcd_backlight_spinbox_event_cb : buzzer_volume_spinbox_event_cb;
+        lv_obj_t*     editor =
+            create_numeric_editor(system_settings_screen_root, 0, brightness ? 2 : 3, level, 0, NULL, callback, NULL);
+        if (editor == NULL)
+        {
+            return false;
+        }
+        preference_widgets.key_target = editor;
+        lv_event_send(editor, LV_EVENT_REFRESH, NULL);
+        return true;
+    }
 
-    roller = lv_roller_create(system_settings_screen_root, NULL);
+    lv_obj_t* roller = lv_roller_create(system_settings_screen_root, NULL);
+    if (roller == NULL)
+    {
+        return false;
+    }
     switch (row_index)
     {
     case PREFERENCE_ROW_LANGUAGE:
@@ -6431,18 +6271,6 @@ void open_system_settings_roller(preference_row_t row_index)
         lv_roller_set_options(roller, language_picker_text, 0);
         lv_roller_set_selected(roller, STOCK_SECONDARY_SETTINGS.fields.language_index, 1);
         lv_obj_set_event_cb(roller, language_roller_event_cb);
-        break;
-    case PREFERENCE_ROW_BRIGHTNESS:
-        menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_options(roller, backlight_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
-        lv_roller_set_selected(roller, STOCK_SECONDARY_SETTINGS.fields.lcd_brightness, 1);
-        lv_obj_set_event_cb(roller, lcd_backlight_roller_event_cb);
-        break;
-    case PREFERENCE_ROW_BUZZER_VOLUME:
-        menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_options(roller, buzzer_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
-        lv_roller_set_selected(roller, STOCK_SECONDARY_SETTINGS.fields.buzzer_volume, 1);
-        lv_obj_set_event_cb(roller, buzzer_volume_roller_event_cb);
         break;
     case PREFERENCE_ROW_COMPLETION_SIGNAL:
         menu_roller_background_style.body.padding.left = 15;
@@ -6456,6 +6284,10 @@ void open_system_settings_roller(preference_row_t row_index)
         lv_roller_set_options(roller, on_off_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
         lv_roller_set_selected(roller, STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled, 1);
         lv_obj_set_event_cb(roller, startup_warning_roller_event_cb);
+        break;
+    default:
+        lv_obj_del(roller);
+        return false;
     }
     lv_page_set_anim_time(roller, 0);
     lv_roller_set_style(roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
@@ -6463,66 +6295,45 @@ void open_system_settings_roller(preference_row_t row_index)
     lv_roller_set_visible_row_count(roller, 6);
     lv_roller_set_fix_width(roller, 110);
     lv_obj_align(roller, system_settings_screen_root, LV_ALIGN_IN_TOP_RIGHT, 0, 29);
+    usb_cli_report_memory("dialog/preferences-picker");
     preference_widgets.key_target = roller;
-    return;
+    return true;
 }
 
-/* 0x0801115C - Open the DC Power Voltage or Current picker. Manual p. 24. */
-void open_dc_power_setting_roller(dc_power_row_t row_index)
-
+/* 0x0801115C - Open the DC Power setpoint editor within the input budget. */
+bool open_dc_power_setting_editor(dc_power_row_t row_index)
 {
-    lv_obj_t* roller;
-
-    roller = lv_roller_create(dc_power_screen_root, NULL);
-    if (row_index == DC_POWER_ROW_VOLTAGE)
+    clamp_dc_power_settings_to_input_budget();
+    const primary_settings_record_t* settings = &STOCK_PRIMARY_SETTINGS;
+    const bool                       voltage  = row_index == DC_POWER_ROW_VOLTAGE;
+    const int32_t                    minimum  = voltage ? 50 : 10;
+    const int32_t budget_limit = (voltage ? STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV : STOCK_DC_OUTPUT_CURRENT_LIMIT_MA) / 100;
+    const int32_t maximum      = LV_MATH_MAX(minimum, LV_MATH_MIN(budget_limit, voltage ? 270 : 100));
+    const int32_t value =
+        (voltage ? settings->fields.dc_output_voltage_mv : settings->fields.dc_output_current_ma) / 100;
+    lv_obj_t* editor =
+        create_numeric_editor(dc_power_screen_root,
+                              minimum,
+                              maximum,
+                              value,
+                              1,
+                              voltage ? "V" : "A",
+                              voltage ? dc_power_voltage_spinbox_event_cb : dc_power_current_spinbox_event_cb,
+                              NULL);
+    if (editor == NULL)
     {
-        dc_power_widgets.voltage_roller = roller;
+        return false;
     }
-    else if (row_index == DC_POWER_ROW_CURRENT)
-    {
-        dc_power_widgets.current_roller = roller;
-    }
-    if (row_index == DC_POWER_ROW_VOLTAGE)
-    {
-        menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_options(roller, dc_voltage_picker_text, 0);
-        lv_roller_set_selected(roller,
-                               (int)(STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,
-                               0);
-        lv_obj_set_event_cb(roller, dc_power_voltage_roller_event_cb);
-    }
-    else if (row_index == DC_POWER_ROW_CURRENT)
-    {
-        menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_style(roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
-        lv_roller_set_options(roller, dc_current_picker_text, 0);
-        lv_roller_set_selected(roller,
-                               (int)(STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma - 1000) / 100 & 0xffff,
-                               0);
-        lv_obj_set_event_cb(roller, dc_power_current_roller_event_cb);
-    }
-    lv_page_set_anim_time(roller, 0);
-    lv_roller_set_style(roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
-    lv_roller_set_style(roller, LV_ROLLER_STYLE_SEL, &menu_roller_selected_style);
-    lv_roller_set_visible_row_count(roller, 6);
-    lv_roller_set_fix_width(roller, 110);
-    lv_roller_set_align(roller, LV_LABEL_ALIGN_CENTER);
-    lv_obj_align(roller, dc_power_screen_root, LV_ALIGN_IN_TOP_RIGHT, 0, 29);
-    dc_power_widgets.key_target = roller;
-    return;
+    dc_power_widgets.key_target = editor;
+    return true;
 }
 
-/* 0x080112B8 (FUN_080112b8) - Open the DC Input Source selector list or one of its two numeric rollers. */
+/* 0x080112B8 (FUN_080112b8) - Open the DC Input Source selector list or a numeric editor. */
 void open_dc_input_source_setting_popup(dc_input_row_t popup_index)
 
 {
     lv_obj_t* popup_widget;
 
-    if (popup_index != DC_INPUT_ROW_PROFILE)
-    {
-        popup_widget                  = lv_roller_create(dc_input_source_screen_root, NULL);
-        dc_input_widgets.limit_roller = popup_widget;
-    }
     init_dc_input_source_popup_list_styles(&dc_input_source_popup_list_styles, B6NEO_MENU_FONT);
     if (popup_index == DC_INPUT_ROW_PROFILE)
     {
@@ -6573,41 +6384,33 @@ void open_dc_input_source_setting_popup(dc_input_row_t popup_index)
         lv_list_set_btn_selected(dc_input_widgets.profile_list,
                                  dc_input_profile_buttons[STOCK_SECONDARY_SETTINGS.fields.dc_input_profile]);
         lv_list_set_anim_time(dc_input_widgets.profile_popup, 0);
+    usb_cli_report_memory("dialog/dc-input-profile");
         dc_input_widgets.key_target = dc_input_widgets.profile_popup;
     }
-    else if (popup_index == DC_INPUT_ROW_POWER_LIMIT)
+    else
     {
-        menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_style(dc_input_widgets.limit_roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
-        lv_roller_set_options(dc_input_widgets.limit_roller, dc_input_widgets.power_limit_options, 0);
-        lv_roller_set_selected(dc_input_widgets.limit_roller,
-                               (STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w - 100U) / 5 & 0xffff,
-                               0);
-        lv_obj_set_event_cb(dc_input_widgets.limit_roller, dc_input_max_power_roller_event_cb);
-    }
-    else if (popup_index == DC_INPUT_ROW_VOLTAGE_CUTOFF)
-    {
-        menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_style(dc_input_widgets.limit_roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
-        lv_roller_set_options(dc_input_widgets.limit_roller, dc_input_widgets.cutoff_voltage_options, 0);
-        lv_roller_set_selected(dc_input_widgets.limit_roller,
-                               (STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv - 10000U) / 100 & 0xffff,
-                               0);
-        lv_obj_set_event_cb(dc_input_widgets.limit_roller, dc_input_cutoff_roller_event_cb);
-    }
-    if (popup_index != DC_INPUT_ROW_PROFILE)
-    {
-        lv_page_set_anim_time(dc_input_widgets.limit_roller, 0);
-        lv_roller_set_style(dc_input_widgets.limit_roller, LV_ROLLER_STYLE_BG, &menu_roller_background_style);
-        lv_roller_set_style(dc_input_widgets.limit_roller, LV_ROLLER_STYLE_SEL, &menu_roller_selected_style);
-        lv_roller_set_visible_row_count(dc_input_widgets.limit_roller, 6);
-        lv_roller_set_fix_width(dc_input_widgets.limit_roller, 110);
-        lv_roller_set_align(dc_input_widgets.limit_roller, LV_LABEL_ALIGN_CENTER);
-        lv_obj_align(dc_input_widgets.limit_roller, dc_input_source_screen_root, LV_ALIGN_IN_TOP_RIGHT, 0, 29);
-        dc_input_widgets.key_target = dc_input_widgets.limit_roller;
+        const bool                         power    = popup_index == DC_INPUT_ROW_POWER_LIMIT;
+        const secondary_settings_record_t* settings = &STOCK_SECONDARY_SETTINGS;
+        const int32_t                      minimum  = power ? 100 : DC_INPUT_CUTOFF_MIN_TENTHS_V;
+        const int32_t                      maximum  = power ? 200 : dc_input_cutoff_max_tenths_v();
+        const int32_t                      value =
+            power ? settings->fields.input_power_limit_w / 5 * 5 : settings->fields.input_cutoff_mv / 100;
+        popup_widget =
+            create_numeric_editor(dc_input_source_screen_root,
+                                  minimum,
+                                  maximum,
+                                  value,
+                                  power ? 0 : 1,
+                                  power ? "W" : "V",
+                                  power ? dc_input_max_power_spinbox_event_cb : dc_input_cutoff_spinbox_event_cb,
+                                  NULL);
+        if (popup_widget == NULL)
+        {
+            return;
+        }
+        dc_input_widgets.key_target = popup_widget;
     }
     dc_input_editor = (uint8_t)(popup_index + DC_INPUT_EDITOR_PROFILE);
-    return;
 }
 
 bool is_stop_confirmation_open(void)
@@ -6741,12 +6544,14 @@ static void clear_voltage_calibration_screen(void)
     return;
 }
 
+#if B6NEO_ENABLE_REGULATORY
 static void clear_regulatory_screen(void)
 
 {
     lv_obj_clean(regulatory_screen_root);
     return;
 }
+#endif
 
 void clear_dc_input_source_screen(void)
 
@@ -6955,4 +6760,57 @@ const char* localized_minute_unit(uint8_t language_index)
         language_index = UI_LANGUAGE_ENGLISH;
     }
     return minute_unit_by_language[language_index];
+}
+
+static lv_obj_t* create_numeric_editor(lv_obj_t*     parent,
+                                       int32_t       minimum,
+                                       int32_t       maximum,
+                                       int32_t       value,
+                                       uint8_t       decimals,
+                                       const char*   unit,
+                                       lv_event_cb_t callback,
+                                       lv_obj_t**    unit_out)
+{
+    lv_obj_t* spinbox = lv_spinbox_create(parent, NULL);
+    if (spinbox == NULL)
+    {
+        return NULL;
+    }
+
+    uint8_t digits = 1;
+    for (int32_t magnitude = LV_MATH_MAX(maximum, -minimum); magnitude >= 10; magnitude /= 10)
+    {
+        ++digits;
+    }
+    lv_spinbox_set_range(spinbox, minimum, maximum);
+    lv_spinbox_set_digit_format(spinbox, digits, decimals ? digits - decimals : 0);
+    lv_spinbox_set_style(spinbox, LV_SPINBOX_STYLE_BG, &menu_roller_selected_style);
+    lv_ta_set_cursor_type(spinbox, LV_CURSOR_NONE);
+    lv_spinbox_set_value(spinbox, value);
+    lv_obj_set_size(spinbox, 110, 32);
+    lv_obj_align(spinbox, parent, LV_ALIGN_IN_TOP_RIGHT, 0, 29);
+
+    if (unit != NULL)
+    {
+        lv_obj_t* label = lv_label_create(parent, NULL);
+        if (label == NULL)
+        {
+            lv_obj_del(spinbox);
+            return NULL;
+        }
+        /* Keep the unit fixed outside the spinbox's scrolling text area. */
+        lv_obj_set_protect(label, LV_PROTECT_PARENT);
+        lv_obj_set_parent(label, spinbox);
+        lv_obj_set_style(label, &menu_roller_selected_style);
+        lv_label_set_text(label, unit);
+        lv_obj_align(label, spinbox, LV_ALIGN_IN_RIGHT_MID, -6, 0);
+        lv_obj_set_auto_realign(label, true);
+        if (unit_out != NULL)
+        {
+            *unit_out = label;
+        }
+    }
+    lv_obj_set_event_cb(spinbox, callback);
+    usb_cli_report_memory("dialog/numeric-editor");
+    return spinbox;
 }

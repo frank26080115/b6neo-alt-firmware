@@ -3,14 +3,25 @@
 #include "usb_cli.h"
 
 #include <inttypes.h>
-#include <stdio.h>
 
 #include "b6neo_hardware.h"
 #include "chip_info.h"
 #include "middle/usb_cdc.h"
+#include "misc_io.h"
+#include "src/lv_misc/lv_printf.h"
 #include "stm32f1xx_hal.h"
 #include "sys_upgrade.h"
 #include "version.h"
+
+#if B6NEO_MEMORY_TRACE
+#include <stddef.h>
+
+#include "src/lv_misc/lv_mem.h"
+
+extern uint32_t __stack_limit;
+extern uint32_t __stack_top;
+extern void* _sbrk(ptrdiff_t increment);
+#endif
 
 #define EMBEDDED_CLI_IMPL
 #include "embedded_cli.h"
@@ -18,7 +29,7 @@
 enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
-    CLI_STORAGE_BYTES     = 512,
+    CLI_STORAGE_BYTES     = 640,
     CLI_OUTPUT_BYTES      = 512,
 };
 
@@ -33,11 +44,40 @@ static bool         command_submitted;
 static void queue_output_char(EmbeddedCli* cli, char character);
 static void stop_heartbeat(EmbeddedCli* cli);
 static void print_version(EmbeddedCli* cli, char* args, void* context);
+static void emulate_button(EmbeddedCli* cli, char* args, void* context);
 
 void usb_cli_init(void)
 {
+    static const CliCommandBinding bindings[] = {
+        {.name = "version", .help = "Show firmware, board, product and chip identification.", .binding = print_version},
+        {.name    = "plus",
+         .help    = "Tap Plus.",
+         .binding = emulate_button,
+         .context = (void*)(uintptr_t)B6NEO_KEY_PA10_TAP},
+        {.name    = "minus",
+         .help    = "Tap Minus.",
+         .binding = emulate_button,
+         .context = (void*)(uintptr_t)B6NEO_KEY_PC14_TAP},
+        {.name    = "confirm",
+         .help    = "Tap Confirm.",
+         .binding = emulate_button,
+         .context = (void*)(uintptr_t)B6NEO_KEY_PC15_TAP},
+        {.name    = "plus-hold",
+         .help    = "Hold Plus once.",
+         .binding = emulate_button,
+         .context = (void*)(uintptr_t)B6NEO_KEY_PA10_HOLD},
+        {.name    = "minus-hold",
+         .help    = "Hold Minus once.",
+         .binding = emulate_button,
+         .context = (void*)(uintptr_t)B6NEO_KEY_PC14_HOLD},
+        {.name    = "confirm-hold",
+         .help    = "Hold Confirm once.",
+         .binding = emulate_button,
+         .context = (void*)(uintptr_t)B6NEO_KEY_PC15_HOLD},
+    };
+
     EmbeddedCliConfig* config  = embeddedCliDefaultConfig();
-    config->maxBindingCount    = 1;
+    config->maxBindingCount    = sizeof(bindings) / sizeof(bindings[0]);
     config->cliBuffer          = console_storage;
     config->cliBufferSize      = sizeof(console_storage);
     config->enableAutoComplete = false;
@@ -48,12 +88,14 @@ void usb_cli_init(void)
         return;
     }
 
-    const CliCommandBinding version_binding = {
-        .name    = "version",
-        .help    = "Show firmware, board, product and chip identification.",
-        .binding = print_version,
-    };
-    if (embeddedCliAddBinding(cli, version_binding) && usb_cdc_init())
+    for (unsigned index = 0; index < config->maxBindingCount; ++index)
+    {
+        if (!embeddedCliAddBinding(cli, bindings[index]))
+        {
+            return;
+        }
+    }
+    if (usb_cdc_init())
     {
         cli->writeChar          = queue_output_char;
         cli->onCommandSubmitted = stop_heartbeat;
@@ -93,6 +135,43 @@ void usb_cli_service(void)
     }
 }
 
+#if B6NEO_MEMORY_TRACE
+void usb_cli_report_memory(const char* tag)
+{
+    const size_t available = sizeof(output) - output_length;
+    if (console == NULL || available == 0 || __get_IPSR() != 0)
+    {
+        return;
+    }
+
+    lv_mem_monitor_t lvgl_memory;
+    lv_mem_monitor(&lvgl_memory);
+    const uintptr_t stack_limit = (uintptr_t)&__stack_limit;
+    const uintptr_t stack_top   = (uintptr_t)&__stack_top;
+    const uintptr_t heap_end    = (uintptr_t)_sbrk(0);
+    uintptr_t       first_used  = stack_limit;
+    while (first_used < stack_top && *(const volatile uint32_t*)first_used == B6NEO_STACK_TRACE_PATTERN)
+    {
+        first_used += sizeof(uint32_t);
+    }
+
+    /* Append a complete record to the CLI's existing nonblocking TX queue. */
+    const int length = lv_snprintf(output + output_length,
+                                   available,
+                                   "<%lu:%.48s:%lu:%lu:%lu:%lu>\r\n",
+                                   (unsigned long)HAL_GetTick(),
+                                   tag,
+                                   (unsigned long)(stack_limit - heap_end),
+                                   (unsigned long)(first_used - stack_limit),
+                                   (unsigned long)lvgl_memory.free_size,
+                                   (unsigned long)lvgl_memory.free_biggest_size);
+    if (length > 0 && (size_t)length < available)
+    {
+        output_length += (size_t)length;
+    }
+}
+#endif
+
 static void queue_output_char(EmbeddedCli* cli, char character)
 {
     (void)cli;
@@ -108,6 +187,18 @@ static void stop_heartbeat(EmbeddedCli* cli)
     command_submitted = true;
 }
 
+static void emulate_button(EmbeddedCli* cli, char* args, void* context)
+{
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "ERR: button commands take no arguments");
+        return;
+    }
+
+    const b6neo_keypad_action_t action = (b6neo_keypad_action_t)(uintptr_t)context;
+    embeddedCliPrint(cli, queue_keypad_action(action) ? "OK queued" : "ERR: keypad unavailable or queue full");
+}
+
 static void print_version(EmbeddedCli* cli, char* args, void* context)
 {
     (void)args;
@@ -118,17 +209,17 @@ static void print_version(EmbeddedCli* cli, char* args, void* context)
     format_b6neo_product_identity(product_identity);
     const chip_info_t chip = read_chip_info();
 
-    snprintf(line, sizeof(line), "Firmware version : %s", firmware_version);
+    lv_snprintf(line, sizeof(line), "Firmware version : %s", firmware_version);
     embeddedCliPrint(cli, line);
     embeddedCliPrint(cli, "Hardware version : " B6NEO_HARDWARE_VERSION);
-    snprintf(line, sizeof(line), "Product identity : %s", product_identity);
+    lv_snprintf(line, sizeof(line), "Product identity : %s", product_identity);
     embeddedCliPrint(cli, line);
-    snprintf(line,
-             sizeof(line),
-             "Chip unique ID   : %08" PRIX32 "-%08" PRIX32 "-%08" PRIX32,
-             chip.uid_words[2],
-             chip.uid_words[1],
-             chip.uid_words[0]);
+    lv_snprintf(line,
+                sizeof(line),
+                "Chip unique ID   : %08" PRIX32 "-%08" PRIX32 "-%08" PRIX32,
+                chip.uid_words[2],
+                chip.uid_words[1],
+                chip.uid_words[0]);
     embeddedCliPrint(cli, line);
 
     if (chip.debug_idcode == 0U)
@@ -137,10 +228,10 @@ static void print_version(EmbeddedCli* cli, char* args, void* context)
         return;
     }
 
-    snprintf(line, sizeof(line), "DBGMCU_IDCODE    : 0x%08" PRIX32, chip.debug_idcode);
+    lv_snprintf(line, sizeof(line), "DBGMCU_IDCODE    : 0x%08" PRIX32, chip.debug_idcode);
     embeddedCliPrint(cli, line);
-    snprintf(line, sizeof(line), "Chip device ID   : 0x%03X", (unsigned)chip.device_id);
+    lv_snprintf(line, sizeof(line), "Chip device ID   : 0x%03X", (unsigned)chip.device_id);
     embeddedCliPrint(cli, line);
-    snprintf(line, sizeof(line), "Chip revision ID : 0x%04X", (unsigned)chip.revision_id);
+    lv_snprintf(line, sizeof(line), "Chip revision ID : 0x%04X", (unsigned)chip.revision_id);
     embeddedCliPrint(cli, line);
 }

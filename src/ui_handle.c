@@ -39,16 +39,6 @@ typedef enum
 
 enum
 {
-    SAFETY_TIMER_HOLD_STEP_MINUTES          = 10,
-    SAFETY_TIMER_MAX_MINUTES                = 720,
-    CAPACITY_HOLD_STEP_MAH                  = 1000,
-    CAPACITY_MAX_MAH                        = 50000,
-    CAPACITY_ROLLER_STEP_MAH                = 100,
-    CHARGE_SETTING_CURRENT_HOLD_STEP_MA     = 500,
-    CHARGE_SETTING_CURRENT_ROLLER_STEP_MA   = 100,
-    CHARGE_SETTING_CURRENT_HOLD_MAX_MA      = 10000,
-    CHARGE_SETTING_DISCHARGE_COMMIT_MAX_MA  = 2000,
-    CHARGE_SETTING_MIN_TEMPERATURE_CUTOFF_C = 40,
     CHARGE_SETTING_EVENT_ID_LIMIT           = 0x13,
     SYSTEM_SETTING_REPEAT_PRESS_ON_HOLD_ID  = 10,
 };
@@ -72,26 +62,7 @@ preference_widgets_t preference_widgets = {0};
 lv_obj_t*            preference_rows[PREFERENCE_ROW_COUNT];
 dc_power_widgets_t   dc_power_widgets = {0};
 lv_obj_t*            dc_power_rows[DC_POWER_ROW_COUNT];
-dc_input_widgets_t   dc_input_widgets = {
-    .power_limit_options    = "100W\n105W\n110W\n115W\n120W\n125W\n130W\n135W\n140W\n145W\n"
-                              "150W\n155W\n160W\n165W\n170W\n175W\n180W\n185W\n190W\n195W\n"
-                              "200W",
-    .cutoff_voltage_options = "10.0V\n10.1V\n10.2V\n10.3V\n10.4V\n10.5V\n10.6V\n10.7V\n10.8V\n10.9V\n"
-                              "11.0V\n11.1V\n11.2V\n11.3V\n11.4V\n11.5V\n11.6V\n11.7V\n11.8V\n11.9V\n"
-                              "12.0V\n12.1V\n12.2V\n12.3V\n12.4V\n12.5V\n12.6V\n12.7V\n12.8V\n12.9V\n"
-                              "13.0V\n13.1V\n13.2V\n13.3V\n13.4V\n13.5V\n13.6V\n13.7V\n13.8V\n13.9V\n"
-                              "14.0V\n14.1V\n14.2V\n14.3V\n14.4V\n14.5V\n14.6V\n14.7V\n14.8V\n14.9V\n"
-                              "15.0V\n15.1V\n15.2V\n15.3V\n15.4V\n15.5V\n15.6V\n15.7V\n15.8V\n15.9V\n"
-                              "16.0V\n16.1V\n16.2V\n16.3V\n16.4V\n16.5V\n16.6V\n16.7V\n16.8V\n16.9V\n"
-                              "17.0V\n17.1V\n17.2V\n17.3V\n17.4V\n17.5V\n17.6V\n17.7V\n17.8V\n17.9V\n"
-                              "18.0V\n18.1V\n18.2V\n18.3V\n18.4V\n18.5V\n18.6V\n18.7V\n18.8V\n18.9V\n"
-                              "19.0V\n19.1V\n19.2V\n19.3V\n19.4V\n19.5V\n19.6V\n19.7V\n19.8V\n19.9V\n"
-                              "20.0V\n20.1V\n20.2V\n20.3V\n20.4V\n20.5V\n20.6V\n20.7V\n20.8V\n20.9V\n"
-                              "21.0V\n21.1V\n21.2V\n21.3V\n21.4V\n21.5V\n21.6V\n21.7V\n21.8V\n21.9V\n"
-                              "22.0V\n22.1V\n22.2V\n22.3V\n22.4V\n22.5V\n22.6V\n22.7V\n22.8V\n22.9V\n"
-                              "23.0V\n23.1V\n23.2V\n23.3V\n23.4V\n23.5V\n23.6V\n23.7V\n23.8V\n23.9V\n"
-                              "24.0V",
-};
+dc_input_widgets_t   dc_input_widgets = {0};
 lv_obj_t* dc_input_rows[DC_INPUT_ROW_COUNT];
 
 system_setting_widgets_t system_setting_widgets = {0};
@@ -183,26 +154,40 @@ static const char* const task_limit_disabled_labels[] = {
 static void    leave_dc_power_screen(void);
 static void    leave_dc_input_source_screen(void);
 static uint8_t preference_language_index(void);
-static void    close_task_parameter_roller(lv_obj_t* roller, task_parameters_row_t row);
+static void handle_numeric_editor_key(lv_obj_t* spinbox, int32_t tap_step, int32_t hold_step, bool confirm_on_hold);
+static void    close_task_parameter_editor(lv_obj_t* editor, task_parameters_row_t row);
 static void    close_preference_roller(lv_obj_t* roller);
 static void    close_dc_power_editor(lv_obj_t* editor);
-static void    close_dc_input_roller(lv_obj_t* roller);
+static void    close_dc_input_editor(lv_obj_t* roller);
 
 /* Stock v2.17 routines retained for porting review. */
 
 /* 0x08026C68 - Navigate the task limits or step the active editor. */
 void handle_task_parameters_input(void)
 {
-    task_parameters_menu_t* const      menu      = &task_parameters_menu;
-    secondary_settings_record_t* const settings  = &STOCK_SECONDARY_SETTINGS;
-    lv_obj_t* const                    first_row = task_parameters_rows[TASK_PARAMETERS_ROW_SAFETY_TIMER];
-    lv_obj_t* const                    back_row  = task_parameters_rows[TASK_PARAMETERS_ROW_BACK];
-    uint8_t                            control_key;
+    task_parameters_menu_t* const menu      = &task_parameters_menu;
+    lv_obj_t* const               first_row = task_parameters_rows[TASK_PARAMETERS_ROW_SAFETY_TIMER];
+    lv_obj_t* const               back_row  = task_parameters_rows[TASK_PARAMETERS_ROW_BACK];
+    uint8_t                       control_key;
 
     if (active_screen_id != B6NEO_SCREEN_TASK_PARAMETERS || keypad_action == B6NEO_KEY_NONE)
     {
         return;
     }
+    const bool editing_timer = menu->editor_id == TASK_PARAMETERS_EDITOR_SAFETY_TIMER;
+    if (editing_timer || menu->editor_id == TASK_PARAMETERS_EDITOR_CAPACITY)
+    {
+        handle_numeric_editor_key(menu->key_target,
+                                  editing_timer ? 1 : CAPACITY_STEP_MAH,
+                                  editing_timer ? SAFETY_TIMER_HOLD_STEP_MINUTES : CAPACITY_HOLD_STEP_MAH,
+                                  false);
+        if (keypad_action == B6NEO_KEY_PC15_TAP)
+        {
+            menu->navigation_seeded = 0;
+        }
+        return;
+    }
+
     lv_obj_t* selected_row = menu->key_target == menu->list ? lv_list_get_btn_selected(menu->list) : NULL;
 
     switch (keypad_action)
@@ -233,40 +218,7 @@ void handle_task_parameters_input(void)
         menu->navigation_seeded = 0;
         break;
     case B6NEO_KEY_PC14_HOLD:
-        if (menu->editor_id == TASK_PARAMETERS_EDITOR_CAPACITY &&
-            settings->fields.capacity_limit_mah < CAPACITY_MAX_MAH)
-        {
-            settings->fields.capacity_limit_mah += CAPACITY_HOLD_STEP_MAH;
-            lv_roller_set_selected(menu->key_target,
-                                   settings->fields.capacity_limit_mah / CAPACITY_ROLLER_STEP_MAH,
-                                   LV_ANIM_OFF);
-        }
-        else if (menu->editor_id == TASK_PARAMETERS_EDITOR_SAFETY_TIMER &&
-                 settings->fields.safety_timer_minutes < SAFETY_TIMER_MAX_MINUTES)
-        {
-            settings->fields.safety_timer_minutes += SAFETY_TIMER_HOLD_STEP_MINUTES;
-            lv_roller_set_selected(menu->key_target, settings->fields.safety_timer_minutes, LV_ANIM_OFF);
-        }
-        keypad_hold_rearm_request = 1;
-        break;
     case B6NEO_KEY_PA10_HOLD:
-        if (menu->editor_id == TASK_PARAMETERS_EDITOR_CAPACITY && settings->fields.capacity_limit_mah != 0)
-        {
-            uint16_t capacity_mah = settings->fields.capacity_limit_mah;
-            settings->fields.capacity_limit_mah =
-                capacity_mah <= CAPACITY_HOLD_STEP_MAH ? 0 : capacity_mah - CAPACITY_HOLD_STEP_MAH;
-            lv_roller_set_selected(menu->key_target,
-                                   settings->fields.capacity_limit_mah / CAPACITY_ROLLER_STEP_MAH,
-                                   LV_ANIM_OFF);
-        }
-        else if (menu->editor_id == TASK_PARAMETERS_EDITOR_SAFETY_TIMER && settings->fields.safety_timer_minutes != 0)
-        {
-            uint16_t safety_timer_minutes         = settings->fields.safety_timer_minutes;
-            settings->fields.safety_timer_minutes = safety_timer_minutes <= SAFETY_TIMER_HOLD_STEP_MINUTES
-                                                        ? 0
-                                                        : safety_timer_minutes - SAFETY_TIMER_HOLD_STEP_MINUTES;
-            lv_roller_set_selected(menu->key_target, settings->fields.safety_timer_minutes, LV_ANIM_OFF);
-        }
         keypad_hold_rearm_request = 1;
         break;
     case B6NEO_KEY_PC15_HOLD:
@@ -367,6 +319,17 @@ void handle_dc_input_source_menu_input(void)
     uint8_t                            control_key;
     if ((active_screen_id == B6NEO_SCREEN_DC_INPUT_SOURCE) && (keypad_action != B6NEO_KEY_NONE))
     {
+        if (dc_input_editor == DC_INPUT_EDITOR_POWER_LIMIT || dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF)
+        {
+            const bool editing_power = dc_input_editor == DC_INPUT_EDITOR_POWER_LIMIT;
+            if (!editing_power)
+            {
+                lv_spinbox_set_range(menu->key_target, DC_INPUT_CUTOFF_MIN_TENTHS_V, dc_input_cutoff_max_tenths_v());
+                lv_spinbox_set_value(menu->key_target, lv_spinbox_get_value(menu->key_target));
+            }
+            handle_numeric_editor_key(menu->key_target, editing_power ? 5 : 1, editing_power ? 20 : 5, true);
+            return;
+        }
         switch (keypad_action)
         {
         case B6NEO_KEY_PC14_TAP:
@@ -378,29 +341,6 @@ void handle_dc_input_source_menu_input(void)
                 }
                 lv_list_set_btn_selected(menu->profile_list,
                                          dc_input_profile_buttons[settings->fields.dc_input_profile]);
-            }
-            else if (dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF)
-            {
-                settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv + 100;
-                if (24000 < settings->fields.input_cutoff_mv)
-                {
-                    settings->fields.input_cutoff_mv = 24000;
-                }
-                if ((uint32_t)charger_input_state.input_voltage_mv < settings->fields.input_cutoff_mv)
-                {
-                    if (charger_input_state.input_voltage_mv <= 10000)
-                    {
-                        settings->fields.input_cutoff_mv = 10000;
-                    }
-                    else
-                    {
-                        settings->fields.input_cutoff_mv = charger_input_state.input_voltage_mv / 100;
-                        settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv * 100;
-                    }
-                }
-                lv_roller_set_selected(menu->limit_roller,
-                                       (settings->fields.input_cutoff_mv - 10000U) / 100 & 0xffff,
-                                       0);
             }
             else
             {
@@ -424,17 +364,6 @@ void handle_dc_input_source_menu_input(void)
                 }
                 lv_list_set_btn_selected(menu->profile_list,
                                          dc_input_profile_buttons[settings->fields.dc_input_profile]);
-            }
-            else if (dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF)
-            {
-                settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv + -100;
-                if (settings->fields.input_cutoff_mv < 10000)
-                {
-                    settings->fields.input_cutoff_mv = 10000;
-                }
-                lv_roller_set_selected(menu->limit_roller,
-                                       (settings->fields.input_cutoff_mv - 10000U) / 100 & 0xffff,
-                                       0);
             }
             else
             {
@@ -487,40 +416,6 @@ void handle_dc_input_source_menu_input(void)
                 lv_list_set_btn_selected(menu->profile_list,
                                          dc_input_profile_buttons[settings->fields.dc_input_profile]);
             }
-            else if (dc_input_editor == DC_INPUT_EDITOR_POWER_LIMIT)
-            {
-                settings->fields.input_power_limit_w += 20;
-                if (200 < settings->fields.input_power_limit_w)
-                {
-                    settings->fields.input_power_limit_w = 200;
-                }
-                lv_roller_set_selected(menu->limit_roller,
-                                       (settings->fields.input_power_limit_w - 100U) / 5 & 0xffff,
-                                       0);
-            }
-            else if (dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF)
-            {
-                settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv + 500;
-                if (24000 < settings->fields.input_cutoff_mv)
-                {
-                    settings->fields.input_cutoff_mv = 24000;
-                }
-                if ((uint32_t)charger_input_state.input_voltage_mv < settings->fields.input_cutoff_mv)
-                {
-                    if (charger_input_state.input_voltage_mv <= 10000)
-                    {
-                        settings->fields.input_cutoff_mv = 10000;
-                    }
-                    else
-                    {
-                        settings->fields.input_cutoff_mv = charger_input_state.input_voltage_mv / 100;
-                        settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv * 100;
-                    }
-                }
-                lv_roller_set_selected(menu->limit_roller,
-                                       (settings->fields.input_cutoff_mv - 10000U) / 100 & 0xffff,
-                                       0);
-            }
             keypad_hold_rearm_request = 1;
             break;
         case B6NEO_KEY_PA10_HOLD:
@@ -532,28 +427,6 @@ void handle_dc_input_source_menu_input(void)
                 }
                 lv_list_set_btn_selected(menu->profile_list,
                                          dc_input_profile_buttons[settings->fields.dc_input_profile]);
-            }
-            else if (dc_input_editor == DC_INPUT_EDITOR_POWER_LIMIT)
-            {
-                settings->fields.input_power_limit_w -= 20;
-                if (settings->fields.input_power_limit_w < 100)
-                {
-                    settings->fields.input_power_limit_w = 100;
-                }
-                lv_roller_set_selected(menu->limit_roller,
-                                       (settings->fields.input_power_limit_w - 100U) / 5 & 0xffff,
-                                       0);
-            }
-            else if (dc_input_editor == DC_INPUT_EDITOR_VOLTAGE_CUTOFF)
-            {
-                settings->fields.input_cutoff_mv = settings->fields.input_cutoff_mv + -500;
-                if (settings->fields.input_cutoff_mv < 10000)
-                {
-                    settings->fields.input_cutoff_mv = 10000;
-                }
-                lv_roller_set_selected(menu->limit_roller,
-                                       (settings->fields.input_cutoff_mv - 10000U) / 100 & 0xffff,
-                                       0);
             }
             keypad_hold_rearm_request = 1;
             break;
@@ -628,9 +501,20 @@ void handle_preference_menu_input(void)
 
 {
     uint8_t   control_key;
-    lv_obj_t* selected_row = lv_list_get_btn_selected(preference_widgets.key_target);
+    lv_obj_t* selected_row = lv_list_get_btn_selected(preference_widgets.list);
     if ((active_screen_id == B6NEO_SCREEN_SYSTEM_SETTINGS) && (keypad_action != B6NEO_KEY_NONE))
     {
+        if (preference_widgets.roller_open && (preference_widgets.editor_id == PREFERENCE_EDITOR_BRIGHTNESS ||
+                                               preference_widgets.editor_id == PREFERENCE_EDITOR_BUZZER_VOLUME))
+        {
+            handle_numeric_editor_key(preference_widgets.key_target, 1, 1, false);
+            if (keypad_action == B6NEO_KEY_PC15_TAP)
+            {
+                preference_widgets.selection_seeded = 0;
+            }
+            return;
+        }
+
         switch (keypad_action)
         {
         case B6NEO_KEY_PC14_TAP:
@@ -970,14 +854,12 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
  * actions can move a current picker by 500 mA. */
 void handle_charge_setting_keypad(void)
 {
-    primary_settings_record_t* const settings     = &STOCK_PRIMARY_SETTINGS;
-    charge_setting_widgets_t* const  focus        = &charge_setting_widgets;
-    const battery_chemistry_t        chemistry    = settings->fields.task.chemistry;
-    lv_obj_t* const                  list         = focus->list;
-    lv_obj_t* const                  selected_row = lv_list_get_btn_selected(list);
-    lv_obj_t* const                  first_row    = charge_setting_rows[CHARGE_SETTING_ROW_BATTERY_TYPE];
-    lv_obj_t* const                  back_row     = charge_setting_rows[CHARGE_SETTING_ROW_BACK];
-    uint8_t                          control_key;
+    charge_setting_widgets_t* const focus        = &charge_setting_widgets;
+    lv_obj_t* const                 list         = focus->list;
+    lv_obj_t* const                 selected_row = lv_list_get_btn_selected(list);
+    lv_obj_t* const                 first_row    = charge_setting_rows[CHARGE_SETTING_ROW_BATTERY_TYPE];
+    lv_obj_t* const                 back_row     = charge_setting_rows[CHARGE_SETTING_ROW_BACK];
+    uint8_t                         control_key;
 
     if (active_screen_id != B6NEO_SCREEN_CHARGE_SETTING || keypad_action == B6NEO_KEY_NONE)
     {
@@ -988,6 +870,42 @@ void handle_charge_setting_keypad(void)
     {
         lv_obj_del(focus->cutoff_warning);
         focus->cutoff_warning = NULL;
+        return;
+    }
+
+    int32_t step      = 0;
+    int32_t hold_step = 1;
+    if (focus->roller_open)
+    {
+        switch (focus->editor_id)
+        {
+        case CHARGE_SETTING_EDITOR_CELL_COUNT:
+            step = STOCK_PRIMARY_SETTINGS.fields.task.chemistry == BATTERY_CHEMISTRY_LEAD_ACID ? 3 : 1;
+            break;
+        case CHARGE_SETTING_EDITOR_CONDITION:
+            step = get_battery_condition_editor().step;
+            break;
+        case CHARGE_SETTING_EDITOR_CHARGE_CURRENT:
+        case CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT:
+            step      = 1;
+            hold_step = 5;
+            break;
+        case CHARGE_SETTING_EDITOR_CYCLE_COUNT:
+        case CHARGE_SETTING_EDITOR_CYCLE_DELAY:
+        case CHARGE_SETTING_EDITOR_TEMPERATURE_CUTOFF:
+            step = 1;
+            break;
+        default:
+            break;
+        }
+    }
+    if (step != 0)
+    {
+        handle_numeric_editor_key(focus->key_target, step, hold_step > step ? hold_step : step, false);
+        if (keypad_action == B6NEO_KEY_PC15_TAP)
+        {
+            charge_setting_navigation.selection_seeded = 0;
+        }
         return;
     }
 
@@ -1037,57 +955,12 @@ void handle_charge_setting_keypad(void)
         charge_setting_navigation.selection_seeded = 0;
         break;
     case B6NEO_KEY_PC14_HOLD:
-        if (focus->roller_open == 1)
-        {
-            keypad_hold_rearm_request = 1;
-            if (focus->editor_id == CHARGE_SETTING_EDITOR_CHARGE_CURRENT ||
-                focus->editor_id == CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT)
-            {
-                /* The stock increment writes the charge-current array for both editors. */
-                uint16_t* current_ma = &settings->fields.charge_current_by_chemistry_ma[chemistry];
-                *current_ma += CHARGE_SETTING_CURRENT_HOLD_STEP_MA;
-                if (*current_ma > CHARGE_SETTING_CURRENT_HOLD_MAX_MA)
-                {
-                    *current_ma = CHARGE_SETTING_CURRENT_HOLD_MAX_MA;
-                }
-                lv_roller_set_selected(focus->key_target,
-                                       *current_ma / CHARGE_SETTING_CURRENT_ROLLER_STEP_MA,
-                                       LV_ANIM_OFF);
-            }
-            else
-            {
-                control_key = LV_KEY_DOWN;
-                lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
-            }
-        }
-        break;
     case B6NEO_KEY_PA10_HOLD:
-        if (focus->roller_open == 1)
+        if (focus->roller_open == 1 && focus->editor_id != CHARGE_SETTING_EDITOR_START_FAULT)
         {
             keypad_hold_rearm_request = 1;
-            uint16_t* current_ma      = NULL;
-            if (focus->editor_id == CHARGE_SETTING_EDITOR_CHARGE_CURRENT)
-            {
-                current_ma = &settings->fields.charge_current_by_chemistry_ma[chemistry];
-            }
-            else if (focus->editor_id == CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT)
-            {
-                current_ma = &settings->fields.discharge_current_by_chemistry_ma[chemistry];
-            }
-            if (current_ma != NULL)
-            {
-                *current_ma = *current_ma <= CHARGE_SETTING_CURRENT_HOLD_STEP_MA
-                                  ? 0
-                                  : *current_ma - CHARGE_SETTING_CURRENT_HOLD_STEP_MA;
-                lv_roller_set_selected(focus->key_target,
-                                       *current_ma / CHARGE_SETTING_CURRENT_ROLLER_STEP_MA,
-                                       LV_ANIM_OFF);
-            }
-            else
-            {
-                control_key = LV_KEY_UP;
-                lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
-            }
+            control_key               = keypad_action == B6NEO_KEY_PA10_HOLD ? LV_KEY_UP : LV_KEY_DOWN;
+            lv_signal_send(focus->key_target, LV_SIGNAL_CONTROL, &control_key);
         }
         break;
     case B6NEO_KEY_PC15_HOLD:
@@ -1228,41 +1101,26 @@ void handle_dc_power_menu_input(void)
     {
         if (menu->battery_warning_dialog == NULL)
         {
+            if (menu->roller_open &&
+                (menu->editor_id == DC_POWER_EDITOR_VOLTAGE || menu->editor_id == DC_POWER_EDITOR_CURRENT))
+            {
+                handle_numeric_editor_key(menu->key_target, 1, 5, false);
+                if (keypad_action == B6NEO_KEY_PC15_TAP)
+                {
+                    menu->selection_seeded = 0;
+                }
+                return;
+            }
+
             switch (keypad_action)
             {
             case B6NEO_KEY_PC14_TAP:
-                if ((menu->editor_id == DC_POWER_EDITOR_VOLTAGE) && (menu->roller_open == 1))
+                control_key = LV_KEY_DOWN;
+                lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+                if (!menu->roller_open && dc_power_rows[DC_POWER_ROW_BACK] == selected_row &&
+                    dc_power_rows[DC_POWER_ROW_BACK] == menu->previous_selection && menu->key_target == menu->list)
                 {
-                    settings->fields.dc_output_voltage_mv = settings->fields.dc_output_voltage_mv + 100;
-                    if (STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV < (uint32_t)settings->fields.dc_output_voltage_mv)
-                    {
-                        settings->fields.dc_output_voltage_mv = (uint16_t)STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV;
-                    }
-                    lv_roller_set_selected(menu->key_target,
-                                           (int)(settings->fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,
-                                           0);
-                }
-                else if ((menu->editor_id == DC_POWER_EDITOR_CURRENT) && (menu->roller_open == 1))
-                {
-                    settings->fields.dc_output_current_ma = settings->fields.dc_output_current_ma + 100;
-                    if (STOCK_DC_OUTPUT_CURRENT_LIMIT_MA < (uint32_t)settings->fields.dc_output_current_ma)
-                    {
-                        settings->fields.dc_output_current_ma = (uint16_t)STOCK_DC_OUTPUT_CURRENT_LIMIT_MA;
-                    }
-                    lv_roller_set_selected(menu->key_target,
-                                           (int)(settings->fields.dc_output_current_ma - 1000) / 100 & 0xffff,
-                                           0);
-                }
-                else
-                {
-                    control_key = LV_KEY_DOWN;
-                    lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
-                    if ((((menu->roller_open == 0) && (dc_power_rows[DC_POWER_ROW_BACK] == selected_row)) &&
-                         (dc_power_rows[DC_POWER_ROW_BACK] == menu->previous_selection)) &&
-                        (menu->key_target == menu->list))
-                    {
-                        lv_list_set_btn_selected(menu->list, dc_power_rows[DC_POWER_ROW_VOLTAGE]);
-                    }
+                    lv_list_set_btn_selected(menu->list, dc_power_rows[DC_POWER_ROW_VOLTAGE]);
                 }
                 break;
             case B6NEO_KEY_PA10_TAP:
@@ -1271,108 +1129,20 @@ void handle_dc_power_menu_input(void)
                     menu->previous_selection = selected_row;
                     menu->selection_seeded   = 1;
                 }
-                if ((menu->editor_id == DC_POWER_EDITOR_VOLTAGE) && (menu->roller_open == 1))
+                control_key = LV_KEY_UP;
+                lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
+                if (!menu->roller_open && dc_power_rows[DC_POWER_ROW_VOLTAGE] == selected_row &&
+                    dc_power_rows[DC_POWER_ROW_VOLTAGE] == menu->previous_selection && menu->key_target == menu->list)
                 {
-                    settings->fields.dc_output_voltage_mv = settings->fields.dc_output_voltage_mv + -100;
-                    if (settings->fields.dc_output_voltage_mv < 5000)
-                    {
-                        settings->fields.dc_output_voltage_mv = 5000;
-                    }
-                    lv_roller_set_selected(menu->key_target,
-                                           (int)(settings->fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,
-                                           0);
-                }
-                else if ((menu->editor_id == DC_POWER_EDITOR_CURRENT) && (menu->roller_open == 1))
-                {
-                    settings->fields.dc_output_current_ma = settings->fields.dc_output_current_ma + -100;
-                    if (settings->fields.dc_output_current_ma < 1000)
-                    {
-                        settings->fields.dc_output_current_ma = 1000;
-                    }
-                    lv_roller_set_selected(menu->key_target,
-                                           (int)(settings->fields.dc_output_current_ma - 1000) / 100 & 0xffff,
-                                           0);
-                }
-                else
-                {
-                    control_key = LV_KEY_UP;
-                    lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
-                    if ((((menu->roller_open == 0) && (dc_power_rows[DC_POWER_ROW_VOLTAGE] == selected_row)) &&
-                         (dc_power_rows[DC_POWER_ROW_VOLTAGE] == menu->previous_selection)) &&
-                        (menu->key_target == menu->list))
-                    {
-                        lv_list_set_btn_selected(menu->list, dc_power_rows[DC_POWER_ROW_BACK]);
-                    }
+                    lv_list_set_btn_selected(menu->list, dc_power_rows[DC_POWER_ROW_BACK]);
                 }
                 break;
             case B6NEO_KEY_PC15_TAP:
-                if (menu->editor_id == DC_POWER_EDITOR_OUTPUT_VALIDATION)
+                if (menu->editor_id != DC_POWER_EDITOR_OUTPUT_VALIDATION)
                 {
-                    lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
-                }
-                else
-                {
-                    lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
                     menu->selection_seeded = 0;
                 }
-                break;
-            case B6NEO_KEY_PC14_HOLD:
-                if ((menu->editor_id == DC_POWER_EDITOR_VOLTAGE) && (menu->roller_open == 1))
-                {
-                    settings->fields.dc_output_voltage_mv = settings->fields.dc_output_voltage_mv + 500;
-                    if (STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV < (uint32_t)settings->fields.dc_output_voltage_mv)
-                    {
-                        settings->fields.dc_output_voltage_mv = (uint16_t)STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV;
-                    }
-                    lv_roller_set_selected(menu->key_target,
-                                           (int)(settings->fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,
-                                           0);
-                    keypad_hold_rearm_request = 1;
-                }
-                else if ((menu->editor_id == DC_POWER_EDITOR_CURRENT) && (menu->roller_open == 1))
-                {
-                    settings->fields.dc_output_current_ma = settings->fields.dc_output_current_ma + 500;
-                    if (STOCK_DC_OUTPUT_CURRENT_LIMIT_MA < (uint32_t)settings->fields.dc_output_current_ma)
-                    {
-                        settings->fields.dc_output_current_ma = (uint16_t)STOCK_DC_OUTPUT_CURRENT_LIMIT_MA;
-                    }
-                    lv_roller_set_selected(menu->key_target,
-                                           (int)(settings->fields.dc_output_current_ma - 1000) / 100 & 0xffff,
-                                           0);
-                    keypad_hold_rearm_request = 1;
-                }
-                break;
-            case B6NEO_KEY_PA10_HOLD:
-                if ((menu->editor_id == DC_POWER_EDITOR_VOLTAGE) && (menu->roller_open == 1))
-                {
-                    if (settings->fields.dc_output_voltage_mv <= 5500)
-                    {
-                        settings->fields.dc_output_voltage_mv = 5000;
-                    }
-                    else
-                    {
-                        settings->fields.dc_output_voltage_mv = settings->fields.dc_output_voltage_mv + -500;
-                    }
-                    lv_roller_set_selected(menu->key_target,
-                                           (int)(settings->fields.dc_output_voltage_mv - 5000) / 100 & 0xffff,
-                                           0);
-                    keypad_hold_rearm_request = 1;
-                }
-                else if ((menu->editor_id == DC_POWER_EDITOR_CURRENT) && (menu->roller_open == 1))
-                {
-                    if (settings->fields.dc_output_current_ma <= 1500)
-                    {
-                        settings->fields.dc_output_current_ma = 1000;
-                    }
-                    else
-                    {
-                        settings->fields.dc_output_current_ma = settings->fields.dc_output_current_ma + -500;
-                    }
-                    lv_roller_set_selected(menu->key_target,
-                                           (int)(settings->fields.dc_output_current_ma - 1000) / 100 & 0xffff,
-                                           0);
-                    keypad_hold_rearm_request = 1;
-                }
+                lv_event_send(menu->key_target, LV_EVENT_PRESSED, NULL);
                 break;
             case B6NEO_KEY_PC15_HOLD:
                 if (menu->editor_id == DC_POWER_EDITOR_OUTPUT_VALIDATION)
@@ -1421,57 +1191,71 @@ void charge_setting_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
         {
             if (settings->fields.task.active_mode == BATTERY_TASK_INACTIVE)
             {
-                charge_setting_widgets.roller_open = 1;
-                open_charge_setting_roller(CHARGE_SETTING_ROW_BATTERY_TYPE);
-                charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_BATTERY_TYPE;
+                if (open_charge_setting_editor(CHARGE_SETTING_ROW_BATTERY_TYPE))
+                {
+                    charge_setting_widgets.roller_open = 1;
+                    charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_BATTERY_TYPE;
+                }
             }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_CELL_COUNT] == event_target)
         {
             if (settings->fields.task.active_mode == BATTERY_TASK_INACTIVE)
             {
-                charge_setting_widgets.roller_open = 1;
-                open_charge_setting_roller(CHARGE_SETTING_ROW_CELL_COUNT);
-                charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_CELL_COUNT;
+                if (open_charge_setting_editor(CHARGE_SETTING_ROW_CELL_COUNT))
+                {
+                    charge_setting_widgets.roller_open = 1;
+                    charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_CELL_COUNT;
+                }
             }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_TASK_MODE] == event_target)
         {
             if (settings->fields.task.active_mode == BATTERY_TASK_INACTIVE)
             {
-                charge_setting_widgets.roller_open = 1;
-                open_charge_setting_roller(CHARGE_SETTING_ROW_TASK_MODE);
-                charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_TASK_MODE;
+                if (open_charge_setting_editor(CHARGE_SETTING_ROW_TASK_MODE))
+                {
+                    charge_setting_widgets.roller_open = 1;
+                    charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_TASK_MODE;
+                }
             }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_CONDITION] == event_target)
         {
             if (settings->fields.task.active_mode == BATTERY_TASK_INACTIVE)
             {
-                charge_setting_widgets.roller_open = 1;
-                open_charge_setting_roller(CHARGE_SETTING_ROW_CONDITION);
-                charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_CONDITION;
+                if (open_charge_setting_editor(CHARGE_SETTING_ROW_CONDITION))
+                {
+                    charge_setting_widgets.roller_open = 1;
+                    charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_CONDITION;
+                }
             }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_CHARGE_CURRENT] == event_target)
         {
-            charge_setting_widgets.roller_open = 1;
-            open_charge_setting_roller(CHARGE_SETTING_ROW_CHARGE_CURRENT);
-            charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_CHARGE_CURRENT;
+            if (open_charge_setting_editor(CHARGE_SETTING_ROW_CHARGE_CURRENT))
+            {
+                charge_setting_widgets.roller_open = 1;
+                charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_CHARGE_CURRENT;
+            }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_DISCHARGE_CURRENT] == event_target)
         {
-            charge_setting_widgets.roller_open = 1;
-            charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT;
-            open_charge_setting_roller(CHARGE_SETTING_ROW_DISCHARGE_CURRENT);
+            if (open_charge_setting_editor(CHARGE_SETTING_ROW_DISCHARGE_CURRENT))
+            {
+                charge_setting_widgets.roller_open = 1;
+                charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_DISCHARGE_CURRENT;
+            }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_CYCLE_COUNT] == event_target)
         {
             if ((settings->fields.task.active_mode == BATTERY_TASK_INACTIVE) && is_nickel_cycle_task_selected())
             {
-                charge_setting_widgets.roller_open = 1;
-                charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_CYCLE_COUNT;
-                open_charge_setting_roller(CHARGE_SETTING_ROW_CYCLE_COUNT);
+                if (open_charge_setting_editor(CHARGE_SETTING_ROW_CYCLE_COUNT))
+                {
+                    charge_setting_widgets.roller_open = 1;
+                    charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_CYCLE_COUNT;
+                }
             }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_CYCLE_DELAY] == event_target)
@@ -1479,18 +1263,22 @@ void charge_setting_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
             if ((settings->fields.task.active_mode == BATTERY_TASK_INACTIVE) &&
                 ((is_nickel_cycle_task_selected() || is_nickel_repeak_task_selected())))
             {
-                charge_setting_widgets.roller_open = 1;
-                open_charge_setting_roller(CHARGE_SETTING_ROW_CYCLE_DELAY);
-                charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_CYCLE_DELAY;
+                if (open_charge_setting_editor(CHARGE_SETTING_ROW_CYCLE_DELAY))
+                {
+                    charge_setting_widgets.roller_open = 1;
+                    charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_CYCLE_DELAY;
+                }
             }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF] == event_target)
         {
             if (settings->fields.task.active_mode == BATTERY_TASK_INACTIVE)
             {
-                charge_setting_widgets.roller_open = 1;
-                open_charge_setting_roller(CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF);
-                charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_TEMPERATURE_CUTOFF;
+                if (open_charge_setting_editor(CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF))
+                {
+                    charge_setting_widgets.roller_open = 1;
+                    charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_TEMPERATURE_CUTOFF;
+                }
             }
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_START] == event_target)
@@ -1621,6 +1409,7 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
             system_setting_widgets.last_opened_row = SYSTEM_SETTING_ROW_SYSTEM_UPGRADE;
         }
     }
+#if B6NEO_ENABLE_REGULATORY
     else if (system_setting_rows[SYSTEM_SETTING_ROW_REGULATORY] == event_target)
     {
         if (event == LV_EVENT_REFRESH)
@@ -1630,6 +1419,7 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
             system_setting_widgets.last_opened_row = SYSTEM_SETTING_ROW_REGULATORY;
         }
     }
+#endif
     else if ((system_setting_rows[SYSTEM_SETTING_ROW_BACK] == event_target) && (event == LV_EVENT_REFRESH))
     {
         system_setting_widgets.last_opened_row = SYSTEM_SETTING_ROW_BACK;
@@ -1657,33 +1447,43 @@ void preference_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
         }
         else if (preference_rows[PREFERENCE_ROW_LANGUAGE] == event_target)
         {
-            open_system_settings_roller(PREFERENCE_ROW_LANGUAGE);
-            preference_widgets.editor_id   = PREFERENCE_EDITOR_LANGUAGE;
-            preference_widgets.roller_open = 1;
+            if (open_system_settings_editor(PREFERENCE_ROW_LANGUAGE))
+            {
+                preference_widgets.editor_id   = PREFERENCE_EDITOR_LANGUAGE;
+                preference_widgets.roller_open = 1;
+            }
         }
         else if (preference_rows[PREFERENCE_ROW_BRIGHTNESS] == event_target)
         {
-            open_system_settings_roller(PREFERENCE_ROW_BRIGHTNESS);
-            preference_widgets.editor_id   = PREFERENCE_EDITOR_BRIGHTNESS;
-            preference_widgets.roller_open = 1;
+            if (open_system_settings_editor(PREFERENCE_ROW_BRIGHTNESS))
+            {
+                preference_widgets.editor_id   = PREFERENCE_EDITOR_BRIGHTNESS;
+                preference_widgets.roller_open = 1;
+            }
         }
         else if (preference_rows[PREFERENCE_ROW_BUZZER_VOLUME] == event_target)
         {
-            open_system_settings_roller(PREFERENCE_ROW_BUZZER_VOLUME);
-            preference_widgets.editor_id   = PREFERENCE_EDITOR_BUZZER_VOLUME;
-            preference_widgets.roller_open = 1;
+            if (open_system_settings_editor(PREFERENCE_ROW_BUZZER_VOLUME))
+            {
+                preference_widgets.editor_id   = PREFERENCE_EDITOR_BUZZER_VOLUME;
+                preference_widgets.roller_open = 1;
+            }
         }
         else if (preference_rows[PREFERENCE_ROW_COMPLETION_SIGNAL] == event_target)
         {
-            open_system_settings_roller(PREFERENCE_ROW_COMPLETION_SIGNAL);
-            preference_widgets.editor_id   = PREFERENCE_EDITOR_COMPLETION_SIGNAL;
-            preference_widgets.roller_open = 1;
+            if (open_system_settings_editor(PREFERENCE_ROW_COMPLETION_SIGNAL))
+            {
+                preference_widgets.editor_id   = PREFERENCE_EDITOR_COMPLETION_SIGNAL;
+                preference_widgets.roller_open = 1;
+            }
         }
         else if (preference_rows[PREFERENCE_ROW_STARTUP_WARNING] == event_target)
         {
-            open_system_settings_roller(PREFERENCE_ROW_STARTUP_WARNING);
-            preference_widgets.editor_id   = PREFERENCE_EDITOR_STARTUP_WARNING;
-            preference_widgets.roller_open = 1;
+            if (open_system_settings_editor(PREFERENCE_ROW_STARTUP_WARNING))
+            {
+                preference_widgets.editor_id   = PREFERENCE_EDITOR_STARTUP_WARNING;
+                preference_widgets.roller_open = 1;
+            }
         }
         else if ((preference_rows[PREFERENCE_ROW_BACK] == event_target) && (event == LV_EVENT_REFRESH))
         {
@@ -1709,20 +1509,20 @@ void dc_power_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
         }
         else if (dc_power_rows[DC_POWER_ROW_VOLTAGE] == event_target)
         {
-            if (charger_runtime_state.output_mode == CHARGER_OUTPUT_IDLE)
+            if (charger_runtime_state.output_mode == CHARGER_OUTPUT_IDLE &&
+                open_dc_power_setting_editor(DC_POWER_ROW_VOLTAGE))
             {
                 dc_power_widgets.roller_open = 1;
-                open_dc_power_setting_roller(DC_POWER_ROW_VOLTAGE);
-                dc_power_widgets.editor_id = DC_POWER_EDITOR_VOLTAGE;
+                dc_power_widgets.editor_id   = DC_POWER_EDITOR_VOLTAGE;
             }
         }
         else if (dc_power_rows[DC_POWER_ROW_CURRENT] == event_target)
         {
-            if (charger_runtime_state.output_mode == CHARGER_OUTPUT_IDLE)
+            if (charger_runtime_state.output_mode == CHARGER_OUTPUT_IDLE &&
+                open_dc_power_setting_editor(DC_POWER_ROW_CURRENT))
             {
                 dc_power_widgets.roller_open = 1;
-                open_dc_power_setting_roller(DC_POWER_ROW_CURRENT);
-                dc_power_widgets.editor_id = DC_POWER_EDITOR_CURRENT;
+                dc_power_widgets.editor_id   = DC_POWER_EDITOR_CURRENT;
             }
         }
         else if (dc_power_rows[DC_POWER_ROW_START] == event_target)
@@ -1893,6 +1693,7 @@ static void leave_dc_input_source_screen(void)
     return;
 }
 
+#if B6NEO_ENABLE_REGULATORY
 /* 0x080215CC - Dispatch keypad actions for the Regulatory screen. */
 void handle_regulatory_input(void)
 
@@ -1905,6 +1706,7 @@ void handle_regulatory_input(void)
     }
     return;
 }
+#endif
 
 /* 0x080219C4 - Dispatch keypad actions for the Battery Meter screen. */
 uint32_t handle_battery_meter_input(void)
@@ -2056,98 +1858,116 @@ void language_roller_event_cb(lv_obj_t* roller, lv_event_t event)
     preference_widgets.roller_open = 0;
 }
 
-void dc_power_voltage_roller_event_cb(lv_obj_t* roller, lv_event_t event)
+void dc_power_voltage_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     if (event != LV_EVENT_PRESSED)
     {
         return;
     }
 
-    primary_settings_record_t* const settings       = &STOCK_PRIMARY_SETTINGS;
-    settings->fields.dc_output_voltage_mv           = (uint16_t)(5000 + lv_roller_get_selected(roller) * 100);
-    settings->fields.requested_dc_output_voltage_mv = settings->fields.dc_output_voltage_mv;
-    settings->fields.task_charge_current_ma         = settings->fields.dc_output_current_ma;
+    primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
+    settings->fields.dc_output_voltage_mv     = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
+    settings->fields.task_charge_current_ma   = settings->fields.dc_output_current_ma;
     clamp_dc_power_settings_to_input_budget();
+    settings->fields.requested_dc_output_voltage_mv = settings->fields.dc_output_voltage_mv;
 
     const uint16_t voltage_mv = settings->fields.dc_output_voltage_mv;
     const uint16_t current_ma = settings->fields.dc_output_current_ma;
     lv_label_set_text_fmt(dc_power_widgets.voltage_label, "%d.%dV ", voltage_mv / 1000, voltage_mv % 1000 / 100);
     lv_label_set_text_fmt(dc_power_widgets.current_label, "%d.%dA ", current_ma / 1000, current_ma % 1000 / 100);
-    close_dc_power_editor(roller);
+    close_dc_power_editor(spinbox);
 }
 
-void dc_power_current_roller_event_cb(lv_obj_t* roller, lv_event_t event)
+void dc_power_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     if (event != LV_EVENT_PRESSED)
     {
         return;
     }
 
-    primary_settings_record_t* const settings   = &STOCK_PRIMARY_SETTINGS;
-    const uint16_t                   current_ma = (uint16_t)(1000 + lv_roller_get_selected(roller) * 100);
-    settings->fields.task_charge_current_ma     = current_ma;
-    settings->fields.dc_output_current_ma       = current_ma;
+    primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
+    settings->fields.dc_output_current_ma     = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
+    clamp_dc_power_settings_to_input_budget();
+    const uint16_t current_ma                       = settings->fields.dc_output_current_ma;
+    const uint16_t voltage_mv                       = settings->fields.dc_output_voltage_mv;
+    settings->fields.task_charge_current_ma         = current_ma;
+    settings->fields.requested_dc_output_voltage_mv = voltage_mv;
+    lv_label_set_text_fmt(dc_power_widgets.voltage_label, "%d.%dV ", voltage_mv / 1000, voltage_mv % 1000 / 100);
     lv_label_set_text_fmt(dc_power_widgets.current_label, "%d.%dA ", current_ma / 1000, current_ma % 1000 / 100);
-    close_dc_power_editor(roller);
+    close_dc_power_editor(spinbox);
 }
 
-void dc_input_max_power_roller_event_cb(lv_obj_t* roller, lv_event_t event)
+void dc_input_max_power_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     if (event != LV_EVENT_PRESSED)
     {
         return;
     }
 
-    const uint32_t power_limit_w                        = 100 + lv_roller_get_selected(roller) * 5;
+    const uint32_t power_limit_w                        = (uint32_t)lv_spinbox_get_value(spinbox);
     STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w = power_limit_w;
     lv_label_set_text_fmt(dc_input_widgets.max_power_label, "%dW ", (int)power_limit_w);
-    close_dc_input_roller(roller);
+    close_dc_input_editor(spinbox);
 }
 
-void lcd_backlight_roller_event_cb(lv_obj_t* roller, lv_event_t event)
+void lcd_backlight_spinbox_event_cb(lv_obj_t* editor, lv_event_t event)
 {
+    if (event == LV_EVENT_REFRESH)
+    {
+        const int32_t level = lv_spinbox_get_value(editor);
+        lv_ta_set_text(editor, preference_level_labels[preference_language_index()][level + 1]);
+        return;
+    }
     if (event != LV_EVENT_PRESSED)
     {
         return;
     }
 
-    const uint8_t brightness                       = (uint8_t)lv_roller_get_selected(roller);
+    const uint8_t brightness                       = (uint8_t)lv_spinbox_get_value(editor);
     STOCK_SECONDARY_SETTINGS.fields.lcd_brightness = brightness;
     lv_label_set_text(preference_widgets.brightness_label,
                       preference_level_labels[preference_language_index()][brightness + 1]);
-    close_preference_roller(roller);
+    close_preference_roller(editor);
     lcd_apply_saved_backlight_brightness();
 }
 
-void dc_input_cutoff_roller_event_cb(lv_obj_t* roller, lv_event_t event)
+void dc_input_cutoff_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     if (event != LV_EVENT_PRESSED)
     {
         return;
     }
 
-    const uint32_t cutoff_mv                        = 10000 + lv_roller_get_selected(roller) * 100;
+    const int32_t  value     = lv_spinbox_get_value(spinbox);
+    const int32_t  maximum   = dc_input_cutoff_max_tenths_v();
+    const uint32_t cutoff_mv = (uint32_t)LV_MATH_MAX(DC_INPUT_CUTOFF_MIN_TENTHS_V, LV_MATH_MIN(value, maximum)) * 100;
     STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv = cutoff_mv;
     lv_label_set_text_fmt(dc_input_widgets.cutoff_voltage_label,
                           "%d.%dV ",
                           (int)(cutoff_mv / 1000),
                           (int)(cutoff_mv % 1000 / 100));
-    close_dc_input_roller(roller);
+    close_dc_input_editor(spinbox);
     settings_save_pending = 1;
 }
 
-void buzzer_volume_roller_event_cb(lv_obj_t* roller, lv_event_t event)
+void buzzer_volume_spinbox_event_cb(lv_obj_t* editor, lv_event_t event)
 {
+    if (event == LV_EVENT_REFRESH)
+    {
+        const int32_t level = lv_spinbox_get_value(editor);
+        lv_ta_set_text(editor, preference_level_labels[preference_language_index()][level]);
+        return;
+    }
     if (event != LV_EVENT_PRESSED)
     {
         return;
     }
 
-    const uint8_t volume                          = (uint8_t)lv_roller_get_selected(roller);
+    const uint8_t volume                          = (uint8_t)lv_spinbox_get_value(editor);
     STOCK_SECONDARY_SETTINGS.fields.buzzer_volume = volume;
     lv_label_set_text(preference_widgets.buzzer_volume_label,
                       preference_level_labels[preference_language_index()][volume]);
-    close_preference_roller(roller);
+    close_preference_roller(editor);
 }
 
 void completion_signal_roller_event_cb(lv_obj_t* roller, lv_event_t event)
@@ -2178,28 +1998,25 @@ void startup_warning_roller_event_cb(lv_obj_t* roller, lv_event_t event)
     close_preference_roller(roller);
 }
 
-void temperature_cutoff_roller_event_cb(lv_obj_t* temperature_roller, lv_event_t event)
+void temperature_cutoff_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     if (event == LV_EVENT_PRESSED)
     {
-        uint16_t temperature_cutoff_c =
-            lv_roller_get_selected(temperature_roller) + CHARGE_SETTING_MIN_TEMPERATURE_CUTOFF_C;
+        uint16_t temperature_cutoff_c                      = (uint8_t)lv_spinbox_get_value(spinbox);
         STOCK_PRIMARY_SETTINGS.fields.temperature_cutoff_c = temperature_cutoff_c;
         lv_label_set_text_fmt(charge_setting_widgets.temperature_cutoff_label,
                               "%d\342\204\203 ",
                               (int)temperature_cutoff_c);
         charge_setting_widgets.key_target = charge_setting_widgets.list;
-        lv_obj_set_event_cb(temperature_roller, NULL);
-        lv_obj_del(temperature_roller);
+        lv_obj_set_event_cb(spinbox, NULL);
+        lv_obj_del(spinbox);
         charge_setting_widgets.roller_open = 0;
         charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_NONE;
     }
 }
 
-/* 0x08022914 - Save the chosen series count for this chemistry and refresh its label.
- * The PB mapping handles a third
- * index for 12S, though the current picker offers two. */
-void commit_battery_cell_selection(lv_obj_t* cell_count_roller, lv_event_t event)
+/* 0x08022914 - Save the chosen series count for this chemistry and refresh its label. */
+void commit_battery_cell_selection(lv_obj_t* spinbox, lv_event_t event)
 {
     battery_task_settings_prefix_t* const task            = &STOCK_PRIMARY_SETTINGS.fields.task;
     const battery_chemistry_t             chemistry       = task->chemistry;
@@ -2210,30 +2027,10 @@ void commit_battery_cell_selection(lv_obj_t* cell_count_roller, lv_event_t event
         return;
     }
 
-    task->working_series_cells = (uint8_t)(lv_roller_get_selected(cell_count_roller) + 1);
-    if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID)
-    {
-        /* The lead-acid choices represent 6 V, 12 V or 24 V packs. */
-        switch (task->working_series_cells)
-        {
-        case 1:
-            task->working_series_cells = 3;
-            nominal_pack_mv            = 6000;
-            break;
-        case 2:
-            task->working_series_cells = 6;
-            nominal_pack_mv            = 12000;
-            break;
-        case 3:
-            task->working_series_cells = 12;
-            nominal_pack_mv            = 24000;
-            break;
-        }
-    }
-    else
-    {
-        nominal_pack_mv = (uint16_t)(nominal_cell_voltage_mv[chemistry] * task->working_series_cells);
-    }
+    task->working_series_cells = (uint8_t)lv_spinbox_get_value(spinbox);
+    const uint16_t nominal_cell_mv =
+        chemistry == BATTERY_CHEMISTRY_LEAD_ACID ? 2000 : nominal_cell_voltage_mv[chemistry];
+    nominal_pack_mv                          = nominal_cell_mv * task->working_series_cells;
     task->remembered_series_cells[chemistry] = task->working_series_cells;
     lv_label_set_text_fmt(charge_setting_widgets.cell_count_label,
                           "%dS(%d.%dV)",
@@ -2242,21 +2039,20 @@ void commit_battery_cell_selection(lv_obj_t* cell_count_roller, lv_event_t event
                           (int)(nominal_pack_mv % 1000 / 100));
 
     charge_setting_widgets.key_target = charge_setting_widgets.list;
-    lv_obj_set_event_cb(cell_count_roller, NULL);
-    lv_obj_del(cell_count_roller);
+    lv_obj_set_event_cb(spinbox, NULL);
+    lv_obj_del(spinbox);
     charge_setting_widgets.roller_open = 0;
     charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_NONE;
 }
 
-void charge_current_roller_event_cb(lv_obj_t* current_roller, lv_event_t event)
+void charge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     primary_settings_record_t* const settings  = &STOCK_PRIMARY_SETTINGS;
     const battery_chemistry_t        chemistry = settings->fields.task.chemistry;
 
     if (event == LV_EVENT_PRESSED)
     {
-        uint16_t selected_index    = lv_roller_get_selected(current_roller);
-        uint16_t charge_current_ma = (uint16_t)(200 + selected_index * CHARGE_SETTING_CURRENT_ROLLER_STEP_MA);
+        const uint16_t charge_current_ma                           = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
         settings->fields.charge_current_by_chemistry_ma[chemistry] = charge_current_ma;
         settings->fields.task_charge_current_ma                    = charge_current_ma;
         lv_label_set_text_fmt(charge_setting_widgets.charge_current_label,
@@ -2264,16 +2060,98 @@ void charge_current_roller_event_cb(lv_obj_t* current_roller, lv_event_t event)
                               charge_current_ma / 1000,
                               charge_current_ma % 1000 / 100);
         charge_setting_widgets.key_target = charge_setting_widgets.list;
-        lv_obj_set_event_cb(current_roller, NULL);
-        lv_obj_del(current_roller);
+        lv_obj_set_event_cb(spinbox, NULL);
+        lv_obj_del(spinbox);
         charge_setting_widgets.roller_open = 0;
         charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_NONE;
     }
 }
 
-/* 0x08022AC4 - Commit the selected Condition preset and show a warning if it exceeds the factory setting. */
-void condition_roller_event_cb(lv_obj_t* roller, lv_event_t event)
+/* Use the same preset tables for editing and charging. The spinbox shows
+ * centivolts for voltage presets and signed millivolts for nickel delta peak. */
+battery_condition_editor_t get_battery_condition_editor(void)
 {
+    const primary_settings_record_t*    settings  = &STOCK_PRIMARY_SETTINGS;
+    const primary_settings_record_t*    defaults  = &default_primary_settings;
+    const battery_chemistry_t           chemistry = settings->fields.task.chemistry;
+    const uint8_t                       task_mode = settings->fields.task.task_mode;
+    const battery_condition_direction_t direction =
+        is_battery_discharge_task_selected() ? BATTERY_CONDITION_DISCHARGE : BATTERY_CONDITION_CHARGE;
+    if (chemistry >= BATTERY_CHEMISTRY_COUNT)
+    {
+        return (battery_condition_editor_t){0};
+    }
+
+    const bool discharge  = direction == BATTERY_CONDITION_DISCHARGE;
+    const bool storage    = chemistry <= BATTERY_CHEMISTRY_LIHV && task_mode == LITHIUM_TASK_STORAGE;
+    const bool delta_peak = !discharge && (chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD);
+    const uint16_t* presets =
+        discharge ? discharge_condition_presets_mv[chemistry] : charge_condition_presets_mv[chemistry];
+    unsigned count    = discharge ? sizeof(discharge_condition_presets_mv[0]) / sizeof(presets[0])
+                                  : sizeof(charge_condition_presets_mv[0]) / sizeof(presets[0]);
+    unsigned selected = settings->fields.condition_preset_index_by_chemistry[chemistry][direction];
+    unsigned factory  = defaults->fields.condition_preset_index_by_chemistry[chemistry][direction];
+
+    if (storage)
+    {
+        presets                   = lithium_storage_presets_mv[chemistry];
+        count                     = LITHIUM_STORAGE_PRESET_COUNT;
+        const uint16_t value_mv   = settings->fields.lithium_storage_voltage_mv[chemistry];
+        const uint16_t factory_mv = defaults->fields.lithium_storage_voltage_mv[chemistry];
+        selected                  = value_mv >= presets[0] ? (unsigned)(value_mv - presets[0]) / 10u : count;
+        factory                   = (factory_mv - presets[0]) / 10;
+    }
+    else if (chemistry == BATTERY_CHEMISTRY_LEAD_ACID && task_mode < LEAD_ACID_TASK_DISCHARGE)
+    {
+        selected = settings->fields.lead_acid_charge_preset_index[task_mode];
+        factory  = defaults->fields.lead_acid_charge_preset_index[task_mode];
+    }
+
+    while (count > 0 && presets[count - 1] == 0)
+    {
+        --count;
+    }
+    if (count < 2)
+    {
+        return (battery_condition_editor_t){0};
+    }
+
+    factory  = factory < count ? factory : 0;
+    selected = selected < count ? selected : factory;
+    if (delta_peak)
+    {
+        return (battery_condition_editor_t){-presets[count - 1],
+                                            -presets[0],
+                                            -presets[selected],
+                                            presets[1] - presets[0],
+                                            -presets[factory],
+                                            true};
+    }
+    return (battery_condition_editor_t){presets[0] / 10,
+                                        presets[count - 1] / 10,
+                                        presets[selected] / 10,
+                                        (presets[1] - presets[0]) / 10,
+                                        presets[factory] / 10,
+                                        false};
+}
+
+int32_t dc_input_cutoff_max_tenths_v(void)
+{
+    const int32_t input_tenths_v = charger_input_state.input_voltage_mv / 100;
+    return LV_MATH_MAX(DC_INPUT_CUTOFF_MIN_TENTHS_V, LV_MATH_MIN(input_tenths_v, 240));
+}
+
+/* 0x08022AC4 - Commit the selected Condition preset and show a warning if it exceeds the factory setting. */
+void condition_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
+{
+    if (event == LV_EVENT_REFRESH)
+    {
+        const battery_condition_editor_t editor  = get_battery_condition_editor();
+        const bool                       factory = lv_spinbox_get_value(spinbox) == editor.factory_value;
+        lv_label_set_text(charge_setting_widgets.condition_unit_label,
+                          editor.delta_peak ? (factory ? "?mV *" : "?mV") : (factory ? "V *" : "V"));
+        return;
+    }
     if (event != LV_EVENT_PRESSED)
     {
         return;
@@ -2284,7 +2162,15 @@ void condition_roller_event_cb(lv_obj_t* roller, lv_event_t event)
     const uint8_t                       edited_task_mode = settings->fields.task.task_mode;
     const battery_condition_direction_t direction =
         is_battery_discharge_task_selected() ? BATTERY_CONDITION_DISCHARGE : BATTERY_CONDITION_CHARGE;
-    const uint16_t selected_preset = lv_roller_get_selected(roller);
+    const battery_condition_editor_t editor = get_battery_condition_editor();
+    if (editor.step == 0)
+    {
+        return;
+    }
+    const int32_t  spinbox_value = lv_spinbox_get_value(spinbox);
+    const int32_t  value         = LV_MATH_MAX(editor.minimum, LV_MATH_MIN(spinbox_value, editor.maximum));
+    const uint16_t selected_preset =
+        (uint16_t)((editor.delta_peak ? editor.maximum - value : value - editor.minimum) / editor.step);
 
     if (chemistry <= BATTERY_CHEMISTRY_LIHV && edited_task_mode == LITHIUM_TASK_STORAGE)
     {
@@ -2300,9 +2186,10 @@ void condition_roller_event_cb(lv_obj_t* roller, lv_event_t event)
     }
 
     load_condition_preset_and_update_label(1);
-    charge_setting_widgets.key_target = charge_setting_widgets.list;
-    lv_obj_set_event_cb(roller, NULL);
-    lv_obj_del(roller);
+    charge_setting_widgets.key_target           = charge_setting_widgets.list;
+    charge_setting_widgets.condition_unit_label = NULL;
+    lv_obj_set_event_cb(spinbox, NULL);
+    lv_obj_del(spinbox);
     charge_setting_widgets.roller_open = 0;
     charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_NONE;
 
@@ -2346,16 +2233,16 @@ bool charge_condition_warning_required(battery_chemistry_t chemistry, uint8_t ta
            default_primary_settings.fields.condition_preset_index_by_chemistry[chemistry][BATTERY_CONDITION_CHARGE];
 }
 
-void cycle_count_roller_event_cb(lv_obj_t* cycle_count_roller, lv_event_t event)
+void cycle_count_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     if (event == LV_EVENT_PRESSED)
     {
-        uint8_t cycle_count                       = (uint8_t)(lv_roller_get_selected(cycle_count_roller) + 1);
+        uint8_t cycle_count                       = (uint8_t)lv_spinbox_get_value(spinbox);
         STOCK_PRIMARY_SETTINGS.fields.cycle_count = cycle_count;
         lv_label_set_text_fmt(charge_setting_widgets.cycle_count_label, "%d", (int)cycle_count);
         charge_setting_widgets.key_target = charge_setting_widgets.list;
-        lv_obj_set_event_cb(cycle_count_roller, NULL);
-        lv_obj_del(cycle_count_roller);
+        lv_obj_set_event_cb(spinbox, NULL);
+        lv_obj_del(spinbox);
         charge_setting_widgets.roller_open = 0;
         charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_NONE;
     }
@@ -2403,19 +2290,14 @@ void battery_type_roller_event_cb(lv_obj_t* battery_type_roller, lv_event_t even
     }
 }
 
-void discharge_current_roller_event_cb(lv_obj_t* current_roller, lv_event_t event)
+void discharge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     primary_settings_record_t* const settings  = &STOCK_PRIMARY_SETTINGS;
     const battery_chemistry_t        chemistry = settings->fields.task.chemistry;
 
     if (event == LV_EVENT_PRESSED)
     {
-        uint16_t selected_index       = lv_roller_get_selected(current_roller);
-        uint16_t discharge_current_ma = (uint16_t)(100 + selected_index * CHARGE_SETTING_CURRENT_ROLLER_STEP_MA);
-        if (discharge_current_ma > CHARGE_SETTING_DISCHARGE_COMMIT_MAX_MA)
-        {
-            discharge_current_ma = CHARGE_SETTING_DISCHARGE_COMMIT_MAX_MA;
-        }
+        const uint16_t discharge_current_ma                           = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
         settings->fields.task_discharge_current_ma                    = discharge_current_ma;
         settings->fields.discharge_current_by_chemistry_ma[chemistry] = discharge_current_ma;
         lv_label_set_text_fmt(charge_setting_widgets.discharge_current_label,
@@ -2423,26 +2305,26 @@ void discharge_current_roller_event_cb(lv_obj_t* current_roller, lv_event_t even
                               discharge_current_ma / 1000,
                               discharge_current_ma % 1000 / 100);
         charge_setting_widgets.key_target = charge_setting_widgets.list;
-        lv_obj_set_event_cb(current_roller, NULL);
-        lv_obj_del(current_roller);
+        lv_obj_set_event_cb(spinbox, NULL);
+        lv_obj_del(spinbox);
         charge_setting_widgets.roller_open = 0;
         charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_NONE;
     }
 }
 
-void cycle_delay_roller_event_cb(lv_obj_t* delay_roller, lv_event_t event)
+void cycle_delay_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     if (event == LV_EVENT_PRESSED)
     {
-        uint8_t cycle_delay_minutes                       = (uint8_t)(lv_roller_get_selected(delay_roller) + 10);
+        uint8_t cycle_delay_minutes                       = (uint8_t)lv_spinbox_get_value(spinbox);
         STOCK_PRIMARY_SETTINGS.fields.cycle_delay_minutes = cycle_delay_minutes;
         lv_label_set_text_fmt(charge_setting_widgets.cycle_delay_label,
                               "%d %s",
                               (int)cycle_delay_minutes,
                               localized_minute_unit(STOCK_SECONDARY_SETTINGS.fields.language_index));
         charge_setting_widgets.key_target = charge_setting_widgets.list;
-        lv_obj_set_event_cb(delay_roller, NULL);
-        lv_obj_del(delay_roller);
+        lv_obj_set_event_cb(spinbox, NULL);
+        lv_obj_del(spinbox);
         charge_setting_widgets.roller_open = 0;
         charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_NONE;
     }
@@ -2509,8 +2391,10 @@ void task_parameters_menu_event_cb(lv_obj_t* widget, lv_event_t event)
     {
         if (widget == task_parameters_rows[row])
         {
-            open_task_parameters_roller(row);
-            menu->editor_id = (uint8_t)row + 1;
+            if (open_task_parameter_editor(row))
+            {
+                menu->editor_id = (uint8_t)row + 1;
+            }
             return;
         }
     }
@@ -2522,27 +2406,34 @@ void task_parameters_menu_event_cb(lv_obj_t* widget, lv_event_t event)
     }
 }
 
-/* 0x080221C0 - A zero-minute choice disables the Safety Timer. */
-void safety_timer_roller_event_cb(lv_obj_t* roller, lv_event_t event)
+/* Both numeric limits use zero to disable the limit. */
+void task_limit_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
-    if (event == LV_EVENT_PRESSED)
+    if (event != LV_EVENT_REFRESH && event != LV_EVENT_PRESSED)
     {
-        const uint16_t minutes                               = lv_roller_get_selected(roller);
-        STOCK_SECONDARY_SETTINGS.fields.safety_timer_minutes = minutes;
-        STOCK_SECONDARY_SETTINGS.fields.safety_timer_enabled = minutes != 0;
-        close_task_parameter_roller(roller, TASK_PARAMETERS_ROW_SAFETY_TIMER);
+        return;
     }
-}
 
-/* 0x080222A0 - Capacity choices are in 100 mAh steps, with zero meaning off. */
-void capacity_limit_roller_event_cb(lv_obj_t* roller, lv_event_t event)
-{
-    if (event == LV_EVENT_PRESSED)
+    const uint16_t value = (uint16_t)lv_spinbox_get_value(spinbox);
+    if (event == LV_EVENT_REFRESH)
     {
-        const uint16_t capacity_mah = (uint16_t)(lv_roller_get_selected(roller) * CAPACITY_ROLLER_STEP_MAH);
-        STOCK_SECONDARY_SETTINGS.fields.capacity_limit_mah     = capacity_mah;
-        STOCK_SECONDARY_SETTINGS.fields.capacity_limit_enabled = capacity_mah != 0;
-        close_task_parameter_roller(roller, TASK_PARAMETERS_ROW_CAPACITY);
+        lv_obj_set_hidden(task_parameters_menu.limit_unit_label, value == 0);
+        if (value == 0)
+        {
+            lv_ta_set_text(spinbox, task_limit_disabled_labels[preference_language_index()]);
+        }
+    }
+    else if (task_parameters_menu.editor_id == TASK_PARAMETERS_EDITOR_SAFETY_TIMER)
+    {
+        STOCK_SECONDARY_SETTINGS.fields.safety_timer_minutes = value;
+        STOCK_SECONDARY_SETTINGS.fields.safety_timer_enabled = value != 0;
+        close_task_parameter_editor(spinbox, TASK_PARAMETERS_ROW_SAFETY_TIMER);
+    }
+    else if (task_parameters_menu.editor_id == TASK_PARAMETERS_EDITOR_CAPACITY)
+    {
+        STOCK_SECONDARY_SETTINGS.fields.capacity_limit_mah     = value;
+        STOCK_SECONDARY_SETTINGS.fields.capacity_limit_enabled = value != 0;
+        close_task_parameter_editor(spinbox, TASK_PARAMETERS_ROW_CAPACITY);
     }
 }
 
@@ -2552,7 +2443,7 @@ void trickle_charge_roller_event_cb(lv_obj_t* roller, lv_event_t event)
     if (event == LV_EVENT_PRESSED)
     {
         STOCK_SECONDARY_SETTINGS.fields.trickle_charge_current_ma = lv_roller_get_selected(roller) ? 100 : 0;
-        close_task_parameter_roller(roller, TASK_PARAMETERS_ROW_TRICKLE_CHARGE);
+        close_task_parameter_editor(roller, TASK_PARAMETERS_ROW_TRICKLE_CHARGE);
     }
 }
 
@@ -2562,7 +2453,7 @@ void holding_voltage_roller_event_cb(lv_obj_t* roller, lv_event_t event)
     if (event == LV_EVENT_PRESSED)
     {
         STOCK_SECONDARY_SETTINGS.fields.holding_voltage_enabled = lv_roller_get_selected(roller) != 0;
-        close_task_parameter_roller(roller, TASK_PARAMETERS_ROW_HOLDING_VOLTAGE);
+        close_task_parameter_editor(roller, TASK_PARAMETERS_ROW_HOLDING_VOLTAGE);
     }
 }
 
@@ -2612,12 +2503,13 @@ void refresh_task_parameter_value_label(task_parameters_row_t row)
     }
 }
 
-static void close_task_parameter_roller(lv_obj_t* roller, task_parameters_row_t row)
+static void close_task_parameter_editor(lv_obj_t* editor, task_parameters_row_t row)
 {
     refresh_task_parameter_value_label(row);
-    task_parameters_menu.key_target = task_parameters_menu.list;
-    lv_obj_set_event_cb(roller, NULL);
-    lv_obj_del(roller);
+    task_parameters_menu.key_target       = task_parameters_menu.list;
+    task_parameters_menu.limit_unit_label = NULL;
+    lv_obj_set_event_cb(editor, NULL);
+    lv_obj_del(editor);
     task_parameters_menu.editor_id = TASK_PARAMETERS_EDITOR_NONE;
 }
 
@@ -2646,10 +2538,44 @@ static void close_dc_power_editor(lv_obj_t* editor)
     dc_power_widgets.editor_id   = DC_POWER_EDITOR_NONE;
 }
 
-static void close_dc_input_roller(lv_obj_t* roller)
+static void close_dc_input_editor(lv_obj_t* roller)
 {
     dc_input_widgets.key_target = dc_input_widgets.list;
     lv_obj_set_event_cb(roller, NULL);
     lv_obj_del(roller);
     dc_input_editor = DC_INPUT_EDITOR_CLOSED;
+}
+
+static void handle_numeric_editor_key(lv_obj_t* spinbox, int32_t tap_step, int32_t hold_step, bool confirm_on_hold)
+{
+    switch (keypad_action)
+    {
+    case B6NEO_KEY_PA10_TAP:
+    case B6NEO_KEY_PC14_TAP:
+    case B6NEO_KEY_PA10_HOLD:
+    case B6NEO_KEY_PC14_HOLD:
+    {
+        const bool    holding       = keypad_action == B6NEO_KEY_PA10_HOLD || keypad_action == B6NEO_KEY_PC14_HOLD;
+        const bool    pressing_plus = keypad_action == B6NEO_KEY_PA10_TAP || keypad_action == B6NEO_KEY_PA10_HOLD;
+        const int32_t step          = holding ? hold_step : tap_step;
+        lv_spinbox_set_value(spinbox, lv_spinbox_get_value(spinbox) + (pressing_plus ? step : -step));
+        lv_event_send(spinbox, LV_EVENT_REFRESH, NULL);
+        if (holding)
+        {
+            keypad_hold_rearm_request = 1;
+        }
+        break;
+    }
+    case B6NEO_KEY_PC15_HOLD:
+        if (!confirm_on_hold)
+        {
+            break;
+        }
+        /* fall through */
+    case B6NEO_KEY_PC15_TAP:
+        lv_event_send(spinbox, LV_EVENT_PRESSED, NULL);
+        break;
+    default:
+        break;
+    }
 }

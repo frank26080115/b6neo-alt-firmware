@@ -12,8 +12,12 @@
 
 #include "init.h"
 #include "stm32f1xx_hal.h"
+#include "usb_cli.h"
 
 extern const uint32_t __vector_table[];
+#if B6NEO_MEMORY_TRACE
+extern uint32_t __stack_limit;
+#endif
 
 uint32_t SystemCoreClock;
 
@@ -23,6 +27,15 @@ const uint8_t APBPrescTable[8]  = {0, 0, 0, 0, 1, 2, 3, 4};
 
 void SystemInit(void)
 {
+#if B6NEO_MEMORY_TRACE
+    /* Reset_Handler has masked interrupts. Fill only the stack below this frame. */
+    const uintptr_t live_stack = __get_MSP();
+    for (uintptr_t address = (uintptr_t)&__stack_limit; address < live_stack; address += sizeof(uint32_t))
+    {
+        *(volatile uint32_t*)address = B6NEO_STACK_TRACE_PATTERN;
+    }
+#endif
+
     /* Clear inherited interrupt and sleep state before startup unmasks IRQs. */
     SCB->VTOR = (uint32_t)(uintptr_t)__vector_table;
     __DSB();

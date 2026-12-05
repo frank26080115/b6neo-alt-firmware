@@ -33,12 +33,36 @@ typedef enum
     TASK_PARAMETERS_ROW_COUNT,
 } task_parameters_row_t;
 
+enum
+{
+    SAFETY_TIMER_MAX_MINUTES       = 720,
+    SAFETY_TIMER_HOLD_STEP_MINUTES = 10,
+    CAPACITY_MAX_MAH               = 50000,
+    CAPACITY_STEP_MAH              = 100,
+    CAPACITY_HOLD_STEP_MAH         = 1000,
+    DC_INPUT_CUTOFF_MIN_TENTHS_V   = 100,
+};
+
+typedef struct
+{
+    int32_t minimum;
+    int32_t maximum;
+    int32_t value;
+    int32_t step;
+    int32_t factory_value;
+    bool    delta_peak;
+} battery_condition_editor_t;
+
+battery_condition_editor_t get_battery_condition_editor(void);
+int32_t dc_input_cutoff_max_tenths_v(void);
+
 /* Shared Task Parameters widget and navigation state. */
 typedef struct
 {
     lv_obj_t* list;
     lv_obj_t* value_labels[TASK_PARAMETERS_ROW_BACK];
     lv_obj_t* key_target;
+    lv_obj_t* limit_unit_label;
     uint8_t   editor_id;
     lv_obj_t* previous_selection;
     uint8_t   navigation_seeded;
@@ -81,6 +105,7 @@ typedef struct
     uint8_t   editor_id;
     uint8_t   roller_open;
     lv_obj_t* cutoff_warning;
+    lv_obj_t* condition_unit_label;
 } charge_setting_widgets_t;
 
 typedef struct
@@ -104,8 +129,6 @@ typedef struct
     lv_obj_t* list;
     lv_obj_t* voltage_label;
     lv_obj_t* current_label;
-    lv_obj_t* voltage_roller;
-    lv_obj_t* current_roller;
     lv_obj_t* key_target;
     lv_obj_t* output_validation_dialog;
     lv_obj_t* battery_warning_dialog;
@@ -123,10 +146,7 @@ typedef struct
     lv_obj_t*   max_power_label;
     lv_obj_t*   cutoff_voltage_label;
     lv_obj_t*   key_target;
-    lv_obj_t*   limit_roller;
     uint8_t     selection_seeded;
-    const char* power_limit_options;
-    const char* cutoff_voltage_options;
     lv_obj_t*   profile_popup;
     lv_obj_t*   profile_list;
     lv_obj_t*   previous_selection;
@@ -143,7 +163,9 @@ typedef enum
     SYSTEM_SETTING_ROW_FACTORY_SETTINGS,
     SYSTEM_SETTING_ROW_SYSTEM_INFO,
     SYSTEM_SETTING_ROW_SYSTEM_UPGRADE,
+#if B6NEO_ENABLE_REGULATORY
     SYSTEM_SETTING_ROW_REGULATORY,
+#endif
     SYSTEM_SETTING_ROW_BACK,
     SYSTEM_SETTING_ROW_COUNT,
 } system_setting_row_t;
@@ -203,11 +225,12 @@ void     return_from_cell_monitor(void);
 void     handle_dc_power_menu_input(void);
 void     handle_system_info_input(void);
 void     handle_factory_settings_input(void);
+#if B6NEO_ENABLE_REGULATORY
 void     handle_regulatory_input(void);
+#endif
 uint32_t handle_battery_meter_input(void);
 void     task_parameters_menu_event_cb(lv_obj_t* widget, lv_event_t event);
-void     safety_timer_roller_event_cb(lv_obj_t* roller, lv_event_t event);
-void     capacity_limit_roller_event_cb(lv_obj_t* roller, lv_event_t event);
+void     task_limit_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event);
 void     trickle_charge_roller_event_cb(lv_obj_t* roller, lv_event_t event);
 void     holding_voltage_roller_event_cb(lv_obj_t* roller, lv_event_t event);
 void     refresh_task_parameter_value_label(task_parameters_row_t row);
@@ -223,23 +246,23 @@ void dc_power_menu_event_cb(lv_obj_t* widget, lv_event_t event);
 void dc_input_source_menu_event_cb(lv_obj_t* widget, lv_event_t event);
 void factory_settings_confirmation_event_cb(lv_obj_t* widget, lv_event_t event);
 void language_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void dc_power_voltage_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void dc_power_current_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void dc_input_max_power_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void lcd_backlight_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void dc_input_cutoff_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void buzzer_volume_roller_event_cb(lv_obj_t* widget, lv_event_t event);
+void dc_power_voltage_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
+void dc_power_current_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
+void dc_input_max_power_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
+void lcd_backlight_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
+void dc_input_cutoff_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
+void buzzer_volume_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
 void completion_signal_roller_event_cb(lv_obj_t* widget, lv_event_t event);
 void startup_warning_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void temperature_cutoff_roller_event_cb(lv_obj_t* widget, lv_event_t event);
+void temperature_cutoff_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
 void commit_battery_cell_selection(lv_obj_t* widget, lv_event_t event);
-void charge_current_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void condition_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void cycle_count_roller_event_cb(lv_obj_t* widget, lv_event_t event);
+void charge_current_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
+void condition_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
+void cycle_count_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
 void task_mode_roller_event_cb(lv_obj_t* widget, lv_event_t event);
 void battery_type_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void discharge_current_roller_event_cb(lv_obj_t* widget, lv_event_t event);
-void cycle_delay_roller_event_cb(lv_obj_t* widget, lv_event_t event);
+void discharge_current_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
+void cycle_delay_spinbox_event_cb(lv_obj_t* widget, lv_event_t event);
 void output_validation_fault_event_cb(lv_obj_t* widget, lv_event_t event);
 void system_upgrade_confirmation_event_cb(lv_obj_t* widget, lv_event_t event);
 /* Each dialog owns the styles referenced by its LVGL objects. */

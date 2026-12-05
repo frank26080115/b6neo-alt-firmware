@@ -358,8 +358,7 @@ void lv_mem_monitor(lv_mem_monitor_t * mon_p)
     }
     mon_p->total_size = LV_MEM_SIZE;
     mon_p->used_pct   = 100 - (100U * mon_p->free_size) / mon_p->total_size;
-    mon_p->frag_pct   = (uint32_t)mon_p->free_biggest_size * 100U / mon_p->free_size;
-    mon_p->frag_pct   = 100 - mon_p->frag_pct;
+    mon_p->frag_pct   = mon_p->free_size == 0 ? 0 : 100U - mon_p->free_biggest_size * 100U / mon_p->free_size;
 #endif
 }
 

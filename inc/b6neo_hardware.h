@@ -23,10 +23,11 @@
 #define B6NEO_HARDWARE_VERSION "1.00"
 
 /*
- * Buttons are active-low inputs with pull-ups. See scan_debounced_keypad_action,
- * keypad_gpioa_base_080191e0,
- *
- * keypad_gpioc_base_080191dc, and board_init_gpio.
+ * The front-panel Plus (+) button is Up on PA10.
+ * The front-panel Minus (-) button is Down on PC14.
+ * The center Confirm button is on PC15.
+ * All three inputs are active-low with pull-ups. Plus increases numeric
+ * settings and Minus decreases them. On menu lists they move Up and Down.
  */
 #define B6NEO_BUTTON_UP_PORT       GPIOA
 #define B6NEO_BUTTON_UP_PIN        GPIO_PIN_10

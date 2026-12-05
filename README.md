@@ -28,6 +28,36 @@ port at 115200 baud and enter `version` to check the console.
 The [teardown notes](docs/reverse-engineering-notes.md) record the PA15
 routing level verified during USB bring-up.
 
+| Button | Tap command | Hold command |
+| --- | --- | --- |
+| Plus | `plus` | `plus-hold` |
+| Minus | `minus` | `minus-hold` |
+| Confirm | `confirm` | `confirm-hold` |
+
+Each command queues one keypad action. Hold commands generate one hold event
+immediately. The UI processes one queued action per keypad poll when the
+physical buttons are idle. The normal 7.5 V keypad input threshold still applies.
+
+For memory testing, build with tracing enabled in a separate directory.
+
+```powershell
+make B6NEO_MEMORY_TRACE=1 BUILD_DIR=build/memory-trace
+```
+
+When a screen or dialog opens, CDC emits one line in this format.
+
+```text
+<millis:tag:heap_unclaimed:stack_low_water:lvgl_free:lvgl_largest_free>
+```
+
+The memory fields are in bytes. `heap_unclaimed` is the SRAM the C heap
+can still claim, excluding blocks already managed by Newlib.
+`stack_low_water` is the amount of the reserved stack still untouched
+since boot. Zero means the watermark reached the bottom of the reserve.
+The last two fields describe LVGL's separate memory pool. Reports share the
+CLI transmit buffer and are dropped if a full line does not fit. Tracing is
+off in the regular build.
+
 ## Flash
 
 Install the Python HID dependency with `python -m pip install hidapi`.

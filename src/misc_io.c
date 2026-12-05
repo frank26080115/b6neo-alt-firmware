@@ -55,8 +55,15 @@ static uint32_t          last_buzzer_sequence_tick_ms;         /* Stock 0x200000
 
 enum
 {
-    BUZZER_TIMER_HZ = 1000000,
+    BUZZER_TIMER_HZ          = 1000000,
+    KEYPAD_MIN_INPUT_MV      = 7500,
+    KEYPAD_ACTION_QUEUE_SIZE = 8,
 };
+
+/* The USB CLI and keypad poller both run in the foreground. */
+static uint8_t queued_keypad_actions[KEYPAD_ACTION_QUEUE_SIZE];
+static uint8_t keypad_queue_head;
+static uint8_t keypad_queue_count;
 
 /* Stock 0x0804071A: descending ADC thresholds for 0.0 through 110.0 degrees. */
 static const uint16_t ntc_adc_thresholds[] = {
@@ -153,16 +160,38 @@ void update_temperature_and_fan_control(void)
 b6neo_keypad_action_t poll_keypad_action_and_beep(void)
 
 {
-    if (charger_input_state.input_voltage_mv < 7500)
+    if (charger_input_state.input_voltage_mv < KEYPAD_MIN_INPUT_MV)
     {
+        keypad_queue_count = 0;
+        keypad_action      = B6NEO_KEY_NONE;
         return B6NEO_KEY_NONE;
     }
     keypad_action = scan_debounced_keypad_action(keypad_hold_rearm_request);
+    if (keypad_action == B6NEO_KEY_NONE && !keypad_timing.tracking_press && keypad_queue_count != 0)
+    {
+        keypad_action     = (b6neo_keypad_action_t)queued_keypad_actions[keypad_queue_head];
+        keypad_queue_head = (keypad_queue_head + 1u) % KEYPAD_ACTION_QUEUE_SIZE;
+        --keypad_queue_count;
+    }
     if (keypad_action != B6NEO_KEY_NONE)
     {
         set_buzzer_tone(2700, 50, 1);
     }
     return keypad_action;
+}
+
+bool queue_keypad_action(b6neo_keypad_action_t action)
+{
+    if (action < B6NEO_KEY_PC14_TAP || action > B6NEO_KEY_PC15_HOLD ||
+        charger_input_state.input_voltage_mv < KEYPAD_MIN_INPUT_MV || keypad_queue_count == KEYPAD_ACTION_QUEUE_SIZE)
+    {
+        return false;
+    }
+
+    const unsigned tail         = (keypad_queue_head + keypad_queue_count) % KEYPAD_ACTION_QUEUE_SIZE;
+    queued_keypad_actions[tail] = (uint8_t)action;
+    ++keypad_queue_count;
+    return true;
 }
 
 /* 0x080191F4 - Initialize debounce and default hold timing. */
@@ -282,8 +311,8 @@ static b6neo_keypad_action_t scan_debounced_keypad_action(int rearm_hold)
              (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_UP_PORT, B6NEO_BUTTON_UP_PIN), pin_state != GPIO_PIN_RESET)) &&
             (pin_state = HAL_GPIO_ReadPin(B6NEO_BUTTON_DOWN_PORT, B6NEO_BUTTON_DOWN_PIN), pin_state != GPIO_PIN_RESET))
         {
-            /* Main screen with PC15 alone uses a five-second hold. */
-            keypad_timing.hold_threshold_ms = 5000;
+            /* Main screen with PC15 alone uses a 2.5-second hold. */
+            keypad_timing.hold_threshold_ms = 2500;
         }
         else
         {

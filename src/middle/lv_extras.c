@@ -14,12 +14,10 @@
 
 enum
 {
-    LCD_DRAW_BUFFER_ROWS = 10
+    LCD_DRAW_BUFFER_ROWS = 5
 };
 
-/* The stock display uses one 1,600-pixel buffer (0x2000B31C) and
- * a separate LVGL descriptor (0x2000B300). LVGL owns
- * buffer reuse. */
+/* LVGL renders partial updates into this buffer and reuses it after each LCD flush. */
 static lv_color_t    lcd_draw_pixels[B6NEO_LCD_WIDTH_PIXELS * LCD_DRAW_BUFFER_ROWS];
 static lv_disp_buf_t lcd_draw_buffer;
 static lv_indev_t*   keypad_device; /* Stock 0x20001AD8. */
