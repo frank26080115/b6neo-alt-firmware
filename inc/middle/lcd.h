@@ -17,6 +17,7 @@ typedef enum
 extern lcd_backlight_state_t lcd_backlight_state;
 
 void lcd_reset_and_init(void);
+bool lcd_debug_redraw(void);
 void lcd_lvgl_flush(lv_disp_drv_t* display_driver, const lv_area_t* area, lv_color_t* pixels);
 void lv_port_disp_hardware_init_stub(void);
 void lcd_service_backlight(lcd_backlight_state_t* backlight_state);

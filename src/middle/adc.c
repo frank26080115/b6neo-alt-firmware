@@ -4,9 +4,11 @@
  * Own board channel selection, sampling or DMA coordination,
 
 
- * * *
+
+ * * * *
  * and delivery of coherent raw readings with
  * status. Use b6neo_hardware.h for channel mappings. Keep
+ *
  *
  * calibrated
  *
@@ -17,7 +19,6 @@
 #include "middle/adc.h"
 
 #include <stdbool.h>
-#include <stddef.h>
 
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
@@ -26,51 +27,69 @@
 
 enum
 {
-    ADC_SHARED_IRQ_PRIORITY = 1,
-    ADC_MUX_SETTLING_PASSES = 100,
-    ADC_MUX_SETTLING_SPINS  = 8,
-    ADC_MUX_SELECT_LOW_BIT  = 1,
-    ADC_MUX_SELECT_HIGH_BIT = 2,
+    ADC1_DMA_WARMUP_SAMPLES   = 4,
+    ADC1_DMA_FILTER_SAMPLES   = 32,
+    ADC1_DMA_TRANSFER_SAMPLES = ADC1_DMA_WARMUP_SAMPLES + ADC1_DMA_FILTER_SAMPLES,
+    ADC_SHARED_IRQ_PRIORITY   = 1,
+    ADC_MUX_SETTLING_PASSES   = 100,
+    ADC_MUX_SETTLING_SPINS    = 8,
+    ADC_MUX_SELECT_LOW_BIT    = 1,
+    ADC_MUX_SELECT_HIGH_BIT   = 2,
     /* The conversion time of a full scan is about 12 ms at 12 MHz. */
     ADC1_FULL_SCAN_TIMEOUT_MS = 50,
 };
 
+_Static_assert(ADC1_RESULT_CELL_6 - ADC1_RESULT_CELL_1 + 1 == B6NEO_MAX_BALANCE_CELLS,
+               "ADC1 cell result slots must be contiguous");
+
+/* Eight-byte stock ADC scan table entry at 0x0804065C. */
+typedef struct
+{
+    uint8_t mux_select;
+    uint8_t reserved_01[3];
+    uint8_t adc_channel;
+    uint8_t result_slot;
+    uint8_t reserved_06[2];
+} adc_scan_entry_t;
+
 _Static_assert(sizeof(adc_scan_entry_t) == 8, "stock ADC schedule entry size");
-_Static_assert(offsetof(adc_scan_progress_t, scaled_result) == 4, "stock ADC result offset");
 
 /* HAL initializes these handles for the board peripherals in init.c. */
 ADC_HandleTypeDef        scan_adc;
 ADC_HandleTypeDef        fast_output_voltage_adc;
 static DMA_HandleTypeDef scan_adc_dma;
 adc_scan_progress_t      adc1_scan_progress;
-uint32_t                 adc1_scaled_results[ADC1_RESULT_COUNT];
-_Alignas(uint32_t) uint16_t adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
-volatile uint16_t        adc1_latest_scan_samples[ADC1_SCAN_ENTRY_COUNT];
+static volatile uint32_t adc1_scaled_results[ADC1_RESULT_COUNT];
+_Alignas(uint32_t) static uint16_t adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
+static volatile uint16_t adc1_latest_scan_samples[ADC1_SCAN_ENTRY_COUNT];
+static volatile uint16_t adc2_last_output_voltage_raw_count;
 static volatile uint32_t adc1_last_full_scan_tick_ms;
 static volatile bool     adc1_full_scan_received;
 static volatile bool     adc_fault_latched;
 static volatile uint32_t adc1_startup_seed;
+volatile int16_t         adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
 
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
  * mux and ADC selection, and
  *
  *
- * output
+
+ * * output
 
  * * current is sampled three times per scan. */
 static const adc_scan_entry_t adc1_scan_schedule[ADC1_SCAN_ENTRY_COUNT] = {
-    {.mux_select = 0, .adc_channel = 3, .result_slot = 0},
-    {.mux_select = 0, .adc_channel = 1, .result_slot = 1},
+    {.mux_select = 0, .adc_channel = 3, .result_slot = ADC1_RESULT_CELL_1},
+    {.mux_select = 0, .adc_channel = 1, .result_slot = ADC1_RESULT_CELL_2},
     {.mux_select = 0, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_3},
-    {.mux_select = 2, .adc_channel = 2, .result_slot = 3},
-    {.mux_select = 2, .adc_channel = 2, .result_slot = 3},
-    {.mux_select = 2, .adc_channel = 2, .result_slot = 3},
-    {.mux_select = 3, .adc_channel = 2, .result_slot = 4},
-    {.mux_select = 3, .adc_channel = 2, .result_slot = 4},
-    {.mux_select = 3, .adc_channel = 2, .result_slot = 4},
-    {.mux_select = 1, .adc_channel = 2, .result_slot = 5},
-    {.mux_select = 1, .adc_channel = 2, .result_slot = 5},
-    {.mux_select = 1, .adc_channel = 2, .result_slot = 5},
+    {.mux_select = 2, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_4},
+    {.mux_select = 2, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_4},
+    {.mux_select = 2, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_4},
+    {.mux_select = 3, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_5},
+    {.mux_select = 3, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_5},
+    {.mux_select = 3, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_5},
+    {.mux_select = 1, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_6},
+    {.mux_select = 1, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_6},
+    {.mux_select = 1, .adc_channel = 2, .result_slot = ADC1_RESULT_CELL_6},
     {.mux_select = 0, .adc_channel = 4, .result_slot = ADC1_RESULT_OUTPUT_CURRENT},
     {.mux_select = 0, .adc_channel = 5, .result_slot = ADC1_RESULT_INPUT_VOLTAGE},
     {.mux_select = 0, .adc_channel = 11, .result_slot = ADC1_RESULT_THERMISTOR},
@@ -81,14 +100,20 @@ static const adc_scan_entry_t adc1_scan_schedule[ADC1_SCAN_ENTRY_COUNT] = {
     {.mux_select = 0, .adc_channel = 10, .result_slot = ADC1_RESULT_POLARITY_SENSE},
 };
 
-static void wait_for_adc_mux_settling(uint32_t settling_passes);
-static void select_cell_voltage_mux_channel(uint8_t mux_position);
-static void sort_u16_descending(uint16_t* samples, uint16_t sample_count);
-static void latch_adc_acquisition_fault(void);
+static void     wait_for_adc_mux_settling(uint32_t settling_passes);
+static void     select_cell_voltage_mux_channel(uint8_t mux_position);
+static uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count);
+static void     sort_u16_descending(uint16_t* samples, uint16_t sample_count);
+static void     latch_adc_acquisition_fault(void);
 
 /* 0x0800CB48 - Calibrate both ADCs before starting the scan and fast voltage monitor. */
 void calibrate_and_start_board_adcs(void)
 {
+    for (unsigned slot = 0; slot < ADC_SIMULATED_RESULT_COUNT; ++slot)
+    {
+        adc_simulated_readings[slot] = -1;
+    }
+
     __HAL_ADC_DISABLE(&scan_adc);
     __HAL_ADC_DISABLE(&fast_output_voltage_adc);
     if (HAL_ADCEx_Calibration_Start(&scan_adc) != HAL_OK || HAL_ADCEx_Calibration_Start(&scan_adc) != HAL_OK ||
@@ -125,6 +150,32 @@ bool adc_acquisition_fault_latched(void)
 bool adc_scan_is_ready(void)
 {
     return adc1_full_scan_received && !adc_fault_latched;
+}
+
+uint32_t adc1_get_scaled_result(adc1_result_slot_t slot)
+{
+    const int16_t simulated = adc_simulated_readings[slot];
+    return simulated < 0 ? adc1_scaled_results[slot] : (uint32_t)simulated << 4;
+}
+
+uint16_t adc1_get_scan_raw_count(unsigned entry_index)
+{
+    const unsigned slot      = adc1_scan_schedule[entry_index].result_slot;
+    const int16_t  simulated = adc_simulated_readings[slot];
+    return simulated < 0 ? adc1_latest_scan_samples[entry_index] : (uint16_t)simulated;
+}
+
+uint16_t adc2_get_output_voltage_raw_count(void)
+{
+    const uint16_t count               = (uint16_t)HAL_ADC_GetValue(&fast_output_voltage_adc);
+    adc2_last_output_voltage_raw_count = count;
+    return adc2_get_last_output_voltage_raw_count();
+}
+
+uint16_t adc2_get_last_output_voltage_raw_count(void)
+{
+    const int16_t simulated = adc_simulated_readings[ADC_SIMULATED_ADC2_OUTPUT_VOLTAGE];
+    return simulated < 0 ? adc2_last_output_voltage_raw_count : (uint16_t)simulated;
 }
 
 uint32_t adc_get_startup_seed(void)
@@ -180,7 +231,7 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* adc)
     HAL_NVIC_EnableIRQ(ADC1_2_IRQn);
 }
 
-uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count)
+static uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count)
 {
     if (sample_count < 2)
     {
@@ -197,6 +248,17 @@ uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count
         middle_samples_sum += samples[sample_index];
     }
     return (uint16_t)(middle_samples_sum / (sample_count / 2u));
+}
+
+void adc1_finish_current_batch(bool publish_result)
+{
+    /* Exclude warm-up conversions and preserve the stock 16x result scale. */
+    const uint16_t mean_count =
+        average_middle_half_adc_samples(&adc1_dma_samples[ADC1_DMA_WARMUP_SAMPLES], ADC1_DMA_FILTER_SAMPLES);
+    if (publish_result)
+    {
+        adc1_scaled_results[adc1_scan_progress.result_slot] = (uint32_t)mean_count << 4;
+    }
 }
 
 void DMA1_Channel1_IRQHandler(void)
@@ -241,9 +303,8 @@ void start_next_adc1_sample(void)
     adc_scan_progress_t*    scan  = &adc1_scan_progress;
     const adc_scan_entry_t* entry = &adc1_scan_schedule[scan->entry_index];
 
-    scan->result_slot   = entry->result_slot;
-    scan->scaled_result = 0;
-    scan->adc_channel   = entry->adc_channel;
+    scan->result_slot = entry->result_slot;
+    scan->adc_channel = entry->adc_channel;
     select_cell_voltage_mux_channel(entry->mux_select);
     if (scan->result_slot > ADC1_RESULT_CELL_3 && scan->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY)
     {
@@ -259,7 +320,8 @@ void start_next_adc1_sample(void)
      * IRQ would block SysTick. The
 
 
-     * * * HAL also discards the DMA start status. */
+
+     * * * * HAL also discards the DMA start status. */
     if (ADC_IS_ENABLE(&scan_adc) == RESET || HAL_ADC_ConfigChannel(&scan_adc, &channel_config) != HAL_OK ||
         HAL_DMA_GetState(&scan_adc_dma) != HAL_DMA_STATE_READY ||
         HAL_ADC_Start_DMA(&scan_adc, (uint32_t*)(void*)adc1_dma_samples, ADC1_DMA_TRANSFER_SAMPLES) != HAL_OK)

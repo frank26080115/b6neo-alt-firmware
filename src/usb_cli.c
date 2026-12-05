@@ -3,9 +3,12 @@
 #include "usb_cli.h"
 
 #include <inttypes.h>
+#include <stdlib.h>
 
 #include "b6neo_hardware.h"
 #include "chip_info.h"
+#include "middle/adc.h"
+#include "middle/lcd.h"
 #include "middle/usb_cdc.h"
 #include "misc_io.h"
 #include "src/lv_misc/lv_printf.h"
@@ -31,8 +34,35 @@ extern void*    _sbrk(ptrdiff_t increment);
 enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
-    CLI_STORAGE_BYTES     = 640,
-    CLI_OUTPUT_BYTES      = 512,
+    CLI_STORAGE_BYTES     = 736,
+    CLI_OUTPUT_BYTES      = 688,
+};
+
+typedef struct
+{
+    unsigned count;
+    uint8_t  slots[B6NEO_MAX_BALANCE_CELLS];
+} adc_cli_group_t;
+
+static const adc_cli_group_t adc_cells = {
+    .count = 6,
+    .slots = {ADC1_RESULT_CELL_1,
+              ADC1_RESULT_CELL_2,
+              ADC1_RESULT_CELL_3,
+              ADC1_RESULT_CELL_4,
+              ADC1_RESULT_CELL_5,
+              ADC1_RESULT_CELL_6},
+};
+static const adc_cli_group_t adc_io = {
+    .count = 4,
+    .slots = {ADC1_RESULT_INPUT_VOLTAGE,
+              ADC1_RESULT_OUTPUT_VOLTAGE,
+              ADC1_RESULT_OUTPUT_CURRENT,
+              ADC_SIMULATED_ADC2_OUTPUT_VOLTAGE},
+};
+static const adc_cli_group_t adc_others = {
+    .count = 3,
+    .slots = {ADC1_RESULT_AUX_ANALOG, ADC1_RESULT_THERMISTOR, ADC1_RESULT_POLARITY_SENSE},
 };
 
 static EmbeddedCli* console;
@@ -44,6 +74,7 @@ static uint32_t     last_heartbeat_ms;
 static bool         command_submitted;
 static bool         quiet_input;
 static bool         printing_response;
+static bool         debug_draw_pending;
 static char         invitation[] = "> ";
 
 static void queue_output_char(EmbeddedCli* cli, char character);
@@ -54,12 +85,17 @@ static void emulate_button(EmbeddedCli* cli, char* args, void* context);
 static bool read_input(void);
 static void set_log_mode(EmbeddedCli* cli, char* args, void* context);
 static void print_log_columns(EmbeddedCli* cli, char* args, void* context);
+static void set_adc_group(EmbeddedCli* cli, char* args, void* context);
+static void set_adc_slot(EmbeddedCli* cli, char* args, void* context);
+static bool parse_adc_args(const char* args, int16_t* values, unsigned count);
+static void request_debug_draw(EmbeddedCli* cli, char* args, void* context);
 
 void usb_cli_init(void)
 {
     static const CliCommandBinding bindings[] = {
         {.name = "version", .help = "Show firmware and device IDs.", .binding = print_version},
         {.name = "stop", .help = "Stop charger output.", .binding = stop_output},
+        {.name = "debug_draw", .help = "Dump one full LCD redraw.", .binding = request_debug_draw},
         {.name    = "log_start",
          .help    = "Log status CSV at 500 ms.",
          .binding = set_log_mode,
@@ -70,6 +106,22 @@ void usb_cli_init(void)
          .context = (void*)(uintptr_t)USB_LOG_HARDWARE},
         {.name = "log_stop", .help = "Stop CSV logging.", .binding = set_log_mode},
         {.name = "log_columns", .help = "Print hardware CSV columns.", .binding = print_log_columns},
+        {.name         = "ta_cells",
+         .help         = "Set six cell ADC slots.",
+         .tokenizeArgs = true,
+         .context      = (void*)&adc_cells,
+         .binding      = set_adc_group},
+        {.name         = "ta_io",
+         .help         = "Set input, output, current, ADC2.",
+         .tokenizeArgs = true,
+         .context      = (void*)&adc_io,
+         .binding      = set_adc_group},
+        {.name         = "ta_others",
+         .help         = "Set aux, thermistor, polarity.",
+         .tokenizeArgs = true,
+         .context      = (void*)&adc_others,
+         .binding      = set_adc_group},
+        {.name = "ta_set", .help = "Set one ADC slot by index.", .tokenizeArgs = true, .binding = set_adc_slot},
         {.name    = "plus",
          .help    = "Tap Plus.",
          .binding = emulate_button,
@@ -134,11 +186,12 @@ void usb_cli_service(void)
 
     /* Keep a CSV line together. Silent log commands can still be received
      * while a line is waiting for USB to
-     * accept the remaining bytes. */
+
+     * * accept the remaining bytes. */
     if (usb_log_line_in_progress())
     {
         usb_log_service();
-        if (output_sent == output_length)
+        if (output_sent == output_length && !debug_draw_pending)
         {
             output_sent   = 0;
             output_length = 0;
@@ -155,6 +208,15 @@ void usb_cli_service(void)
     }
     output_sent   = 0;
     output_length = 0;
+
+    if (debug_draw_pending)
+    {
+        debug_draw_pending  = false;
+        const bool complete = lcd_debug_redraw();
+        invitation[0]       = usb_log_is_streaming() ? '\0' : '>';
+        embeddedCliPrint(console, complete ? "OK debug_draw complete" : "\r\nERR: debug_draw USB timeout");
+        return;
+    }
 
     if (read_input())
     {
@@ -283,6 +345,80 @@ static void stop_output(EmbeddedCli* cli, char* args, void* context)
         return;
     }
     embeddedCliPrint(cli, stop_charging_from_console() ? "OK stopped" : "OK already idle");
+}
+
+static void request_debug_draw(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "ERR: debug_draw takes no arguments");
+        return;
+    }
+    invitation[0]      = '\0';
+    debug_draw_pending = true;
+}
+
+static void set_adc_group(EmbeddedCli* cli, char* args, void* context)
+{
+    const adc_cli_group_t* const group = context;
+    int16_t                      values[B6NEO_MAX_BALANCE_CELLS];
+    if (!parse_adc_args(args, values, group->count))
+    {
+        char message[48];
+        lv_snprintf(message, sizeof(message), "ERR: expected %u signed decimal int16 values", group->count);
+        embeddedCliPrint(cli, message);
+        return;
+    }
+
+    /* Publish a complete group between charger service interrupts. */
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    for (unsigned arg = 0; arg < group->count; ++arg)
+    {
+        adc_simulated_readings[group->slots[arg]] = values[arg];
+    }
+    __set_PRIMASK(irq_mask);
+    embeddedCliPrint(cli, "OK");
+}
+
+static void set_adc_slot(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    int16_t values[2];
+    if (!parse_adc_args(args, values, 2))
+    {
+        embeddedCliPrint(cli, "ERR: expected a decimal index and int16 value");
+        return;
+    }
+    if (values[0] < 0 || values[0] >= ADC_SIMULATED_RESULT_COUNT)
+    {
+        embeddedCliPrint(cli, "ERR: ADC index out of range");
+        return;
+    }
+
+    adc_simulated_readings[values[0]] = values[1];
+    embeddedCliPrint(cli, "OK");
+}
+
+static bool parse_adc_args(const char* args, int16_t* values, unsigned count)
+{
+    if (embeddedCliGetTokenCount(args) != count)
+    {
+        return false;
+    }
+    for (unsigned index = 0; index < count; ++index)
+    {
+        const char* const token = embeddedCliGetToken(args, index + 1);
+        char*             end;
+        const long        parsed = strtol(token, &end, 10);
+        if (end == token || *end != '\0' || parsed < INT16_MIN || parsed > INT16_MAX)
+        {
+            return false;
+        }
+        values[index] = (int16_t)parsed;
+    }
+    return true;
 }
 
 static void print_version(EmbeddedCli* cli, char* args, void* context)

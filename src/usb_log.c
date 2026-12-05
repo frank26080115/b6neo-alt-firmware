@@ -50,17 +50,31 @@
     X(temperature_tenths_c, charger_control_state.board_temperature_tenths_c)                                          \
     X(fan_on, (B6NEO_FAN_PORT->ODR & B6NEO_FAN_PIN) != 0u)
 
+#define ADC1_COLUMNS(X)                                                                                                \
+    X(adc1_cell_1_x16, ADC1_RESULT_CELL_1)                                                                             \
+    X(adc1_cell_2_x16, ADC1_RESULT_CELL_2)                                                                             \
+    X(adc1_cell_3_x16, ADC1_RESULT_CELL_3)                                                                             \
+    X(adc1_cell_4_x16, ADC1_RESULT_CELL_4)                                                                             \
+    X(adc1_cell_5_x16, ADC1_RESULT_CELL_5)                                                                             \
+    X(adc1_cell_6_x16, ADC1_RESULT_CELL_6)                                                                             \
+    X(adc1_input_voltage_x16, ADC1_RESULT_INPUT_VOLTAGE)                                                               \
+    X(adc1_output_voltage_x16, ADC1_RESULT_OUTPUT_VOLTAGE)                                                             \
+    X(adc1_aux_analog_x16, ADC1_RESULT_AUX_ANALOG)                                                                     \
+    X(adc1_output_current_x16, ADC1_RESULT_OUTPUT_CURRENT)                                                             \
+    X(adc1_thermistor_x16, ADC1_RESULT_THERMISTOR)                                                                     \
+    X(adc1_polarity_sense_x16, ADC1_RESULT_POLARITY_SENSE)
+
 #define COLUMN_ID(name, value) LOG_COLUMN_##name,
 enum
 {
     LOG_COLUMN_TYPE,
     LOG_COLUMN_MILLIS,
-    NORMAL_COLUMNS(COLUMN_ID) LOG_ADC_FIRST,
-    LOG_PWM_BUCK = LOG_ADC_FIRST + ADC1_SCAN_ENTRY_COUNT,
+    NORMAL_COLUMNS(COLUMN_ID) ADC1_COLUMNS(COLUMN_ID) LOG_PWM_BUCK,
     LOG_PWM_BOOST,
     LOG_PWM_HZ,
     LOG_GPIO_INPUT,
     LOG_GPIO_OUTPUT,
+    LOG_ADC2_OUTPUT_VOLTAGE,
     LOG_HARDWARE_END,
 };
 #undef COLUMN_ID
@@ -71,6 +85,7 @@ enum
     HARDWARE_PERIOD_MS = 50,
     LOG_PACKET_BYTES   = 64,
     LOG_GPIO_PORTS     = 4,
+    LOG_ADC_FIRST      = LOG_COLUMN_adc1_cell_1_x16,
     LOG_FIRST_VALUE    = LOG_COLUMN_MILLIS + 1,
     LOG_VALUE_COUNT    = LOG_ADC_FIRST - LOG_FIRST_VALUE,
 };
@@ -79,7 +94,8 @@ typedef struct
 {
     uint32_t millis;
     uint32_t values[LOG_VALUE_COUNT];
-    uint16_t adc[ADC1_SCAN_ENTRY_COUNT];
+    uint32_t adc1[LOG_PWM_BUCK - LOG_ADC_FIRST];
+    uint16_t adc2;
     uint16_t buck_ccr;
     uint16_t boost_ccr;
     uint16_t arr;
@@ -97,15 +113,11 @@ typedef struct
 
 #define COLUMN_NAME(name, value) "," #name
 #define NORMAL_HEADER            "log_type,millis" NORMAL_COLUMNS(COLUMN_NAME)
-static const char normal_header[] = NORMAL_HEADER "\r\n";
-static const char hardware_header[] =
-    NORMAL_HEADER ",adc1_00,adc1_01,adc1_02,adc1_03,adc1_04,adc1_05,adc1_06,adc1_07,adc1_08,adc1_09"
-                  ",adc1_10,adc1_11,adc1_12,adc1_13,adc1_14,adc1_15,adc1_16,adc1_17,adc1_18,adc1_19"
-                  ",buck_ccr_arr,boost_ccr_arr,pwm_hz,gpio_input,gpio_output\r\n";
+static const char normal_header[]   = NORMAL_HEADER "\r\n";
+static const char hardware_header[] = NORMAL_HEADER ADC1_COLUMNS(
+    COLUMN_NAME) ",buck_ccr_arr,boost_ccr_arr,pwm_hz,gpio_input,gpio_output,adc2_output_voltage_raw\r\n";
 #undef NORMAL_HEADER
 #undef COLUMN_NAME
-
-_Static_assert(ADC1_SCAN_ENTRY_COUNT == 20, "Update the hardware CSV ADC columns when changing the scan schedule");
 
 static usb_log_mode_t log_mode;
 static uint32_t       last_sample_ms;
@@ -212,10 +224,10 @@ static void capture_snapshot(bool hardware)
 
     if (hardware)
     {
-        for (unsigned entry = 0; entry < ADC1_SCAN_ENTRY_COUNT; ++entry)
-        {
-            snapshot.adc[entry] = adc1_latest_scan_samples[entry];
-        }
+#define COPY_ADC1(name, slot) snapshot.adc1[LOG_COLUMN_##name - LOG_ADC_FIRST] = adc1_get_scaled_result(slot);
+        ADC1_COLUMNS(COPY_ADC1)
+#undef COPY_ADC1
+        snapshot.adc2                  = adc2_get_last_output_voltage_raw_count();
         const TIM_TypeDef* const timer = B6NEO_POWER_STAGE_PWM_TIMER;
         snapshot.buck_ccr              = __HAL_TIM_GET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
         snapshot.boost_ccr             = __HAL_TIM_GET_COMPARE(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
@@ -328,7 +340,7 @@ static size_t format_column(char* field, size_t size, unsigned column)
     }
     if (column < LOG_PWM_BUCK)
     {
-        return (size_t)lv_snprintf(field, size, ",%u", (unsigned)snapshot.adc[column - LOG_ADC_FIRST]);
+        return (size_t)lv_snprintf(field, size, ",%lu", (unsigned long)snapshot.adc1[column - LOG_ADC_FIRST]);
     }
     if (column == LOG_PWM_BUCK || column == LOG_PWM_BOOST)
     {
@@ -338,6 +350,11 @@ static size_t format_column(char* field, size_t size, unsigned column)
     if (column == LOG_PWM_HZ)
     {
         return (size_t)lv_snprintf(field, size, ",%lu", (unsigned long)snapshot.pwm_hz);
+    }
+
+    if (column == LOG_ADC2_OUTPUT_VOLTAGE)
+    {
+        return (size_t)lv_snprintf(field, size, ",%u", (unsigned)snapshot.adc2);
     }
 
     const uint16_t* const gpio = column == LOG_GPIO_INPUT ? snapshot.gpio_input : snapshot.gpio_output;

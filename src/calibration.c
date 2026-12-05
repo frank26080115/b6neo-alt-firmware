@@ -3,14 +3,17 @@
  *
  * Load and validate the factory and active records, collect reference
  *
+ *
  * measurements,
  * and publish calibration status for the display. The ADC processing code applies
  * the resulting
  *
- * coefficients. The flash layer handles erase and programming.
+
+ * * coefficients. The flash layer handles erase and programming.
  *
  * The factory and active records share an erase
- *
+
+ * *
  * page. See docs/flash-memory-map.md for their stock layout
  * and the fallback behavior.
  */
@@ -210,7 +213,8 @@ static void step_factory_calibration(void)
             for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell)
             {
                 set_coefficient(ADC_CAL_CELL_VOLTAGE_GAIN_FIRST + cell,
-                                FACTORY_CELL_REFERENCE_MV / (float)(sums[cell] / CALIBRATION_BASELINE_SAMPLES));
+                                FACTORY_CELL_REFERENCE_MV /
+                                    (float)(sums[ADC1_RESULT_CELL_1 + cell] / CALIBRATION_BASELINE_SAMPLES));
             }
             calibration_workflow.status      = CALIBRATION_STATUS_BASELINE_CAPTURED;
             calibration_workflow.step        = CALIBRATION_STEP_WAIT_FOR_VOLTAGE_CAPTURE;
@@ -270,7 +274,7 @@ static void step_voltage_calibration(void)
                 {
                     set_coefficient(ADC_CAL_CELL_VOLTAGE_GAIN_FIRST + cell,
                                     voltage_calibration_editor.reference_mv[cell] /
-                                        (float)(sums[cell] / CALIBRATION_BASELINE_SAMPLES));
+                                        (float)(sums[ADC1_RESULT_CELL_1 + cell] / CALIBRATION_BASELINE_SAMPLES));
                 }
             }
             else
@@ -314,7 +318,7 @@ static void capture_factory_voltage_point(factory_voltage_point_id_t point)
     if (elapsed_hal_ticks(calibration_capture.started_ms) >= FACTORY_VOLTAGE_SETTLE_MS &&
         output_mv > window->minimum_exclusive_mv && output_mv < window->maximum_exclusive_mv)
     {
-        const float sample_mv = (float)adc1_scaled_results[ADC1_RESULT_OUTPUT_VOLTAGE] *
+        const float sample_mv = (float)adc1_get_scaled_result(ADC1_RESULT_OUTPUT_VOLTAGE) *
                                 decode_coefficient(adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
         const float sum_mv    = (float)calibration_capture.output_voltage_sum_mv + sample_mv;
         calibration_capture.output_voltage_sum_mv = (uint32_t)(sum_mv < 0.0f ? -sum_mv : sum_mv);
@@ -359,7 +363,7 @@ static void capture_factory_voltage_point(factory_voltage_point_id_t point)
 static void capture_factory_current(void)
 {
     const float zero_count    = decode_coefficient(adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_ZERO]);
-    const float current_delta = (float)adc1_scaled_results[ADC1_RESULT_OUTPUT_CURRENT] - zero_count;
+    const float current_delta = (float)adc1_get_scaled_result(ADC1_RESULT_OUTPUT_CURRENT) - zero_count;
     /* The stock float-to-unsigned helper drops the sign before truncating each sum. */
     const float delta_sum                 = (float)calibration_capture.current_delta_sum + current_delta;
     calibration_capture.current_delta_sum = (uint32_t)(delta_sum < 0.0f ? -delta_sum : delta_sum);
@@ -419,9 +423,9 @@ static void prepare_calibration_capture(calibration_mode_t mode)
 static bool collect_baseline_samples(void)
 {
     HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
-    for (unsigned channel = 0; channel <= ADC1_RESULT_OUTPUT_CURRENT; ++channel)
+    for (unsigned slot = ADC1_RESULT_CELL_1; slot <= ADC1_RESULT_OUTPUT_CURRENT; ++slot)
     {
-        calibration_capture.adc_sums[channel] += adc1_scaled_results[channel];
+        calibration_capture.adc_sums[slot] += adc1_get_scaled_result(slot);
     }
     return ++calibration_capture.sample_count >= CALIBRATION_BASELINE_SAMPLES;
 }
@@ -462,7 +466,7 @@ static calibration_range_t check_calibration_voltage_ranges(calibration_mode_t m
     const uint8_t voltage_mode = charger_runtime_state.voltage_calibration_mode;
     if (factory)
     {
-        const float input_mv = (float)adc1_scaled_results[ADC1_RESULT_INPUT_VOLTAGE] *
+        const float input_mv = (float)adc1_get_scaled_result(ADC1_RESULT_INPUT_VOLTAGE) *
                                decode_coefficient(default_coefficient_bits[ADC_CAL_INPUT_VOLTAGE_GAIN]);
         if (input_mv < 18000 || input_mv > 22000)
         {
@@ -471,7 +475,7 @@ static calibration_range_t check_calibration_voltage_ranges(calibration_mode_t m
     }
     if (factory || voltage_mode == VOLTAGE_CALIBRATION_PACK)
     {
-        const float    output_mv         = (float)adc1_scaled_results[ADC1_RESULT_OUTPUT_VOLTAGE] *
+        const float    output_mv         = (float)adc1_get_scaled_result(ADC1_RESULT_OUTPUT_VOLTAGE) *
                                            decode_coefficient(default_coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
         const unsigned minimum_output_mv = factory ? 20000 : 2000;
         if (output_mv < minimum_output_mv || output_mv > 27200)
@@ -483,7 +487,7 @@ static calibration_range_t check_calibration_voltage_ranges(calibration_mode_t m
     {
         for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell)
         {
-            const float cell_mv = (float)adc1_scaled_results[cell] *
+            const float cell_mv = (float)adc1_get_scaled_result(ADC1_RESULT_CELL_1 + cell) *
                                   decode_coefficient(default_coefficient_bits[ADC_CAL_CELL_VOLTAGE_GAIN_FIRST + cell]);
             if (cell_mv < 3200 || cell_mv > 5200)
             {
@@ -515,7 +519,8 @@ void write_active_calibration_record(void)
 /* The foreground settings service shares the flash page scratch buffer.
  * Sample capture ends before publishing this
 
- * * step from SysTick. */
+
+ * * * step from SysTick. */
 void service_pending_calibration_save(void)
 {
     const calibration_mode_t mode = calibration_workflow.mode;

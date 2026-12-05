@@ -32,10 +32,8 @@ samples. Column names and positions stay fixed for every chemistry and task.
 
 ## Hardware columns
 
-- `adc1_00` through `adc1_19` are raw 12-bit counts in `adc1_scan_schedule`
-  order. Each is the first conversion after warm-up in that entry's most
-  recent DMA batch. Repeated entries have separate readings, and skipped
-  entries retain their last values.
+- The `adc1_*_x16` columns contain filtered ADC1 counts multiplied by 16,
+  in decoded result-slot order. Slots 11, 12, and 14 are omitted.
 - `buck_ccr_arr` and `boost_ccr_arr` contain the TIM1 compare value and
   shared autoreload value as `CCR/ARR`. `pwm_hz` is the configured timer
   frequency, including when the output channels are disabled.
@@ -44,3 +42,5 @@ samples. Column names and positions stay fixed for every chemistry and task.
   registers. Bits 0–15 are PA0–PA15, 16–31 are PB0–PB15, 32–47 are PC0–PC15,
   and 48–63 are PD0–PD15. Alternate-function outputs report their
   instantaneous pin levels. Use the TIM1 columns for PWM duty information.
+- The final column, `adc2_output_voltage_raw`, is the unscaled count last
+  read by the fast output-voltage protection check.
