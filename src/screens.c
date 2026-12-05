@@ -4,10 +4,12 @@
  * Build the screen hierarchy and populate it from charger and settings state.
  *
  *
- * Handle user interactions in ui_handle.c and display transfers in middle/lcd.c.
+
+ * * Handle user interactions in ui_handle.c and display transfers in middle/lcd.c.
  * Run LVGL updates from the UI
  *
- * service context.
+
+ * * service context.
  */
 
 #include "screens.h"
@@ -251,8 +253,8 @@ uint8_t highest_selectable_dc_input_profile; /* Stock 0x20002DBF. */
 uint8_t startup_pd_preview_active;           /* Stock 0x20002B46. */
 
 /* Stock startup warning state at 0x20002B2A and 0x20002D84. */
-uint8_t   startup_warning_active = 1;
-lv_obj_t* startup_warning_widget;
+uint8_t          startup_warning_active = 1;
+lv_obj_t*        startup_warning_widget;
 static bool      startup_splash_pending = true;
 static lv_obj_t* startup_splash_widget;
 static uint32_t  startup_panel_started_ms;
@@ -384,7 +386,8 @@ typedef struct
 
 /* Stock 0x2000C580 interleaves handles and styles. C-owned styles follow
  * the configured lv_style_t, including its
- *
+
+ * *
  * optional debug fields. */
 typedef struct
 {
@@ -749,6 +752,7 @@ static battery_gauge_t battery_gauge;
 
 /* Calibration has six cell labels and one pack label. The two footer controls
  * are separate widgets and are shared
+ *
  * by
  * both calibration layouts. */
 static calibration_workflow_t last_displayed_voltage_calibration; /* Stock 0x20002D80-0x20002D82. */
@@ -1073,6 +1077,7 @@ static const char* const dc_input_back_row_titles[] = {
 static const char language_picker_text[] = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский ";
 /* Stock 0x0805855C holds five RGB565 values, each in a 32-bit word.
  * The separate palette at 0x08058554 uses the
+ *
  * same
  * final two colors. */
 static const system_setting_palette_t system_setting_palette = {
@@ -1288,7 +1293,8 @@ uint8_t battery_meter_test_status;     /* Stock 0x20000208 */
 
 /* Both Calibrate views reuse these labels. The initial diagnostics screen places
  * Vi/Vo first, then the cells. The
- *
+
+ * *
  * stock calibration refresh reverses those rows. */
 enum
 {
@@ -1449,6 +1455,29 @@ void initialize_and_register_screens(void)
     return;
 }
 
+/* A direct stop takes precedence over any pending menu navigation. */
+void show_idle_charger_dashboard(void)
+{
+    screen_manager.stack[1]            = B6NEO_SCREEN_MAIN_CHARGER;
+    screen_manager.stack_top           = 1;
+    screen_manager.requested_id        = B6NEO_SCREEN_MAIN_CHARGER;
+    screen_manager.latest_requested_id = B6NEO_SCREEN_MAIN_CHARGER;
+    active_screen_id                   = B6NEO_SCREEN_MAIN_CHARGER;
+
+    if (screen_manager.serviced_id == B6NEO_SCREEN_MAIN_CHARGER)
+    {
+        if (dashboard_dc_view_latched)
+        {
+            clear_main_charger_screen();
+            initialize_main_charger_screen();
+        }
+        else
+        {
+            refresh_main_charger_readouts();
+        }
+    }
+}
+
 uint32_t push_screen_and_request_transition(b6neo_screen_id_t screen_id)
 {
     if ((unsigned int)screen_id >= B6NEO_SCREEN_COUNT || screen_manager.transition_busy ||
@@ -1503,7 +1532,8 @@ void dispatch_active_screen_event(uint32_t event, uint32_t value)
 /* 0x08023084 - Take down the previous screen before initializing the requested
  * screen. The unchanged-screen path
  *
- * clears the busy flag and runs its update. */
+
+ * * clears the busy flag and runs its update. */
 void service_screen_manager(void)
 {
 #if B6NEO_MEMORY_TRACE
@@ -1570,6 +1600,7 @@ void service_screen_manager(void)
 
 /* Screen 4 is titled "System Setting". Screen 5, reached through
  * its Preference row, is titled ">System Settings".
+
 
  */
 static void register_application_screens(void)
@@ -1875,6 +1906,7 @@ static void initialize_voltage_calibration_screen(void)
 /* 0x08024618 - Recovered from Thumb disassembly. Build the first
  * System Upgrade prompt. The English header is
  *
+ *
  * ">System Upgrade" and the
  * body is "System Upgrade?". Initially highlight NO in the YES/NO row.
  */
@@ -1910,6 +1942,7 @@ static void initialize_system_upgrade_screen(void)
 
 /* 0x080244B8 - Recovered from Thumb. Build >Factory Settings and the
  * localized Restore Factory Settings? prompt.
+ *
  * The
  * menu entry is pictured on manual p. 27. */
 static void initialize_factory_settings_screen(void)
@@ -2045,7 +2078,8 @@ void initialize_system_settings_screen(void)
 }
 
 /* 0x08023F10 - Recovered from Thumb. Build >Task Parameters and the rows
- * illustrated in the manual's System Setting
+ * illustrated in the manual's System
+ * Setting
 
  * * table (p. 30). */
 static void initialize_task_parameters_screen(void)
@@ -2218,7 +2252,8 @@ static void create_screen_containers(void)
 // -----------------------------------------------------------------------------
 
 /* 0x0802C030 - Draw the battery gauge from a five-point outline, a terminal and four fill bars.
- * The battery icon is
+ * The battery icon
+ * is
 
  * * visible on the dashboard illustrated on manual p. 13. */
 static void build_main_battery_icon(lv_obj_t* parent, lv_color_t background_color)
@@ -2403,6 +2438,7 @@ void build_voltage_calibration_screen(lv_obj_t* screen)
 
 /* 0x08020384 - Build six editable cell reference labels in a 2-by-3 grid under Set Vref.
  * The alternate branch
+ *
  * builds
  * one pack reference. Both use three decimal places. Manual p. 25. */
 static void build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj_t* label_template)
@@ -2456,9 +2492,11 @@ static void build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj
 
 /* 0x0802010C - Build the Battery Meter grid with cells 1-3 on the left and 4-6 on the right.
  * Initially display
+ *
  * volts
  * to two decimal places and pack voltage on the Sigma row.
  * The refresh path can reuse the labels for
+ *
  * milliohms.
  * Manual p. 27. */
 static void build_battery_meter_cell_readouts(lv_obj_t* label_template)
@@ -2473,7 +2511,8 @@ static void build_battery_meter_cell_readouts(lv_obj_t* label_template)
 }
 
 /* 0x0801F97C - Create five charge labels and five discharge labels. The task order determines which column is on the
- *
+
+ * *
  * left. */
 static void build_cell_monitor_cycle_columns(lv_obj_t*  panel,
                                              lv_obj_t** charge_labels,
@@ -2771,6 +2810,7 @@ static void build_preference_menu(lv_obj_t* menu_panel)
 
 /* 0x0801D3C0 - Draw a warning glyph and localized fault text over the dashboard.
  * Uses the same error table as
+ *
  * charge
  * start. Includes input-voltage messages. Manual p. 29. */
 lv_obj_t* build_main_screen_fault_overlay(lv_obj_t* parent, lv_color_t accent_color, int fault_code)
@@ -3034,6 +3074,7 @@ lv_obj_t* build_charge_start_fault_dialog(lv_obj_t* parent)
 
 /* Build the idle/charging dashboard with battery header, volts, amps, watts, mAh, Wh and time.
  * The same screen
+ *
  *
  * switches to the DC Power readout and Set row. Manual pp. 13 and 23-24. */
 static void build_main_charger_screen(lv_obj_t* screen)
@@ -3438,16 +3479,20 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
 /* 0x08019528 - Build the value next to "Battery Cell:" using "%dS(%d.%dV)".
  * Settings +3 holds the working series
  *
- * cell count. With no balance connector,
+
+ * * cell count. With no balance connector,
  * load the remembered count from settings +4 + chemistry.
- * Lead-acid uses
+ * Lead-acid
+ * uses
 
  * * 3S = 6.0 V, 6S = 12.0 V, 12S = 24.0 V nominal.
- * An unsupported PB count is replaced with 6S in the working
+ * An unsupported PB count is replaced with 6S in the
+ * working
  *
  * setting.
  * The factory per-chemistry defaults at 0x08040854 also store 6S for PB (+0x0a).
- * Other chemistries
+ * Other
+ * chemistries
  *
  * multiply the series count by their nominal cell voltage.
  */
@@ -3519,7 +3564,8 @@ void build_battery_cell_value_label(lv_obj_t* menu_panel)
     return;
 }
 
-/* 0x08019648 - Attach the value label to the Condition row, then load and format its preset. Manual pp. 14, 18 and 21.
+/* 0x08019648 - Attach the value label to the Condition row, then load and format its preset. Manual pp. 14, 18
+ * and 21.
 
  */
 void build_condition_value_label(lv_obj_t* menu_panel)
@@ -3544,8 +3590,10 @@ void build_condition_value_label(lv_obj_t* menu_panel)
 /* 0x080198D4 - Show the configured Charge Current for the selected chemistry.
  * Settings +0x1e is a per-chemistry
  *
- * array in mA. A value above 10000 is reset to 5000.
+
+ * * array in mA. A value above 10000 is reset to 5000.
  * Format whole amps and the tenths digit with "%d.%dA",
+ *
  *
  * truncating finer precision. */
 void build_charge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* charge_current_row)
@@ -3578,10 +3626,12 @@ void build_charge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* charge_cur
 /* 0x0801997C - Show the configured Discharge Current for the selected chemistry.
  * Settings +0x2c is a per-chemistry
 
- * * array in mA. Values above 2000 are clamped to 2000.
+
+ * * * array in mA. Values above 2000 are clamped to 2000.
  * Format whole amps and the tenths digit with "%d.%dA",
  *
- * truncating finer precision. */
+
+ * * truncating finer precision. */
 void build_discharge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* discharge_current_row)
 
 {
@@ -3608,15 +3658,19 @@ void build_discharge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* dischar
 /* 0x08019A20 - Show the localized value alongside the "Task:" row in Charge Setting.
  * Settings +0x0b receives the
  *
- * saved mode from +0x0c[chemistry]. The selected language
- * table has five pointer slots per chemistry. "%s" displays
+
+ * * saved mode from +0x0c[chemistry]. The selected language
+ * table has five pointer slots per chemistry. "%s"
+ * displays
 
  * * the chosen string.
  * English lithium row: Balance CHG, Charge, Storage, Discharge, Parallel.
+ *
  * English NiMH/NiCd
 
  * * row: Charge, Re-Peak, Cycle_C_D, Cycle_D_C, Discharge.
- * English lead-acid row: Normal, AGM Charge, Cold Charge,
+ * English lead-acid row: Normal, AGM
+ * Charge, Cold Charge,
 
  * * Discharge, NULL. */
 void build_task_mode_value_label(lv_obj_t* menu_panel)
@@ -3652,6 +3706,7 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
 /* 0x08019AB8 - Add the bottom-center "< Stop >" status label to the Calibrate diagnostics screen.
  *
  *
+ *
  * refresh_calibration_measurements later updates this label as calibration progresses. */
 static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 
@@ -3670,6 +3725,7 @@ static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 
 /* 0x08019B50 - Build three labels for the voltage Calibration screen footer.
  * Left is Back, center is the status,
+ *
  * and
  * right is Play.
  * The keypad handler exits when Back is selected or starts calibration on Play. */
@@ -4288,7 +4344,8 @@ void refresh_voltage_calibration_selection_styles(void)
 
 /* 0x08029750 - Refresh the USB-C contract power, voltage and current labels.
  * The current is the reported contract
- *
+
+ * *
  * limit. Live current comes from a separate sense path. */
 void refresh_usb_pd_contract_display(void)
 {
@@ -4428,7 +4485,8 @@ static void battery_meter_refresh_task(lv_task_t* task)
 
 /* 0x08026FB8 - LVGL task created with a 250 ms period. Refresh on every second callback, using the layout selected at
 
- * * screen creation. */
+
+ * * * screen creation. */
 static void cell_monitor_refresh_task(lv_task_t* task)
 {
     (void)task;
@@ -4466,7 +4524,8 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
     }
     const uint32_t now_ms = HAL_GetTick();
     /* Start counting visible time when the backlight turns on. Keep progressing
-     * if the input supply never meets the backlight conditions. */
+     * if the input supply never meets
+     * the backlight conditions. */
     if (startup_panel_started_ms == 0u && (startup_splash_widget != NULL || startup_warning_active == 1) &&
         (lcd_backlight_state == LCD_BACKLIGHT_LIT || now_ms >= STARTUP_BACKLIGHT_WAIT_LIMIT_MS))
     {
@@ -4481,7 +4540,7 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
             return;
         }
         lv_obj_del(startup_splash_widget);
-        startup_splash_widget = NULL;
+        startup_splash_widget    = NULL;
         startup_panel_started_ms = now_ms;
         show_startup_warning_if_enabled();
     }
@@ -4535,6 +4594,7 @@ void update_endofchg_screen(lv_obj_t* screen)
     lv_list_set_style(menu->list, LV_LIST_STYLE_SCRL, &shared_menu_list_styles.scrollable);
     /* Menu rows in order are "Safety Timer:", "Max.Capacity:", "Trickle Charge:",
      * "Holding Voltage:" and
+     *
      * "Back".
      * Titles come from the active language. */
     new_widget = lv_list_add_btn(menu->list, 0, safety_timer_row_title[language]);
@@ -4722,6 +4782,7 @@ static void update_cellmonitor_screen(lv_obj_t* panel, lv_obj_t* label_template)
 /* 0x0801FAF4 - Create and seed the charging screen readouts.
  * Slot 0 is the existing voltage/current panel. The
  *
+ *
  * periodic display
  * refresh reuses the label handles created here.
  */
@@ -4758,7 +4819,8 @@ static void update_charging_screen(lv_obj_t* charging_panel)
     /* Accumulated charge in mAh. Setup seeds this label from the voltage word.
      * The periodic display refresh
 
-     * * supplies the actual charge reading. */
+
+     * * * supplies the actual charge reading. */
     dashboard.capacity_label = lv_label_create(charging_panel, 0);
     lv_obj_set_height(dashboard.capacity_label, 22);
     lv_obj_set_style(dashboard.capacity_label, &dashboard_measurement_style);
@@ -4874,7 +4936,8 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
     /* Terminal display state. Hide the V and A numbers and their unit labels.
      * Show the localized Done label in
 
-     * * slot 10 in their place.
+
+     * * * slot 10 in their place.
      * The footer values and task header continue through the common update below. */
     else
     {
@@ -5100,9 +5163,11 @@ void update_charge_setting_row_visibility(void)
 /* Update the six values and pack summary on Cell Voltage or Batt IR.
  * This path updates the text. The cell labels
  *
- * keep the styles assigned by update_cellmonitor_screen.
+
+ * * keep the styles assigned by update_cellmonitor_screen.
  * The discharge resistors are driven by the separate cell
- *
+
+ * *
  * bleed mask at 0x200000A4. */
 static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
 {
@@ -5277,7 +5342,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     /* Page 0 shows capacity and page 1 shows time for Cycle-C-D or Cycle-D-C.
      * Settings +0x14 holds the cycle
 
-     * * count. Blank unused rows through slot 5. */
+
+     * * * count. Blank unused rows through slot 5. */
     if (cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY)
     {
         if (shows_cycle_history)
@@ -5340,7 +5406,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
         lv_label_set_text(cell_monitor_header.units_label, " ");
         /* Input page. DC shows Voltage and Cut off. USB-C shows the negotiated
          * power, voltage and current
-         * via
+
+         * * via
          * refresh_usb_pd_contract_display. */
         if (usb_pd_source_active == 0)
         {
@@ -5388,7 +5455,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     /* Exit back to screen 1 on a qualifying input fault. Runtime +1 ==
      * 0xFE also requests exit once per error
 
-     * * using the latch below. */
+
+     * * * using the latch below. */
     if (((input_transition_state == INPUT_TRANSITION_UNOBSERVED) ||
          (input_transition_state == INPUT_TRANSITION_MAIN_SUPPLY_PRESENT)) &&
         ((charger_input_state.fault_code != CHARGER_FAULT_NONE ||
@@ -5634,6 +5702,7 @@ void refresh_charge_setting_row_opacity(void)
 }
 
 /* 0x0801E6DC (FUN_0801e6dc) - Refresh the main dashboard in its DC Power layout, including the CC/CV badge and
+ *
  *
  * configured setpoints.
  * The caller ignores the inferred return value. */
@@ -6129,7 +6198,8 @@ bool open_task_parameter_editor(int row_index)
 
 /* 0x08010F54 - Open the picker for Language, Min.Input Voltage, LCD BackLight, Volume or Completion Signal. Manual
  *
- * p. 30. */
+
+ * * p. 30. */
 bool open_system_settings_editor(preference_row_t row_index)
 {
     if (row_index == PREFERENCE_ROW_BRIGHTNESS || row_index == PREFERENCE_ROW_BUZZER_VOLUME)
@@ -6328,9 +6398,11 @@ static void stop_confirmation_event_cb(lv_obj_t* widget, lv_event_t event)
 void clear_main_charger_screen(void)
 
 {
-    dashboard_dc_view_latched = 0;
-    startup_splash_widget = NULL;
-    startup_warning_widget = NULL;
+    dashboard_dc_view_latched     = 0;
+    startup_splash_widget         = NULL;
+    startup_warning_widget        = NULL;
+    main_fault_overlay.widget     = NULL;
+    main_fault_overlay.was_active = 0;
     if (dashboard_refresh_timer != 0)
     {
         lv_task_del(dashboard_refresh_timer);
@@ -6477,6 +6549,7 @@ void clear_dc_input_source_screen(void)
 
 /* 0x08013894 - Recovered from Thumb. Clear the DC Power warning slot, then
  * delete the screen container's children.
+
 
  */
 static void clear_dc_power_screen(void)
@@ -6628,6 +6701,7 @@ void apply_condition_preset_label_style(lv_obj_t* label)
 
 /* 0x0801F1C4 - Recovered from Thumb. Clear the screen stack and reset
  * its depth when no transition is in
+ *
  *
  * progress. Literal 0x0801F1F4 is 0x2000C3D8. */
 static void clear_screen_manager_stack(void)

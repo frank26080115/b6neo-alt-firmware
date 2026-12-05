@@ -107,7 +107,7 @@ extern struct _lv_obj_t* battery_meter_fault_dialog;
 
 extern uint8_t           startup_warning_active;
 extern struct _lv_obj_t* startup_warning_widget;
-bool startup_splash_is_active(void);
+bool                     startup_splash_is_active(void);
 
 struct _lv_obj_t* build_main_screen_fault_overlay(struct _lv_obj_t* parent, lv_color_t accent_color, int fault_code);
 extern struct _lv_obj_t* main_charger_screen_root;
@@ -133,6 +133,7 @@ const char*       localized_minute_unit(uint8_t language_index);
 
 void              initialize_and_register_screens(void);
 void              service_screen_manager(void);
+void              show_idle_charger_dashboard(void);
 bool              open_charge_setting_editor(int row_index);
 bool              open_task_parameter_editor(int row_index);
 bool              open_system_settings_editor(preference_row_t row_index);

@@ -236,6 +236,7 @@ void     holding_voltage_roller_event_cb(lv_obj_t* roller, lv_event_t event);
 void     refresh_task_parameter_value_label(task_parameters_row_t row);
 void     handle_charge_setting_keypad(void);
 uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action);
+bool     stop_charging_from_console(void);
 uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action);
 
 void charge_start_fault_event_cb(lv_obj_t* widget, lv_event_t event);

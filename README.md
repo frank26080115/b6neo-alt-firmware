@@ -38,6 +38,8 @@ Each command queues one keypad action. Hold commands generate one hold event
 immediately. The UI processes one queued action per keypad poll when the
 physical buttons are idle. The normal 7.5 V keypad input threshold still applies.
 
+See [USB telemetry](docs/usb-telemetry.md) for continuous status and hardware CSV logs.
+
 For memory testing, build with tracing enabled in a separate directory.
 
 ```powershell

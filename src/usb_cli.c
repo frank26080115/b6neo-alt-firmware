@@ -11,6 +11,8 @@
 #include "src/lv_misc/lv_printf.h"
 #include "stm32f1xx_hal.h"
 #include "sys_upgrade.h"
+#include "ui_handle.h"
+#include "usb_log.h"
 #include "version.h"
 
 #if B6NEO_MEMORY_TRACE
@@ -40,16 +42,34 @@ static size_t       output_length;
 static size_t       output_sent;
 static uint32_t     last_heartbeat_ms;
 static bool         command_submitted;
+static bool         quiet_input;
+static bool         printing_response;
+static char         invitation[] = "> ";
 
 static void queue_output_char(EmbeddedCli* cli, char character);
 static void stop_heartbeat(EmbeddedCli* cli);
 static void print_version(EmbeddedCli* cli, char* args, void* context);
+static void stop_output(EmbeddedCli* cli, char* args, void* context);
 static void emulate_button(EmbeddedCli* cli, char* args, void* context);
+static bool read_input(void);
+static void set_log_mode(EmbeddedCli* cli, char* args, void* context);
+static void print_log_columns(EmbeddedCli* cli, char* args, void* context);
 
 void usb_cli_init(void)
 {
     static const CliCommandBinding bindings[] = {
-        {.name = "version", .help = "Show firmware, board, product and chip identification.", .binding = print_version},
+        {.name = "version", .help = "Show firmware and device IDs.", .binding = print_version},
+        {.name = "stop", .help = "Stop charger output.", .binding = stop_output},
+        {.name    = "log_start",
+         .help    = "Log status CSV at 500 ms.",
+         .binding = set_log_mode,
+         .context = (void*)(uintptr_t)USB_LOG_NORMAL},
+        {.name    = "hwlog_start",
+         .help    = "Log hardware CSV at 50 ms.",
+         .binding = set_log_mode,
+         .context = (void*)(uintptr_t)USB_LOG_HARDWARE},
+        {.name = "log_stop", .help = "Stop CSV logging.", .binding = set_log_mode},
+        {.name = "log_columns", .help = "Print hardware CSV columns.", .binding = print_log_columns},
         {.name    = "plus",
          .help    = "Tap Plus.",
          .binding = emulate_button,
@@ -81,6 +101,7 @@ void usb_cli_init(void)
     config->cliBuffer          = console_storage;
     config->cliBufferSize      = sizeof(console_storage);
     config->enableAutoComplete = false;
+    config->invitation         = invitation;
 
     EmbeddedCli* cli = embeddedCliNew(config);
     if (cli == NULL)
@@ -111,7 +132,22 @@ void usb_cli_service(void)
         return;
     }
 
-    /* Drain all output from one input byte before accepting the next. */
+    /* Keep a CSV line together. Silent log commands can still be received
+     * while a line is waiting for USB to
+     * accept the remaining bytes. */
+    if (usb_log_line_in_progress())
+    {
+        usb_log_service();
+        if (output_sent == output_length)
+        {
+            output_sent   = 0;
+            output_length = 0;
+            read_input();
+        }
+        return;
+    }
+
+    /* Drain command output before starting a new CSV line. */
     if (output_sent < output_length)
     {
         output_sent += usb_cdc_write(output + output_sent, output_length - output_sent);
@@ -120,14 +156,12 @@ void usb_cli_service(void)
     output_sent   = 0;
     output_length = 0;
 
-    char character;
-    if (usb_cdc_read(&character, 1) == 1)
+    if (read_input())
     {
-        embeddedCliReceiveChar(console, character);
-        embeddedCliProcess(console);
         return;
     }
 
+    usb_log_service();
     const uint32_t now_ms = HAL_GetTick();
     if (!command_submitted && now_ms - last_heartbeat_ms >= HEARTBEAT_INTERVAL_MS && usb_cdc_write(".", 1) == 1)
     {
@@ -139,7 +173,7 @@ void usb_cli_service(void)
 void usb_cli_report_memory(const char* tag)
 {
     const size_t available = sizeof(output) - output_length;
-    if (console == NULL || available == 0 || __get_IPSR() != 0)
+    if (console == NULL || available == 0 || usb_log_is_streaming() || __get_IPSR() != 0)
     {
         return;
     }
@@ -175,7 +209,7 @@ void usb_cli_report_memory(const char* tag)
 static void queue_output_char(EmbeddedCli* cli, char character)
 {
     (void)cli;
-    if (output_length < sizeof(output))
+    if ((!quiet_input || printing_response) && output_length < sizeof(output))
     {
         output[output_length++] = character;
     }
@@ -185,6 +219,47 @@ static void stop_heartbeat(EmbeddedCli* cli)
 {
     (void)cli;
     command_submitted = true;
+    printing_response = true;
+}
+
+static bool read_input(void)
+{
+    char character;
+    if (usb_cdc_read(&character, 1) != 1)
+    {
+        return false;
+    }
+    quiet_input       = usb_log_is_streaming();
+    printing_response = false;
+    invitation[0]     = quiet_input ? '\0' : '>';
+    embeddedCliReceiveChar(console, character);
+    embeddedCliProcess(console);
+    quiet_input = false;
+    return true;
+}
+
+static void set_log_mode(EmbeddedCli* cli, char* args, void* context)
+{
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "ERR: log commands take no arguments");
+        return;
+    }
+    const usb_log_mode_t mode = (usb_log_mode_t)(uintptr_t)context;
+    usb_log_set_mode(mode);
+    invitation[0] = '\0';
+}
+
+static void print_log_columns(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "ERR: log_columns takes no arguments");
+        return;
+    }
+    usb_log_request_columns();
+    invitation[0] = '\0';
 }
 
 static void emulate_button(EmbeddedCli* cli, char* args, void* context)
@@ -197,6 +272,17 @@ static void emulate_button(EmbeddedCli* cli, char* args, void* context)
 
     const b6neo_keypad_action_t action = (b6neo_keypad_action_t)(uintptr_t)context;
     embeddedCliPrint(cli, queue_keypad_action(action) ? "OK queued" : "ERR: keypad unavailable or queue full");
+}
+
+static void stop_output(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "ERR: stop takes no arguments");
+        return;
+    }
+    embeddedCliPrint(cli, stop_charging_from_console() ? "OK stopped" : "OK already idle");
 }
 
 static void print_version(EmbeddedCli* cli, char* args, void* context)

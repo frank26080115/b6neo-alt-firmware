@@ -3,9 +3,11 @@
  *
  * Own board channel selection, sampling or DMA coordination,
 
- * *
+
+ * * *
  * and delivery of coherent raw readings with
  * status. Use b6neo_hardware.h for channel mappings. Keep
+ *
  * calibrated
  *
  * engineering units and charger policy in
@@ -43,6 +45,7 @@ static DMA_HandleTypeDef scan_adc_dma;
 adc_scan_progress_t      adc1_scan_progress;
 uint32_t                 adc1_scaled_results[ADC1_RESULT_COUNT];
 _Alignas(uint32_t) uint16_t adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
+volatile uint16_t        adc1_latest_scan_samples[ADC1_SCAN_ENTRY_COUNT];
 static volatile uint32_t adc1_last_full_scan_tick_ms;
 static volatile bool     adc1_full_scan_received;
 static volatile bool     adc_fault_latched;
@@ -50,6 +53,7 @@ static volatile uint32_t adc1_startup_seed;
 
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
  * mux and ADC selection, and
+ *
  *
  * output
 
@@ -204,12 +208,14 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* adc)
 {
     if (adc == &scan_adc && !adc_fault_latched)
     {
-        const uint8_t channel = adc1_scan_progress.adc_channel;
+        const uint8_t  channel                                   = adc1_scan_progress.adc_channel;
+        const uint16_t raw_sample                                = adc1_dma_samples[ADC1_DMA_WARMUP_SAMPLES];
+        adc1_latest_scan_samples[adc1_scan_progress.entry_index] = raw_sample;
         if (!adc1_full_scan_received && channel != B6NEO_CELL_MUX_SENSE_CHANNEL)
         {
             /* Before filtering, store one raw bit per ADC channel from the first scan. */
-            const uint32_t lsb = adc1_dma_samples[ADC1_DMA_WARMUP_SAMPLES] & 1u;
-            adc1_startup_seed = (adc1_startup_seed & ~(1u << channel)) | (lsb << channel);
+            const uint32_t lsb = raw_sample & 1u;
+            adc1_startup_seed  = (adc1_startup_seed & ~(1u << channel)) | (lsb << channel);
         }
         const bool full_scan_complete = adc1_scan_progress.entry_index == ADC1_SCAN_ENTRY_COUNT - 1;
         process_adc1_scan_and_update_measurements();
@@ -252,7 +258,8 @@ void start_next_adc1_sample(void)
     /* ADC must still be enabled after calibration. Waiting for it inside the DMA
      * IRQ would block SysTick. The
 
-     * * HAL also discards the DMA start status. */
+
+     * * * HAL also discards the DMA start status. */
     if (ADC_IS_ENABLE(&scan_adc) == RESET || HAL_ADC_ConfigChannel(&scan_adc, &channel_config) != HAL_OK ||
         HAL_DMA_GetState(&scan_adc_dma) != HAL_DMA_STATE_READY ||
         HAL_ADC_Start_DMA(&scan_adc, (uint32_t*)(void*)adc1_dma_samples, ADC1_DMA_TRANSFER_SAMPLES) != HAL_OK)

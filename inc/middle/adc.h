@@ -52,6 +52,8 @@ extern ADC_HandleTypeDef   fast_output_voltage_adc;
 extern adc_scan_progress_t adc1_scan_progress;
 extern uint32_t            adc1_scaled_results[ADC1_RESULT_COUNT];
 extern uint16_t            adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
+/* Raw counts from the first post-warmup conversion at each schedule entry. */
+extern volatile uint16_t adc1_latest_scan_samples[ADC1_SCAN_ENTRY_COUNT];
 
 void calibrate_and_start_board_adcs(void);
 /* The scan watchdog runs from SysTick, independently of ADC1 DMA. */

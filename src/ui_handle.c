@@ -1,6 +1,7 @@
 /*
  * Handle user interactions with settings and task menus. Apply edits through
  * the owning modules and use
+ *
  * screens.c
  * to build and refresh the UI.
  */
@@ -12,6 +13,7 @@
 
 #include "calibration.h"
 #include "charge_mgnt.h"
+#include "init.h"
 #include "lv_utils.h"
 #include "middle/lcd.h"
 #include "nvm_config.h"
@@ -587,6 +589,45 @@ void handle_preference_menu_input(void)
 }
 
 /* Dispatch keypad input on the main charger screen. */
+bool stop_charging_from_console(void)
+{
+    clear_queued_keypad_actions();
+
+    /* Keep the timer and ADC services out of the output state change. */
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    const bool needs_stop = STOCK_PRIMARY_SETTINGS.fields.task.active_mode != BATTERY_TASK_INACTIVE ||
+                            charger_runtime_state.output_mode != CHARGER_OUTPUT_IDLE ||
+                            charger_runtime_state.task_status != CHARGER_TASK_STATUS_IDLE ||
+                            calibration_workflow.mode != CALIBRATION_MODE_IDLE || output_debug.pwm_enabled ||
+                            output_debug.relay_enabled;
+    if (needs_stop)
+    {
+        calibration_workflow.mode         = CALIBRATION_MODE_IDLE;
+        output_debug.pwm_enabled          = false;
+        output_debug.relay_enabled        = false;
+        charger_runtime_state.task_status = CHARGER_TASK_STATUS_IDLE;
+        if (battery_meter_test_status == BATTERY_METER_TEST_RUNNING)
+        {
+            battery_meter_test_status = BATTERY_METER_TEST_ENDED;
+        }
+    }
+    stop_charger_output_and_clear_mode();
+    set_balance_discharge_mask(0);
+    __set_PRIMASK(interrupt_mask);
+
+    dismiss_stop_confirmation_dialog();
+    if (needs_stop)
+    {
+        silence_completion_buzzer_sequence();
+        STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 1;
+        clear_session_measurements_on_fault();
+        dashboard_rebuild_requested = 0;
+        show_idle_charger_dashboard();
+    }
+    return needs_stop;
+}
+
 uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
 
 {
@@ -734,7 +775,8 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
 }
 
 /* Handle the Cell Monitor keys. For normal lithium navigation, + advances the page,
- * and - returns to the dashboard.
+ * and - returns to the
+ * dashboard.
 
  * * The last + also returns to the dashboard. */
 uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
@@ -855,11 +897,13 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
 
 /* 0x0800D1B4 - Dispatch physical keys on Charge Setting (screen 3).
  * Forward navigation to the active list or
+ *
  * roller.
  * Wrap at the first and
  * Back rows, commit the active selection on Enter, and dismiss cutoff warnings.
  *
- * Hold
+
+ * * Hold
  * actions can move a current picker by 500 mA. */
 void handle_charge_setting_keypad(void)
 {
@@ -1338,7 +1382,8 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
 
     /* The keypad sends event 0 to the list. Forward LV_EVENT_REFRESH
      * to the selected button to activate its
-     * row.
+
+     * * row.
      */
     if (event_target == system_setting_widgets.list)
     {
@@ -2080,7 +2125,8 @@ void charge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 
 /* Use the same preset tables for editing and charging. The spinbox shows
  * centivolts for voltage presets and signed
- * millivolts for nickel delta peak. */
+
+ * * millivolts for nickel delta peak. */
 battery_condition_editor_t get_battery_condition_editor(void)
 {
     const primary_settings_record_t*    settings  = &STOCK_PRIMARY_SETTINGS;
