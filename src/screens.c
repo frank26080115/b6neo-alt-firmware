@@ -13,6 +13,7 @@
 #include "screens.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 #include "ui_handle.h"
 #include "ui_text.h"
 #include "ui_color.h"
@@ -22,7 +23,9 @@
 #include "b6neo_hardware.h"
 #include "b6neo_types.h"
 #include "charge_mgnt.h"
+#include "data/splash.h"
 #include "lv_utils.h"
+#include "middle/lcd.h"
 #include "middle/lv_extras.h"
 #include "middle/pwm.h"
 #include "calibration.h"
@@ -250,6 +253,9 @@ uint8_t startup_pd_preview_active;           /* Stock 0x20002B46. */
 /* Stock startup warning state at 0x20002B2A and 0x20002D84. */
 uint8_t   startup_warning_active = 1;
 lv_obj_t* startup_warning_widget;
+static bool      startup_splash_pending = true;
+static lv_obj_t* startup_splash_widget;
+static uint32_t  startup_panel_started_ms;
 
 /* Both stop confirmation callers load this color from the stock ROM. */
 
@@ -257,12 +263,14 @@ lv_obj_t* startup_warning_widget;
 
 enum
 {
-    SCREEN_STACK_CAPACITY          = 11,
-    TELEMETRY_REFRESH_PERIOD_MS    = 250,
-    CELL_MONITOR_REFRESH_CALLBACKS = 2,
-    STARTUP_PD_PREVIEW_CALLBACKS   = 12,
-    BATTERY_METER_MIN_PACK_MV      = 550,
-    BATTERY_METER_LANGUAGE_COUNT   = 6,
+    SCREEN_STACK_CAPACITY           = 11,
+    TELEMETRY_REFRESH_PERIOD_MS     = 250,
+    CELL_MONITOR_REFRESH_CALLBACKS  = 2,
+    STARTUP_PD_PREVIEW_CALLBACKS    = 12,
+    STARTUP_PANEL_DURATION_MS       = 2000,
+    STARTUP_BACKLIGHT_WAIT_LIMIT_MS = 4000,
+    BATTERY_METER_MIN_PACK_MV       = 550,
+    BATTERY_METER_LANGUAGE_COUNT    = 6,
 };
 
 typedef enum
@@ -1413,6 +1421,7 @@ static void        create_charge_setting_row_highlight(lv_obj_t* parent, charge_
 static const char* get_charger_fault_message(charger_fault_code_t fault);
 static void        build_voltage_calibration_footer(lv_obj_t* calibration_panel);
 static lv_obj_t*   build_startup_warning_overlay(lv_obj_t* parent);
+static void        show_startup_warning_if_enabled(void);
 static void        build_system_settings_menu(lv_obj_t* content_parent);
 static void        build_yes_no_prompt_buttons(lv_obj_t* parent, yes_no_prompt_t* prompt);
 static void        refresh_calibration_measurements(void);
@@ -2135,27 +2144,47 @@ static void initialize_calibrate_screen(void)
     return;
 }
 
-/* Bring the main screen forward, build its widgets and optionally show the startup warning. */
+/* Bring the main screen forward and show the one-time startup splash. */
 void initialize_main_charger_screen(void)
 
 {
-    lv_obj_t* warning_overlay;
-
     dashboard_dc_view_latched = 0;
     lv_obj_move_foreground(main_charger_screen_root);
     build_main_charger_screen(main_charger_screen_root);
     active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
-    if (((startup_warning_active == 1) && (input_transition_state <= INPUT_TRANSITION_MAIN_SUPPLY_PRESENT)) &&
-        (STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled == 1))
+    if (startup_splash_pending)
     {
-        warning_overlay        = build_startup_warning_overlay(main_charger_screen_root);
-        startup_warning_widget = warning_overlay;
+        startup_splash_pending = false;
+        startup_splash_widget  = lv_img_create(main_charger_screen_root, NULL);
+        if (startup_splash_widget != NULL)
+        {
+            const unsigned image = (unsigned)rand() % splash_image_count;
+            lv_img_set_src(startup_splash_widget, &splash_images[image]);
+            lv_obj_align(startup_splash_widget, main_charger_screen_root, LV_ALIGN_CENTER, 0, 0);
+            return;
+        }
+    }
+
+    show_startup_warning_if_enabled();
+}
+
+bool startup_splash_is_active(void)
+{
+    return startup_splash_widget != NULL;
+}
+
+static void show_startup_warning_if_enabled(void)
+{
+    if (startup_warning_active == 1 && input_transition_state <= INPUT_TRANSITION_MAIN_SUPPLY_PRESENT &&
+        STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled == 1)
+    {
+        startup_warning_widget = build_startup_warning_overlay(main_charger_screen_root);
     }
     else
     {
-        startup_warning_active = 0;
+        startup_warning_widget = NULL;
     }
-    return;
+    startup_warning_active = startup_warning_widget != NULL;
 }
 
 static void create_screen_containers(void)
@@ -4436,13 +4465,31 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
         refresh_main_charger_readouts();
     }
     const uint32_t now_ms = HAL_GetTick();
-    /* After the startup warning times out, a valid USB-C PD contract can open
-     * a temporary preview of the Cell
-
-     * * Monitor input page. */
-    if ((now_ms > 4000) && (startup_warning_active == 1))
+    /* Start counting visible time when the backlight turns on. Keep progressing
+     * if the input supply never meets the backlight conditions. */
+    if (startup_panel_started_ms == 0u && (startup_splash_widget != NULL || startup_warning_active == 1) &&
+        (lcd_backlight_state == LCD_BACKLIGHT_LIT || now_ms >= STARTUP_BACKLIGHT_WAIT_LIMIT_MS))
     {
+        startup_panel_started_ms = now_ms;
+    }
+    const bool startup_panel_elapsed =
+        startup_panel_started_ms != 0u && now_ms - startup_panel_started_ms >= STARTUP_PANEL_DURATION_MS;
+    if (startup_splash_widget != NULL)
+    {
+        if (!startup_panel_elapsed)
+        {
+            return;
+        }
+        lv_obj_del(startup_splash_widget);
+        startup_splash_widget = NULL;
+        startup_panel_started_ms = now_ms;
+        show_startup_warning_if_enabled();
+    }
+    else if (startup_panel_elapsed && startup_warning_active == 1)
+    {
+        /* A valid PD contract can open the input page after the warning expires. */
         lv_obj_del(startup_warning_widget);
+        startup_warning_widget = NULL;
         startup_warning_active = 0;
         if (charger_input_state.input_voltage_mv > STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv)
         {
@@ -6282,6 +6329,8 @@ void clear_main_charger_screen(void)
 
 {
     dashboard_dc_view_latched = 0;
+    startup_splash_widget = NULL;
+    startup_warning_widget = NULL;
     if (dashboard_refresh_timer != 0)
     {
         lv_task_del(dashboard_refresh_timer);

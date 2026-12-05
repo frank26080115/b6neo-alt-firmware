@@ -58,6 +58,8 @@ void calibrate_and_start_board_adcs(void);
 bool service_adc_scan_watchdog(void);
 bool adc_acquisition_fault_latched(void);
 bool adc_scan_is_ready(void);
+/* After adc_scan_is_ready(), each direct ADC channel has one bit at its channel index. */
+uint32_t adc_get_startup_seed(void);
 /* Sort the samples in place and average the middle half. */
 uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count);
 void     start_next_adc1_sample(void);

@@ -107,6 +107,7 @@ extern struct _lv_obj_t* battery_meter_fault_dialog;
 
 extern uint8_t           startup_warning_active;
 extern struct _lv_obj_t* startup_warning_widget;
+bool startup_splash_is_active(void);
 
 struct _lv_obj_t* build_main_screen_fault_overlay(struct _lv_obj_t* parent, lv_color_t accent_color, int fault_code);
 extern struct _lv_obj_t* main_charger_screen_root;

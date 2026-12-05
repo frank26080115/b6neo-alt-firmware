@@ -590,6 +590,11 @@ void handle_preference_menu_input(void)
 uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
 
 {
+    if (startup_splash_is_active())
+    {
+        return 0;
+    }
+
     battery_task_settings_prefix_t* const task      = &STOCK_PRIMARY_SETTINGS.fields.task;
     charger_runtime_measurements_t* const runtime   = &charger_runtime_state;
     const battery_chemistry_t             chemistry = task->chemistry;
@@ -1650,6 +1655,7 @@ bool dismiss_dashboard_overlays_on_key(void)
     if (startup_warning_active == 1)
     {
         lv_obj_del(startup_warning_widget);
+        startup_warning_widget = NULL;
         startup_warning_active = 0;
     }
     return fault_overlay_dismissed;

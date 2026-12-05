@@ -20,3 +20,12 @@ been identified.
 The stock data covers the menu text and measurement symbols. The font falls
 back to bundled Roboto 16 for LVGL symbols outside the stock maps. Small
 text and other display sizes are selected separately in `inc/ui_fonts.h`.
+
+Run this command from the repository root to regenerate the startup images.
+
+```powershell
+python tools/png_to_c.py -o src/data/splash.c "src/data/splash_*.png"
+```
+
+The generated file is built with the rest of `src/data`. Only the color depth
+selected by `LV_COLOR_DEPTH` is compiled into the firmware.

@@ -46,6 +46,7 @@ _Alignas(uint32_t) uint16_t adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
 static volatile uint32_t adc1_last_full_scan_tick_ms;
 static volatile bool     adc1_full_scan_received;
 static volatile bool     adc_fault_latched;
+static volatile uint32_t adc1_startup_seed;
 
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
  * mux and ADC selection, and
@@ -120,6 +121,11 @@ bool adc_acquisition_fault_latched(void)
 bool adc_scan_is_ready(void)
 {
     return adc1_full_scan_received && !adc_fault_latched;
+}
+
+uint32_t adc_get_startup_seed(void)
+{
+    return adc1_startup_seed;
 }
 
 /* Enable the ADC clocks and analog GPIO, link the ADC1 DMA channel and configure the shared ADC IRQ. */
@@ -198,6 +204,13 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* adc)
 {
     if (adc == &scan_adc && !adc_fault_latched)
     {
+        const uint8_t channel = adc1_scan_progress.adc_channel;
+        if (!adc1_full_scan_received && channel != B6NEO_CELL_MUX_SENSE_CHANNEL)
+        {
+            /* Before filtering, store one raw bit per ADC channel from the first scan. */
+            const uint32_t lsb = adc1_dma_samples[ADC1_DMA_WARMUP_SAMPLES] & 1u;
+            adc1_startup_seed = (adc1_startup_seed & ~(1u << channel)) | (lsb << channel);
+        }
         const bool full_scan_complete = adc1_scan_progress.entry_index == ADC1_SCAN_ENTRY_COUNT - 1;
         process_adc1_scan_and_update_measurements();
         if (full_scan_complete && !adc_fault_latched)

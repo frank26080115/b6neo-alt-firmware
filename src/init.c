@@ -21,6 +21,8 @@
 
 #include "init.h"
 
+#include <stdlib.h>
+
 #include "b6neo_hardware.h"
 #include "calibration.h"
 #include "middle/adc.h"
@@ -70,7 +72,12 @@ void initialize_application(void)
     load_and_validate_settings();
     usb_pd_setup_result                                 = (uint8_t)configure_usb_pd_input_controller();
     STOCK_SECONDARY_SETTINGS.fields.input_source_status = INPUT_SOURCE_DC_OR_UNDETECTED;
-    HAL_Delay(300);
+    /* The initial ADC round robin runs during the LCD power-up delay. */
+    HAL_Delay(100);
+    if (adc_scan_is_ready())
+    {
+        srand(adc_get_startup_seed());
+    }
     lcd_reset_and_init();
     initialize_lvgl_and_drivers();
     initialize_and_register_screens();
