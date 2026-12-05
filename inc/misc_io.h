@@ -27,12 +27,12 @@ void                  service_buzzer(void);
 void                  update_temperature_and_fan_control(void);
 b6neo_keypad_action_t poll_keypad_action_and_beep(void);
 /* Queue one synthetic keypad action for the foreground UI poller. */
-bool                  queue_keypad_action(b6neo_keypad_action_t action);
-void                  initialize_keypad_timing(void);
-void                  set_buzzer_tone(int frequency_hz, int duration_ticks, int enabled);
-void                  request_repeating_buzzer_alert(void);
-void                  request_three_tone_sequence(void);
-void                  request_completion_buzzer_sequence(void);
-void                  silence_completion_buzzer_sequence(void);
+bool queue_keypad_action(b6neo_keypad_action_t action);
+void initialize_keypad_timing(void);
+void set_buzzer_tone(int frequency_hz, int duration_ticks, int enabled);
+void request_repeating_buzzer_alert(void);
+void request_three_tone_sequence(void);
+void request_completion_buzzer_sequence(void);
+void silence_completion_buzzer_sequence(void);
 
 #endif /* B6NEO_MISC_IO_H */

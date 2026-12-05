@@ -2,12 +2,15 @@
  * Application handoff to the System Upgrade bootloader.
  *
  * Own the upgrade confirmation flow and the bootloader
- * identity record.
+
+ * * identity record.
  * The stock confirmation callback writes the upgrade marker and requests
  * a reset. The
+ *
  * bootloader's interpretation of the record needs verification.
  *
  * Keep PC-side discovery, transfer, and
+ *
  * confirmation in tools/flash.py.
  */
 
@@ -212,12 +215,13 @@ static bool write_system_upgrade_request_record(void)
 
 /* Application startup restores the ordinary FF FF header at the
  * identity address also used by
+ *
  * write_system_upgrade_request_record. */
 void initialize_flash_identity_record(void)
 
 {
-    bool                                        identity_needs_rewrite = false;
-    system_identity_record_t                    current_record;
+    bool                     identity_needs_rewrite = false;
+    system_identity_record_t current_record;
 
     copy_flash_halfwords(current_record.halfwords,
                          (const uint16_t*)(uintptr_t)STOCK_IDENTITY_FLASH_ADDRESS,

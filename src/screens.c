@@ -3,8 +3,10 @@
  *
  * Build the screen hierarchy and populate it from charger and settings state.
  *
+ *
  * Handle user interactions in ui_handle.c and display transfers in middle/lcd.c.
  * Run LVGL updates from the UI
+ *
  * service context.
  */
 
@@ -33,12 +35,12 @@
 #include "stm32f1xx_hal.h"
 
 /* Match the LVGL 6 defaults for lv_style_plain, lv_style_plain_color and lv_style_transp. */
-#define STYLE_DEFAULT_PAD   (LV_DPI / 20)
-#define STYLE_DEFAULT_TEXT  LV_COLOR_MAKE(0x30, 0x30, 0x30)
-#define STYLE_PLAIN_INK     LV_COLOR_MAKE(0x20, 0x20, 0x20)
-#define STYLE_COLORED_INK   LV_COLOR_MAKE(0xF0, 0xF0, 0xF0)
-#define STYLE_COLORED_FILL  LV_COLOR_MAKE(0x55, 0x96, 0xD8)
-#define DIALOG_ACCENT       LV_COLOR_FROM16(0x3BCCu)
+#define STYLE_DEFAULT_PAD  (LV_DPI / 20)
+#define STYLE_DEFAULT_TEXT LV_COLOR_MAKE(0x30, 0x30, 0x30)
+#define STYLE_PLAIN_INK    LV_COLOR_MAKE(0x20, 0x20, 0x20)
+#define STYLE_COLORED_INK  LV_COLOR_MAKE(0xF0, 0xF0, 0xF0)
+#define STYLE_COLORED_FILL LV_COLOR_MAKE(0x55, 0x96, 0xD8)
+#define DIALOG_ACCENT      LV_COLOR_FROM16(0x3BCCu)
 
 #if LV_USE_DEBUG && LV_USE_ASSERT_STYLE
 #define STYLE_DEBUG_SENTINEL .debug_sentinel = LV_STYLE_DEGUG_SENTINEL_VALUE,
@@ -374,6 +376,7 @@ typedef struct
 
 /* Stock 0x2000C580 interleaves handles and styles. C-owned styles follow
  * the configured lv_style_t, including its
+ *
  * optional debug fields. */
 typedef struct
 {
@@ -387,8 +390,8 @@ typedef struct
     bool                blink_visible;
 } battery_gauge_t;
 
-static const lv_color_t  dc_input_highlight_rgb565[]      = {LV_COLOR_FROM16(0xC618u), LV_COLOR_FROM16(0x3BCCu)};
-static const char* const hardware_version_caption[]       = {
+static const lv_color_t  dc_input_highlight_rgb565[] = {LV_COLOR_FROM16(0xC618u), LV_COLOR_FROM16(0x3BCCu)};
+static const char* const hardware_version_caption[]  = {
     "Hardware Version",
     "硬件版本",
     "ハードウエアVer",
@@ -737,7 +740,8 @@ static const uint32_t initial_charging_voltage_mv   = 0;
 static battery_gauge_t battery_gauge;
 
 /* Calibration has six cell labels and one pack label. The two footer controls
- * are separate widgets and are shared by
+ * are separate widgets and are shared
+ * by
  * both calibration layouts. */
 static calibration_workflow_t last_displayed_voltage_calibration; /* Stock 0x20002D80-0x20002D82. */
 static lv_obj_t*              voltage_reference_labels[B6NEO_MAX_BALANCE_CELLS + 1];
@@ -754,12 +758,12 @@ static lv_style_t             voltage_calibration_title_style;
 /* Stock Stop dialog storage starts at 0x2000DF74. */
 typedef struct
 {
-    lv_obj_t*  root;
-    lv_obj_t*  question_label;
-    lv_obj_t*  ok_label;
-    lv_obj_t*  press_label;
-    lv_obj_t*  key_icon_label;
-    lv_obj_t*  back_label;
+    lv_obj_t* root;
+    lv_obj_t* question_label;
+    lv_obj_t* ok_label;
+    lv_obj_t* press_label;
+    lv_obj_t* key_icon_label;
+    lv_obj_t* back_label;
 } stop_confirmation_dialog_t;
 
 typedef struct
@@ -1058,9 +1062,10 @@ static const char* const dc_input_back_row_titles[] = {
     "RETOUR",
     "Назад",
 };
-static const char language_picker_text[]   = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский ";
+static const char language_picker_text[] = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский ";
 /* Stock 0x0805855C holds five RGB565 values, each in a 32-bit word.
- * The separate palette at 0x08058554 uses the same
+ * The separate palette at 0x08058554 uses the
+ * same
  * final two colors. */
 static const system_setting_palette_t system_setting_palette = {
     .heading_text_color     = LV_COLOR_FROM16(0xFFFFu),
@@ -1200,9 +1205,9 @@ static lv_obj_t* factory_settings_screen_root;    /* 0x20002D28 */
 static lv_obj_t* system_upgrade_screen_root;      /* 0x20002D3C */
 static lv_obj_t* voltage_calibration_screen_root; /* 0x20002D4C */
 #if B6NEO_ENABLE_REGULATORY
-static lv_obj_t* regulatory_screen_root;          /* 0x20002D9C */
+static lv_obj_t* regulatory_screen_root; /* 0x20002D9C */
 #endif
-static lv_obj_t* dc_input_source_screen_root;     /* 0x20002DA0 */
+static lv_obj_t* dc_input_source_screen_root; /* 0x20002DA0 */
 
 /* Stock ROM cell-number glyphs, in balance-lead order. */
 static const char* const cell_number_text[B6NEO_MAX_BALANCE_CELLS] = {
@@ -1275,6 +1280,7 @@ uint8_t battery_meter_test_status;     /* Stock 0x20000208 */
 
 /* Both Calibrate views reuse these labels. The initial diagnostics screen places
  * Vi/Vo first, then the cells. The
+ *
  * stock calibration refresh reverses those rows. */
 enum
 {
@@ -1309,72 +1315,77 @@ static factory_calibration_display_snapshot_t last_displayed_factory_calibration
 // Function Prototypes
 // -----------------------------------------------------------------------------
 
-static void                  build_calibrate_screen(lv_obj_t* screen);
-static void                  build_calibrate_status_label(lv_obj_t* calibration_panel);
-static void                  build_charge_setting_menu(lv_obj_t* menu_panel);
-static void                  build_charge_setting_screen(lv_obj_t* screen);
-static void                  build_dc_power_menu(lv_obj_t* menu_panel);
-static void                  build_main_charger_screen(lv_obj_t* screen);
-static void                  build_preference_menu(lv_obj_t* menu_panel);
-static void                  refresh_cell_monitor_cycle_or_input_view(void);
-static void                  refresh_voltage_calibration_screen(void);
-static void                  update_output_debug_screen(void);
-static void                  create_screen_containers(void);
-static void                  register_application_screens(void);
-static void                  initialize_screen_manager(void);
-static lv_obj_t*             get_screen_container_by_id(b6neo_screen_id_t screen_id);
-static void                  clear_screen_manager_stack(void);
-static void                  request_screen_transition(b6neo_screen_id_t screen_id);
-static bool                  clear_screen_registration(b6neo_screen_id_t screen_id);
-static bool                  register_screen_callbacks(b6neo_screen_id_t       screen_id,
-                                                       screen_callback_t       initialize,
-                                                       screen_callback_t       update,
-                                                       screen_callback_t       cleanup,
-                                                       screen_event_callback_t event);
-static void                  ignore_screen_event(uint32_t event, uint32_t value);
-static void                  register_main_charger_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_calibrate_screen(void);
-static void                  clear_calibrate_screen(void);
-static void                  register_calibrate_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_cell_monitor_screen(void);
-static void                  clear_cell_monitor_screen(void);
-static void                  stop_confirmation_event_cb(lv_obj_t* widget, lv_event_t event);
-static void                  register_cell_monitor_screen(b6neo_screen_id_t screen_id);
-static void                  register_charge_setting_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_system_setting_screen(void);
-static void                  clear_system_settings_menu_screen(void);
-static void                  register_system_setting_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_task_parameters_screen(void);
-static void                  clear_task_parameters_screen(void);
-static void                  register_task_parameters_screen(b6neo_screen_id_t screen_id);
-static void                  register_system_settings_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_dc_power_screen(void);
-static void                  clear_dc_power_screen(void);
-static lv_obj_t* create_numeric_editor(lv_obj_t* parent, int32_t minimum, int32_t maximum, int32_t value,
-                                       uint8_t decimals, const char* unit, lv_event_cb_t callback,
-                                       lv_obj_t** unit_out);
-static void                  build_dc_input_source_menu(lv_obj_t* menu_panel);
-static void                  update_calibdiag_screen(lv_obj_t* diagnostic_panel);
-static void                  register_dc_power_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_battery_meter_screen(void);
-static void                  clear_battery_meter_screen(void);
-static void                  register_battery_meter_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_system_info_screen(void);
-static void                  clear_system_info_screen(void);
-static void                  register_system_info_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_factory_settings_screen(void);
-static void                  clear_factory_settings_screen(void);
-static void                  register_factory_settings_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_system_upgrade_screen(void);
-static void                  clear_system_upgrade_screen(void);
-static void                  register_system_upgrade_screen(b6neo_screen_id_t screen_id);
-static void                  initialize_voltage_calibration_screen(void);
-static void                  clear_voltage_calibration_screen(void);
-static void                  register_voltage_calibration_screen(b6neo_screen_id_t screen_id);
+static void      build_calibrate_screen(lv_obj_t* screen);
+static void      build_calibrate_status_label(lv_obj_t* calibration_panel);
+static void      build_charge_setting_menu(lv_obj_t* menu_panel);
+static void      build_charge_setting_screen(lv_obj_t* screen);
+static void      build_dc_power_menu(lv_obj_t* menu_panel);
+static void      build_main_charger_screen(lv_obj_t* screen);
+static void      build_preference_menu(lv_obj_t* menu_panel);
+static void      refresh_cell_monitor_cycle_or_input_view(void);
+static void      refresh_voltage_calibration_screen(void);
+static void      update_output_debug_screen(void);
+static void      create_screen_containers(void);
+static void      register_application_screens(void);
+static void      initialize_screen_manager(void);
+static lv_obj_t* get_screen_container_by_id(b6neo_screen_id_t screen_id);
+static void      clear_screen_manager_stack(void);
+static void      request_screen_transition(b6neo_screen_id_t screen_id);
+static bool      clear_screen_registration(b6neo_screen_id_t screen_id);
+static bool      register_screen_callbacks(b6neo_screen_id_t       screen_id,
+                                           screen_callback_t       initialize,
+                                           screen_callback_t       update,
+                                           screen_callback_t       cleanup,
+                                           screen_event_callback_t event);
+static void      ignore_screen_event(uint32_t event, uint32_t value);
+static void      register_main_charger_screen(b6neo_screen_id_t screen_id);
+static void      initialize_calibrate_screen(void);
+static void      clear_calibrate_screen(void);
+static void      register_calibrate_screen(b6neo_screen_id_t screen_id);
+static void      initialize_cell_monitor_screen(void);
+static void      clear_cell_monitor_screen(void);
+static void      stop_confirmation_event_cb(lv_obj_t* widget, lv_event_t event);
+static void      register_cell_monitor_screen(b6neo_screen_id_t screen_id);
+static void      register_charge_setting_screen(b6neo_screen_id_t screen_id);
+static void      initialize_system_setting_screen(void);
+static void      clear_system_settings_menu_screen(void);
+static void      register_system_setting_screen(b6neo_screen_id_t screen_id);
+static void      initialize_task_parameters_screen(void);
+static void      clear_task_parameters_screen(void);
+static void      register_task_parameters_screen(b6neo_screen_id_t screen_id);
+static void      register_system_settings_screen(b6neo_screen_id_t screen_id);
+static void      initialize_dc_power_screen(void);
+static void      clear_dc_power_screen(void);
+static lv_obj_t* create_numeric_editor(lv_obj_t*     parent,
+                                       int32_t       minimum,
+                                       int32_t       maximum,
+                                       int32_t       value,
+                                       uint8_t       decimals,
+                                       const char*   unit,
+                                       lv_event_cb_t callback,
+                                       lv_obj_t**    unit_out);
+static void      build_dc_input_source_menu(lv_obj_t* menu_panel);
+static void      update_calibdiag_screen(lv_obj_t* diagnostic_panel);
+static void      register_dc_power_screen(b6neo_screen_id_t screen_id);
+static void      initialize_battery_meter_screen(void);
+static void      clear_battery_meter_screen(void);
+static void      register_battery_meter_screen(b6neo_screen_id_t screen_id);
+static void      initialize_system_info_screen(void);
+static void      clear_system_info_screen(void);
+static void      register_system_info_screen(b6neo_screen_id_t screen_id);
+static void      initialize_factory_settings_screen(void);
+static void      clear_factory_settings_screen(void);
+static void      register_factory_settings_screen(b6neo_screen_id_t screen_id);
+static void      initialize_system_upgrade_screen(void);
+static void      clear_system_upgrade_screen(void);
+static void      register_system_upgrade_screen(b6neo_screen_id_t screen_id);
+static void      initialize_voltage_calibration_screen(void);
+static void      clear_voltage_calibration_screen(void);
+static void      register_voltage_calibration_screen(b6neo_screen_id_t screen_id);
 #if B6NEO_ENABLE_REGULATORY
-static void                  initialize_regulatory_screen(void);
-static void                  clear_regulatory_screen(void);
-static void                  register_regulatory_screen(b6neo_screen_id_t screen_id);
+static void initialize_regulatory_screen(void);
+static void clear_regulatory_screen(void);
+static void register_regulatory_screen(b6neo_screen_id_t screen_id);
 #endif
 static void                  register_dc_input_source_screen(b6neo_screen_id_t screen_id);
 static void                  build_cell_monitor_screen(lv_obj_t* screen);
@@ -1482,6 +1493,7 @@ void dispatch_active_screen_event(uint32_t event, uint32_t value)
 
 /* 0x08023084 - Take down the previous screen before initializing the requested
  * screen. The unchanged-screen path
+ *
  * clears the busy flag and runs its update. */
 void service_screen_manager(void)
 {
@@ -1549,6 +1561,7 @@ void service_screen_manager(void)
 
 /* Screen 4 is titled "System Setting". Screen 5, reached through
  * its Preference row, is titled ">System Settings".
+
  */
 static void register_application_screens(void)
 
@@ -1784,7 +1797,7 @@ void initialize_dc_input_source_screen(void)
 
     dc_input_widgets.selection_seeded = 0;
     lv_obj_move_foreground(dc_input_source_screen_root);
-    panel                                     = lv_obj_create(dc_input_source_screen_root, 0);
+    panel = lv_obj_create(dc_input_source_screen_root, 0);
     lv_obj_set_style(panel, &dc_input_panel_style);
     lv_obj_set_size(panel, 160, 26);
     lv_obj_align(panel, dc_input_source_screen_root, LV_ALIGN_IN_TOP_LEFT, 0, 0);
@@ -1811,7 +1824,7 @@ static void initialize_regulatory_screen(void)
     lv_obj_t* regulatory_label;
 
     lv_obj_move_foreground(regulatory_screen_root);
-    content_widget                               = lv_obj_create(regulatory_screen_root, 0);
+    content_widget = lv_obj_create(regulatory_screen_root, 0);
     lv_obj_set_style(content_widget, &regulatory_header_style);
     lv_obj_set_size(content_widget, 160, 26);
     lv_obj_align(content_widget, regulatory_screen_root, LV_ALIGN_IN_TOP_LEFT, 0, 0);
@@ -1822,7 +1835,7 @@ static void initialize_regulatory_screen(void)
     lv_obj_set_style(label, &regulatory_title_style);
     lv_label_set_text(label, regulatory_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
     lv_obj_align(label, content_widget, LV_ALIGN_IN_LEFT_MID, 5, 0);
-    content_widget                         = lv_label_create(panel, 0);
+    content_widget = lv_label_create(panel, 0);
     lv_obj_set_style(content_widget, &regulatory_label_style);
     lv_label_set_text_fmt(content_widget, "");
     lv_obj_align(content_widget, panel, LV_ALIGN_IN_TOP_LEFT, 40, 10);
@@ -1852,6 +1865,7 @@ static void initialize_voltage_calibration_screen(void)
 
 /* 0x08024618 - Recovered from Thumb disassembly. Build the first
  * System Upgrade prompt. The English header is
+ *
  * ">System Upgrade" and the
  * body is "System Upgrade?". Initially highlight NO in the YES/NO row.
  */
@@ -1864,7 +1878,7 @@ static void initialize_system_upgrade_screen(void)
     lv_obj_t* question_label;
 
     lv_obj_move_foreground(screen);
-    header                                           = lv_obj_create(screen, 0);
+    header = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &system_upgrade_header_style);
     lv_obj_set_size(header, 160, 26);
     lv_obj_align(header, screen, LV_ALIGN_IN_TOP_LEFT, 0, 0);
@@ -1886,7 +1900,8 @@ static void initialize_system_upgrade_screen(void)
 }
 
 /* 0x080244B8 - Recovered from Thumb. Build >Factory Settings and the
- * localized Restore Factory Settings? prompt. The
+ * localized Restore Factory Settings? prompt.
+ * The
  * menu entry is pictured on manual p. 27. */
 static void initialize_factory_settings_screen(void)
 
@@ -1897,7 +1912,7 @@ static void initialize_factory_settings_screen(void)
     lv_obj_t* question;
 
     lv_obj_move_foreground(screen);
-    header                                            = lv_obj_create(screen, 0);
+    header = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &factory_settings_panel_style);
     lv_obj_set_size(header, 160, 26);
     lv_obj_align(header, screen, LV_ALIGN_IN_TOP_LEFT, 0, 0);
@@ -1922,7 +1937,7 @@ static void initialize_system_info_screen(void)
 
 {
     lv_obj_move_foreground(system_info_screen_root);
-    lv_obj_t* header                              = lv_obj_create(system_info_screen_root, NULL);
+    lv_obj_t* header = lv_obj_create(system_info_screen_root, NULL);
     lv_obj_set_style(header, &system_info_header_style);
     lv_obj_set_size(header, 160, 26);
     lv_obj_align(header, system_info_screen_root, LV_ALIGN_IN_TOP_LEFT, 0, 0);
@@ -1979,7 +1994,7 @@ static void initialize_dc_power_screen(void)
     lv_obj_t* label;
 
     lv_obj_move_foreground(dc_power_screen_root);
-    panel                                      = lv_obj_create(dc_power_screen_root, 0);
+    panel = lv_obj_create(dc_power_screen_root, 0);
     lv_obj_set_style(panel, &dc_power_header_style);
     lv_obj_set_size(panel, 160, 26);
     lv_obj_align(panel, dc_power_screen_root, LV_ALIGN_IN_TOP_LEFT, 0, 0);
@@ -2003,7 +2018,7 @@ void initialize_system_settings_screen(void)
     lv_obj_t* label;
 
     lv_obj_move_foreground(system_settings_screen_root);
-    panel                                       = lv_obj_create(system_settings_screen_root, 0);
+    panel = lv_obj_create(system_settings_screen_root, 0);
     lv_obj_set_style(panel, &preference_panel_style);
     lv_obj_set_size(panel, 160, 26);
     lv_obj_align(panel, system_settings_screen_root, LV_ALIGN_IN_TOP_LEFT, 0, 0);
@@ -2022,7 +2037,8 @@ void initialize_system_settings_screen(void)
 
 /* 0x08023F10 - Recovered from Thumb. Build >Task Parameters and the rows
  * illustrated in the manual's System Setting
- * table (p. 30). */
+
+ * * table (p. 30). */
 static void initialize_task_parameters_screen(void)
 
 {
@@ -2052,8 +2068,8 @@ static void initialize_system_setting_screen(void)
 {
     lv_obj_move_foreground(system_setting_screen_root);
     lv_style_copy(&system_setting_heading_label_style, &lv_style_plain_color);
-    system_setting_heading_label_style.text.font       = B6NEO_MENU_FONT;
-    system_setting_heading_label_style.text.color      = system_setting_palette.heading_text_color;
+    system_setting_heading_label_style.text.font  = B6NEO_MENU_FONT;
+    system_setting_heading_label_style.text.color = system_setting_palette.heading_text_color;
     lv_style_copy(&system_setting_heading_style, &system_setting_heading_label_style);
     system_setting_heading_style.body.main_color = system_setting_palette.heading_main_color;
     system_setting_heading_style.body.grad_color = system_setting_palette.heading_gradient_color;
@@ -2162,8 +2178,8 @@ static void create_screen_containers(void)
 
         /* Stock lv_style_plain at 0x20004084 and RGB565 at 0x0805809C. */
         lv_style_copy(&container->style, &lv_style_plain);
-        container->style.body.main_color      = LV_COLOR_FROM16(0xffff);
-        container->style.body.grad_color      = container->style.body.main_color;
+        container->style.body.main_color = LV_COLOR_FROM16(0xffff);
+        container->style.body.grad_color = container->style.body.main_color;
         lv_obj_set_style(container->root, &container->style);
     }
 }
@@ -2174,7 +2190,8 @@ static void create_screen_containers(void)
 
 /* 0x0802C030 - Draw the battery gauge from a five-point outline, a terminal and four fill bars.
  * The battery icon is
- * visible on the dashboard illustrated on manual p. 13. */
+
+ * * visible on the dashboard illustrated on manual p. 13. */
 static void build_main_battery_icon(lv_obj_t* parent, lv_color_t background_color)
 {
     static const lv_point_t outline_points[] = {
@@ -2187,10 +2204,10 @@ static void build_main_battery_icon(lv_obj_t* parent, lv_color_t background_colo
     battery_gauge_t* gauge = &battery_gauge;
 
     lv_style_copy(&gauge->panel_style, &lv_style_plain_color);
-    gauge->panel_style.body.main_color      = background_color;
-    gauge->panel_style.body.grad_color      = background_color;
-    gauge->panel_style.body.radius          = 30;
-    gauge->panel                            = lv_obj_create(parent, NULL);
+    gauge->panel_style.body.main_color = background_color;
+    gauge->panel_style.body.grad_color = background_color;
+    gauge->panel_style.body.radius     = 30;
+    gauge->panel                       = lv_obj_create(parent, NULL);
     lv_obj_set_style(gauge->panel, &gauge->panel_style);
     lv_obj_set_size(gauge->panel, 150, 60);
     lv_obj_align(gauge->panel, parent, LV_ALIGN_IN_TOP_LEFT, -30, 3);
@@ -2204,17 +2221,17 @@ static void build_main_battery_icon(lv_obj_t* parent, lv_color_t background_colo
     lv_obj_align(gauge->terminal, gauge->panel, LV_ALIGN_IN_TOP_LEFT, 48, 5);
     lv_obj_set_style(gauge->terminal, &gauge->terminal_style);
     lv_style_copy(&gauge->outline_style, &lv_style_plain_color);
-    gauge->outline_style.line.color      = LV_COLOR_FROM16(0xFFFFu);
-    gauge->outline_style.line.width      = 2;
-    gauge->outline_style.line.rounded    = false;
+    gauge->outline_style.line.color   = LV_COLOR_FROM16(0xFFFFu);
+    gauge->outline_style.line.width   = 2;
+    gauge->outline_style.line.rounded = false;
     lv_line_set_points(gauge->outline, outline_points, 5);
     lv_obj_set_style(gauge->outline, &gauge->outline_style);
 
     gauge->bars[0].widget = lv_obj_create(gauge->panel, NULL);
     lv_style_copy(&gauge->bars[0].style, &lv_style_plain_color);
-    gauge->bars[0].style.body.main_color      = LV_COLOR_FROM16(0xFFFFu);
-    gauge->bars[0].style.body.grad_color      = LV_COLOR_FROM16(0xFFFFu);
-    gauge->bars[0].style.body.opa             = LV_OPA_COVER;
+    gauge->bars[0].style.body.main_color = LV_COLOR_FROM16(0xFFFFu);
+    gauge->bars[0].style.body.grad_color = LV_COLOR_FROM16(0xFFFFu);
+    gauge->bars[0].style.body.opa        = LV_OPA_COVER;
     for (unsigned bar = 1; bar < 4; ++bar)
     {
         lv_style_copy(&gauge->bars[bar].style, &gauge->bars[0].style);
@@ -2241,10 +2258,9 @@ lv_obj_t* build_output_validation_fault_dialog(lv_obj_t* parent)
     if (fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE || fault_code == CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE)
     {
         /* Room for the translated prefix and the voltage suffix in UTF-8. */
-        char fault_message[64];
-        const unsigned limit_mv = fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE
-                                      ? STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv
-                                      : 28000;
+        char           fault_message[64];
+        const unsigned limit_mv =
+            fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE ? STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv : 28000;
         const unsigned tenths_v = (limit_mv + 50u) / 100u;
         lv_snprintf(fault_message,
                     sizeof(fault_message),
@@ -2357,7 +2373,8 @@ void build_voltage_calibration_screen(lv_obj_t* screen)
 }
 
 /* 0x08020384 - Build six editable cell reference labels in a 2-by-3 grid under Set Vref.
- * The alternate branch builds
+ * The alternate branch
+ * builds
  * one pack reference. Both use three decimal places. Manual p. 25. */
 static void build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj_t* label_template)
 {
@@ -2409,9 +2426,11 @@ static void build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj
 }
 
 /* 0x0802010C - Build the Battery Meter grid with cells 1-3 on the left and 4-6 on the right.
- * Initially display volts
+ * Initially display
+ * volts
  * to two decimal places and pack voltage on the Sigma row.
- * The refresh path can reuse the labels for milliohms.
+ * The refresh path can reuse the labels for
+ * milliohms.
  * Manual p. 27. */
 static void build_battery_meter_cell_readouts(lv_obj_t* label_template)
 {
@@ -2425,6 +2444,7 @@ static void build_battery_meter_cell_readouts(lv_obj_t* label_template)
 }
 
 /* 0x0801F97C - Create five charge labels and five discharge labels. The task order determines which column is on the
+ *
  * left. */
 static void build_cell_monitor_cycle_columns(lv_obj_t*  panel,
                                              lv_obj_t** charge_labels,
@@ -2721,7 +2741,8 @@ static void build_preference_menu(lv_obj_t* menu_panel)
 }
 
 /* 0x0801D3C0 - Draw a warning glyph and localized fault text over the dashboard.
- * Uses the same error table as charge
+ * Uses the same error table as
+ * charge
  * start. Includes input-voltage messages. Manual p. 29. */
 lv_obj_t* build_main_screen_fault_overlay(lv_obj_t* parent, lv_color_t accent_color, int fault_code)
 
@@ -2783,7 +2804,7 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
     lv_obj_t* label;
     int       dc_power_mode;
     unsigned  cycle_row;
-    header                                     = lv_obj_create(screen, 0);
+    header = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &cell_monitor_header_style);
     lv_obj_set_size(header, 160, 27);
     lv_obj_align(header, screen, LV_ALIGN_IN_TOP_LEFT, 0, 0);
@@ -2908,10 +2929,10 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
 static void build_charge_setting_screen(lv_obj_t* screen)
 
 {
-    lv_obj_t*   panel;
-    lv_obj_t*   menu_panel;
-    lv_obj_t*   label;
-    unsigned    row_index;
+    lv_obj_t* panel;
+    lv_obj_t* menu_panel;
+    lv_obj_t* label;
+    unsigned  row_index;
     lv_style_copy(&condition_value_label_style, &charge_setting_text_style);
     lv_style_copy(&charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE], &charge_setting_text_style);
     charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE].body.main_color = LV_COLOR_FROM16(0xCE59u);
@@ -2984,34 +3005,35 @@ lv_obj_t* build_charge_start_fault_dialog(lv_obj_t* parent)
 
 /* Build the idle/charging dashboard with battery header, volts, amps, watts, mAh, Wh and time.
  * The same screen
+ *
  * switches to the DC Power readout and Set row. Manual pp. 13 and 23-24. */
 static void build_main_charger_screen(lv_obj_t* screen)
 
 {
-    lv_obj_t*   header;
-    lv_obj_t*   dashboard_widget;
-    lv_obj_t*   label;
+    lv_obj_t*         header;
+    lv_obj_t*         dashboard_widget;
+    lv_obj_t*         label;
     lv_style_t* const badge_style = &dc_power_regulation_badge_style;
 
-    header                                 = lv_obj_create(screen, 0);
+    header = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &dashboard_title_style);
     lv_obj_set_size(header, 160, 27);
     lv_obj_align(header, screen, LV_ALIGN_IN_TOP_LEFT, 0, 0);
     lv_style_copy(badge_style, &lv_style_plain_color);
-    badge_style->body.main_color                           = LV_COLOR_FROM16(0x0500u);
-    badge_style->body.grad_color                           = badge_style->body.main_color;
-    badge_style->body.opa                                  = LV_OPA_COVER;
-    badge_style->body.radius                               = 4;
-    badge_style->body.padding.top                          = 3;
-    badge_style->body.padding.bottom                       = 3;
-    badge_style->body.border.color                         = LV_COLOR_WHITE;
-    badge_style->body.border.part                          = LV_BORDER_FULL;
-    badge_style->body.border.width                         = 2;
-    badge_style->body.border.opa                           = LV_OPA_COVER;
-    badge_style->text.color                                = LV_COLOR_WHITE;
-    badge_style->text.font                                 = B6NEO_MENU_FONT;
-    dashboard_widget                                       = lv_label_create(header, 0);
-    dc_power_regulation_badge                              = dashboard_widget;
+    badge_style->body.main_color     = LV_COLOR_FROM16(0x0500u);
+    badge_style->body.grad_color     = badge_style->body.main_color;
+    badge_style->body.opa            = LV_OPA_COVER;
+    badge_style->body.radius         = 4;
+    badge_style->body.padding.top    = 3;
+    badge_style->body.padding.bottom = 3;
+    badge_style->body.border.color   = LV_COLOR_WHITE;
+    badge_style->body.border.part    = LV_BORDER_FULL;
+    badge_style->body.border.width   = 2;
+    badge_style->body.border.opa     = LV_OPA_COVER;
+    badge_style->text.color          = LV_COLOR_WHITE;
+    badge_style->text.font           = B6NEO_MENU_FONT;
+    dashboard_widget                 = lv_label_create(header, 0);
+    dc_power_regulation_badge        = dashboard_widget;
     lv_label_set_long_mode(dc_power_regulation_badge, LV_LABEL_LONG_BREAK);
     lv_obj_set_size(dc_power_regulation_badge, 30, 18);
     if (dc_power_regulation_mode == DC_POWER_CONSTANT_CURRENT)
@@ -3125,18 +3147,18 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
     lv_style_t* styles     = confirmation->styles;
     lv_style_t* background = &styles[LV_MBOX_STYLE_BG];
     lv_style_copy(background, &lv_style_plain_color);
-    background->body.main_color        = LV_COLOR_WHITE;
-    background->body.grad_color        = background->body.main_color;
-    background->body.radius            = 10;
-    background->body.border.width      = 0;
-    background->body.border.color      = LV_COLOR_FROM16(0x94B2);
-    background->body.shadow.color      = background->body.border.color;
-    background->body.shadow.width      = 6;
-    background->body.padding.top       = 5;
-    background->body.padding.bottom    = 5;
-    background->body.padding.inner     = 10;
-    background->text.color             = LV_COLOR_BLUE;
-    background->text.font              = B6NEO_MENU_FONT;
+    background->body.main_color     = LV_COLOR_WHITE;
+    background->body.grad_color     = background->body.main_color;
+    background->body.radius         = 10;
+    background->body.border.width   = 0;
+    background->body.border.color   = LV_COLOR_FROM16(0x94B2);
+    background->body.shadow.color   = background->body.border.color;
+    background->body.shadow.width   = 6;
+    background->body.padding.top    = 5;
+    background->body.padding.bottom = 5;
+    background->body.padding.inner  = 10;
+    background->text.color          = LV_COLOR_BLUE;
+    background->text.font           = B6NEO_MENU_FONT;
 
     lv_style_t* button_background = &styles[LV_MBOX_STYLE_BTN_BG];
     lv_style_copy(button_background, &lv_style_transp_tight);
@@ -3150,11 +3172,11 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
 
     lv_style_t* pressed = &styles[LV_MBOX_STYLE_BTN_PR];
     lv_style_copy(pressed, released);
-    pressed->body.opa             = LV_OPA_COVER;
-    pressed->body.border.part     = LV_BORDER_FULL;
-    pressed->body.main_color      = LV_COLOR_FROM16(0x9492);
-    pressed->body.grad_color      = pressed->body.main_color;
-    pressed->text.font            = B6NEO_MENU_FONT;
+    pressed->body.opa         = LV_OPA_COVER;
+    pressed->body.border.part = LV_BORDER_FULL;
+    pressed->body.main_color  = LV_COLOR_FROM16(0x9492);
+    pressed->body.grad_color  = pressed->body.main_color;
+    pressed->text.font        = B6NEO_MENU_FONT;
 
     lv_obj_t* message_box     = lv_mbox_create(parent, NULL);
     confirmation->message_box = message_box;
@@ -3172,8 +3194,7 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
     lv_obj_set_size(button_matrix, 100, 25);
     lv_btnm_set_pressed(button_matrix, 1);
     usb_cli_report_memory(parent == system_upgrade_prompt.content ? "dialog/system-upgrade-confirm"
-                                                        : "dialog/factory-reset-confirm");
-
+                                                                  : "dialog/factory-reset-confirm");
 }
 
 /* 0x080115A0 - Create YES at prompt state +0x78 and NO at +0x7C. The initial button state highlights NO. */
@@ -3193,16 +3214,16 @@ static void build_yes_no_prompt_buttons(lv_obj_t* parent, yes_no_prompt_t* promp
     prompt->released.body.padding.right = 5;
 
     lv_style_copy(&prompt->selected, &lv_style_plain_color);
-    prompt->selected.body.opa               = LV_OPA_TRANSP;
-    prompt->selected.body.radius            = 5;
-    prompt->selected.body.border.color      = LV_COLOR_FROM16(0xCE59);
-    prompt->selected.body.border.part       = LV_BORDER_FULL;
-    prompt->selected.body.border.width      = 2;
-    prompt->selected.body.border.opa        = LV_OPA_COVER;
-    prompt->selected.text.color             = LV_COLOR_WHITE;
-    prompt->selected.text.font              = B6NEO_MENU_FONT;
-    prompt->selected.body.padding.left      = 5;
-    prompt->selected.body.padding.right     = 5;
+    prompt->selected.body.opa           = LV_OPA_TRANSP;
+    prompt->selected.body.radius        = 5;
+    prompt->selected.body.border.color  = LV_COLOR_FROM16(0xCE59);
+    prompt->selected.body.border.part   = LV_BORDER_FULL;
+    prompt->selected.body.border.width  = 2;
+    prompt->selected.body.border.opa    = LV_OPA_COVER;
+    prompt->selected.text.color         = LV_COLOR_WHITE;
+    prompt->selected.text.font          = B6NEO_MENU_FONT;
+    prompt->selected.body.padding.left  = 5;
+    prompt->selected.body.padding.right = 5;
 
     lv_obj_t* yes      = lv_btn_create(parent, NULL);
     prompt->yes_button = yes;
@@ -3227,12 +3248,12 @@ static void build_yes_no_prompt_buttons(lv_obj_t* parent, yes_no_prompt_t* promp
 lv_obj_t* build_dc_power_battery_warning_dialog(lv_obj_t* parent)
 
 {
-    lv_obj_t*   warning_panel;
-    lv_obj_t*   title_label;
-    lv_obj_t*   warning_body_label;
-    lv_obj_t*   ok_button;
-    lv_obj_t*   ok_text_label;
-    warning_panel                              = lv_obj_create(parent, 0);
+    lv_obj_t* warning_panel;
+    lv_obj_t* title_label;
+    lv_obj_t* warning_body_label;
+    lv_obj_t* ok_button;
+    lv_obj_t* ok_text_label;
+    warning_panel = lv_obj_create(parent, 0);
     lv_obj_set_size(warning_panel, 154, 100);
     lv_obj_set_style(warning_panel, &cutoff_warning_panel_style);
     lv_obj_align(warning_panel, parent, LV_ALIGN_CENTER, 0, 0);
@@ -3248,7 +3269,7 @@ lv_obj_t* build_dc_power_battery_warning_dialog(lv_obj_t* parent)
     /* English body: "DO NOT use DC mode to charge the battery!" */
     lv_label_set_text_fmt(warning_body_label, dc_warning_message[STOCK_SECONDARY_SETTINGS.fields.language_index]);
     lv_obj_align(warning_body_label, warning_panel, LV_ALIGN_IN_TOP_LEFT, 4, 22);
-    ok_button                                      = lv_btn_create(warning_panel, 0);
+    ok_button = lv_btn_create(warning_panel, 0);
     lv_obj_set_size(ok_button, 60, 16);
     lv_obj_set_style(ok_button, &cutoff_warning_ok_button_style);
     ok_text_label = lv_label_create(ok_button, 0);
@@ -3387,14 +3408,18 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
 
 /* 0x08019528 - Build the value next to "Battery Cell:" using "%dS(%d.%dV)".
  * Settings +3 holds the working series
+ *
  * cell count. With no balance connector,
  * load the remembered count from settings +4 + chemistry.
  * Lead-acid uses
- * 3S = 6.0 V, 6S = 12.0 V, 12S = 24.0 V nominal.
+
+ * * 3S = 6.0 V, 6S = 12.0 V, 12S = 24.0 V nominal.
  * An unsupported PB count is replaced with 6S in the working
+ *
  * setting.
  * The factory per-chemistry defaults at 0x08040854 also store 6S for PB (+0x0a).
  * Other chemistries
+ *
  * multiply the series count by their nominal cell voltage.
  */
 void build_battery_cell_value_label(lv_obj_t* menu_panel)
@@ -3466,6 +3491,7 @@ void build_battery_cell_value_label(lv_obj_t* menu_panel)
 }
 
 /* 0x08019648 - Attach the value label to the Condition row, then load and format its preset. Manual pp. 14, 18 and 21.
+
  */
 void build_condition_value_label(lv_obj_t* menu_panel)
 
@@ -3488,8 +3514,10 @@ void build_condition_value_label(lv_obj_t* menu_panel)
 
 /* 0x080198D4 - Show the configured Charge Current for the selected chemistry.
  * Settings +0x1e is a per-chemistry
+ *
  * array in mA. A value above 10000 is reset to 5000.
  * Format whole amps and the tenths digit with "%d.%dA",
+ *
  * truncating finer precision. */
 void build_charge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* charge_current_row)
 
@@ -3520,8 +3548,10 @@ void build_charge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* charge_cur
 
 /* 0x0801997C - Show the configured Discharge Current for the selected chemistry.
  * Settings +0x2c is a per-chemistry
- * array in mA. Values above 2000 are clamped to 2000.
+
+ * * array in mA. Values above 2000 are clamped to 2000.
  * Format whole amps and the tenths digit with "%d.%dA",
+ *
  * truncating finer precision. */
 void build_discharge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* discharge_current_row)
 
@@ -3548,14 +3578,18 @@ void build_discharge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* dischar
 
 /* 0x08019A20 - Show the localized value alongside the "Task:" row in Charge Setting.
  * Settings +0x0b receives the
+ *
  * saved mode from +0x0c[chemistry]. The selected language
  * table has five pointer slots per chemistry. "%s" displays
- * the chosen string.
+
+ * * the chosen string.
  * English lithium row: Balance CHG, Charge, Storage, Discharge, Parallel.
  * English NiMH/NiCd
- * row: Charge, Re-Peak, Cycle_C_D, Cycle_D_C, Discharge.
+
+ * * row: Charge, Re-Peak, Cycle_C_D, Cycle_D_C, Discharge.
  * English lead-acid row: Normal, AGM Charge, Cold Charge,
- * Discharge, NULL. */
+
+ * * Discharge, NULL. */
 void build_task_mode_value_label(lv_obj_t* menu_panel)
 
 {
@@ -3588,6 +3622,7 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
 
 /* 0x08019AB8 - Add the bottom-center "< Stop >" status label to the Calibrate diagnostics screen.
  *
+ *
  * refresh_calibration_measurements later updates this label as calibration progresses. */
 static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 
@@ -3605,7 +3640,8 @@ static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 }
 
 /* 0x08019B50 - Build three labels for the voltage Calibration screen footer.
- * Left is Back, center is the status, and
+ * Left is Back, center is the status,
+ * and
  * right is Play.
  * The keypad handler exits when Back is selected or starts calibration on Play. */
 static void build_voltage_calibration_footer(lv_obj_t* calibration_panel)
@@ -3971,8 +4007,8 @@ static void build_battery_meter_screen(lv_obj_t* screen)
     battery_meter_panel_style.body.main_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
     battery_meter_panel_style.body.grad_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
     lv_style_copy(&battery_meter_title_style, &lv_style_plain);
-    battery_meter_title_style.text.font       = B6NEO_MENU_FONT;
-    battery_meter_title_style.text.color      = LV_COLOR_FROM16(0xFFFF);
+    battery_meter_title_style.text.font  = B6NEO_MENU_FONT;
+    battery_meter_title_style.text.color = LV_COLOR_FROM16(0xFFFF);
 
     battery_meter_widgets.header = lv_obj_create(screen, NULL);
     lv_obj_set_style(battery_meter_widgets.header, &battery_meter_panel_style);
@@ -4038,8 +4074,8 @@ static void create_charge_setting_row_highlight(lv_obj_t* parent, charge_setting
 
 void refresh_charge_setting_menu_highlight(void)
 {
-    lv_obj_t* charge_list  = charge_setting_widgets.list;
-    lv_obj_t* selected_row = lv_list_get_btn_selected(charge_list);
+    lv_obj_t*  charge_list  = charge_setting_widgets.list;
+    lv_obj_t*  selected_row = lv_list_get_btn_selected(charge_list);
     lv_color_t highlight_color;
 
     if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE)
@@ -4061,9 +4097,9 @@ void refresh_charge_setting_menu_highlight(void)
         }
     }
 
-    lv_style_t* pressed_style           = &shared_menu_list_styles.pressed_row;
-    pressed_style->body.main_color      = highlight_color;
-    pressed_style->body.grad_color      = pressed_style->body.main_color;
+    lv_style_t* pressed_style      = &shared_menu_list_styles.pressed_row;
+    pressed_style->body.main_color = highlight_color;
+    pressed_style->body.grad_color = pressed_style->body.main_color;
     lv_list_set_style(charge_list, LV_LIST_STYLE_BTN_PR, pressed_style);
 }
 
@@ -4074,9 +4110,9 @@ void refresh_preference_menu_highlight(void)
     lv_list_get_btn_selected(preference_list);
     if (charger_runtime_state.output_mode != CHARGER_OUTPUT_IDLE)
     {
-        lv_style_t* pressed_style           = &shared_menu_list_styles.pressed_row;
-        pressed_style->body.main_color      = LV_COLOR_FROM16(0x1B33u);
-        pressed_style->body.grad_color      = pressed_style->body.main_color;
+        lv_style_t* pressed_style      = &shared_menu_list_styles.pressed_row;
+        pressed_style->body.main_color = LV_COLOR_FROM16(0x1B33u);
+        pressed_style->body.grad_color = pressed_style->body.main_color;
         lv_list_set_style(preference_list, LV_LIST_STYLE_BTN_PR, pressed_style);
     }
 }
@@ -4147,13 +4183,13 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
 /* 0x0802984C - Highlight the selected reference field or control, with a different color during editing. */
 void refresh_voltage_calibration_selection_styles(void)
 {
-    const uint8_t  selected_row    = voltage_calibration_editor.selected_item;
+    const uint8_t    selected_row = voltage_calibration_editor.selected_item;
     const lv_color_t selected_color =
         voltage_calibration_editor.editing_value ? LV_COLOR_FROM16(0x001Fu) : LV_COLOR_FROM16(0xFFE0u);
-    lv_style_t*    style;
-    lv_style_t*    previous_style;
-    lv_obj_t*      label;
-    lv_obj_t*      previous_label;
+    lv_style_t* style;
+    lv_style_t* previous_style;
+    lv_obj_t*   label;
+    lv_obj_t*   previous_label;
 
     if (charger_runtime_state.voltage_calibration_mode == VOLTAGE_CALIBRATION_CELLS)
     {
@@ -4223,6 +4259,7 @@ void refresh_voltage_calibration_selection_styles(void)
 
 /* 0x08029750 - Refresh the USB-C contract power, voltage and current labels.
  * The current is the reported contract
+ *
  * limit. Live current comes from a separate sense path. */
 void refresh_usb_pd_contract_display(void)
 {
@@ -4361,7 +4398,8 @@ static void battery_meter_refresh_task(lv_task_t* task)
 }
 
 /* 0x08026FB8 - LVGL task created with a 250 ms period. Refresh on every second callback, using the layout selected at
- * screen creation. */
+
+ * * screen creation. */
 static void cell_monitor_refresh_task(lv_task_t* task)
 {
     (void)task;
@@ -4400,7 +4438,8 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
     const uint32_t now_ms = HAL_GetTick();
     /* After the startup warning times out, a valid USB-C PD contract can open
      * a temporary preview of the Cell
-     * Monitor input page. */
+
+     * * Monitor input page. */
     if ((now_ms > 4000) && (startup_warning_active == 1))
     {
         lv_obj_del(startup_warning_widget);
@@ -4448,7 +4487,8 @@ void update_endofchg_screen(lv_obj_t* screen)
     lv_list_set_style(menu->list, LV_LIST_STYLE_BG, &shared_menu_list_styles.background);
     lv_list_set_style(menu->list, LV_LIST_STYLE_SCRL, &shared_menu_list_styles.scrollable);
     /* Menu rows in order are "Safety Timer:", "Max.Capacity:", "Trickle Charge:",
-     * "Holding Voltage:" and "Back".
+     * "Holding Voltage:" and
+     * "Back".
      * Titles come from the active language. */
     new_widget = lv_list_add_btn(menu->list, 0, safety_timer_row_title[language]);
     task_parameters_rows[TASK_PARAMETERS_ROW_SAFETY_TIMER] = new_widget;
@@ -4589,7 +4629,6 @@ void update_stop_confirm_dialog(lv_obj_t* parent)
     dialog->root = root;
     lv_obj_set_event_cb(root, stop_confirmation_event_cb);
     usb_cli_report_memory("dialog/stop-confirm");
-
 }
 
 /* 0x08020AA4 - Dispatch to the DC dashboard when DC Power is active or its layout is latched for the current screen. */
@@ -4635,6 +4674,7 @@ static void update_cellmonitor_screen(lv_obj_t* panel, lv_obj_t* label_template)
 
 /* 0x0801FAF4 - Create and seed the charging screen readouts.
  * Slot 0 is the existing voltage/current panel. The
+ *
  * periodic display
  * refresh reuses the label handles created here.
  */
@@ -4670,7 +4710,8 @@ static void update_charging_screen(lv_obj_t* charging_panel)
     lv_obj_align(dashboard.current_label, dashboard.current_unit_label, LV_ALIGN_OUT_LEFT_BOTTOM, 0, 1);
     /* Accumulated charge in mAh. Setup seeds this label from the voltage word.
      * The periodic display refresh
-     * supplies the actual charge reading. */
+
+     * * supplies the actual charge reading. */
     dashboard.capacity_label = lv_label_create(charging_panel, 0);
     lv_obj_set_height(dashboard.capacity_label, 22);
     lv_obj_set_style(dashboard.capacity_label, &dashboard_measurement_style);
@@ -4785,7 +4826,8 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
     }
     /* Terminal display state. Hide the V and A numbers and their unit labels.
      * Show the localized Done label in
-     * slot 10 in their place.
+
+     * * slot 10 in their place.
      * The footer values and task header continue through the common update below. */
     else
     {
@@ -5010,8 +5052,10 @@ void update_charge_setting_row_visibility(void)
 
 /* Update the six values and pack summary on Cell Voltage or Batt IR.
  * This path updates the text. The cell labels
+ *
  * keep the styles assigned by update_cellmonitor_screen.
  * The discharge resistors are driven by the separate cell
+ *
  * bleed mask at 0x200000A4. */
 static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
 {
@@ -5185,7 +5229,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
 
     /* Page 0 shows capacity and page 1 shows time for Cycle-C-D or Cycle-D-C.
      * Settings +0x14 holds the cycle
-     * count. Blank unused rows through slot 5. */
+
+     * * count. Blank unused rows through slot 5. */
     if (cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY)
     {
         if (shows_cycle_history)
@@ -5247,7 +5292,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     {
         lv_label_set_text(cell_monitor_header.units_label, " ");
         /* Input page. DC shows Voltage and Cut off. USB-C shows the negotiated
-         * power, voltage and current via
+         * power, voltage and current
+         * via
          * refresh_usb_pd_contract_display. */
         if (usb_pd_source_active == 0)
         {
@@ -5294,7 +5340,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     }
     /* Exit back to screen 1 on a qualifying input fault. Runtime +1 ==
      * 0xFE also requests exit once per error
-     * using the latch below. */
+
+     * * using the latch below. */
     if (((input_transition_state == INPUT_TRANSITION_UNOBSERVED) ||
          (input_transition_state == INPUT_TRANSITION_MAIN_SUPPLY_PRESENT)) &&
         ((charger_input_state.fault_code != CHARGER_FAULT_NONE ||
@@ -5540,6 +5587,7 @@ void refresh_charge_setting_row_opacity(void)
 }
 
 /* 0x0801E6DC (FUN_0801e6dc) - Refresh the main dashboard in its DC Power layout, including the CC/CV badge and
+ *
  * configured setpoints.
  * The caller ignores the inferred return value. */
 static void refresh_dc_power_dashboard(void)
@@ -5564,7 +5612,7 @@ static void refresh_dc_power_dashboard(void)
     /* The stock CV word stores its RGB565 color in the low halfword. */
     dc_power_regulation_badge_style.body.main_color =
         constant_voltage ? LV_COLOR_FROM16(0x280500u) : LV_COLOR_FROM16(0xFBE0u);
-    dc_power_regulation_badge_style.body.grad_color      = dc_power_regulation_badge_style.body.main_color;
+    dc_power_regulation_badge_style.body.grad_color = dc_power_regulation_badge_style.body.main_color;
     lv_obj_refresh_style(dc_power_regulation_badge);
     lv_label_set_text(dc_power_regulation_badge, constant_voltage ? "CV" : "CC");
     lv_label_set_text(dashboard_title_label, dashboard_dc_power_titles[language]);
@@ -5802,9 +5850,9 @@ void refresh_dc_input_source_menu_highlight(void)
                                         STOCK_SECONDARY_SETTINGS.fields.dc_input_profile == DC_INPUT_PROFILE_ADAPTER) &&
                                        selected_row_index == 1;
 
-    lv_style_t* pressed_style           = &shared_menu_list_styles.pressed_row;
-    pressed_style->body.main_color      = dc_input_highlight_rgb565[highlight_input_cutoff ? 0 : 1];
-    pressed_style->body.grad_color      = pressed_style->body.main_color;
+    lv_style_t* pressed_style      = &shared_menu_list_styles.pressed_row;
+    pressed_style->body.main_color = dc_input_highlight_rgb565[highlight_input_cutoff ? 0 : 1];
+    pressed_style->body.grad_color = pressed_style->body.main_color;
     lv_list_set_style(input_source_list, LV_LIST_STYLE_BTN_PR, pressed_style);
 }
 
@@ -6033,6 +6081,7 @@ bool open_task_parameter_editor(int row_index)
 }
 
 /* 0x08010F54 - Open the picker for Language, Min.Input Voltage, LCD BackLight, Volume or Completion Signal. Manual
+ *
  * p. 30. */
 bool open_system_settings_editor(preference_row_t row_index)
 {
@@ -6131,8 +6180,8 @@ void open_dc_input_source_setting_popup(dc_input_row_t popup_index)
     init_dc_input_source_popup_list_styles(&dc_input_source_popup_list_styles, B6NEO_MENU_FONT);
     if (popup_index == DC_INPUT_ROW_PROFILE)
     {
-        popup_widget                                      = lv_obj_create(dc_input_source_screen_root, 0);
-        dc_input_widgets.profile_popup                    = popup_widget;
+        popup_widget                   = lv_obj_create(dc_input_source_screen_root, 0);
+        dc_input_widgets.profile_popup = popup_widget;
         lv_obj_set_style(dc_input_widgets.profile_popup, &dc_input_profile_popup_style);
         lv_obj_set_size(dc_input_widgets.profile_popup, 110, 100);
         lv_obj_align(dc_input_widgets.profile_popup, dc_input_source_screen_root, LV_ALIGN_IN_BOTTOM_RIGHT, 0, 0);
@@ -6175,7 +6224,7 @@ void open_dc_input_source_setting_popup(dc_input_row_t popup_index)
         lv_list_set_btn_selected(dc_input_widgets.profile_list,
                                  dc_input_profile_buttons[STOCK_SECONDARY_SETTINGS.fields.dc_input_profile]);
         lv_list_set_anim_time(dc_input_widgets.profile_popup, 0);
-    usb_cli_report_memory("dialog/dc-input-profile");
+        usb_cli_report_memory("dialog/dc-input-profile");
         dc_input_widgets.key_target = dc_input_widgets.profile_popup;
     }
     else
@@ -6379,6 +6428,7 @@ void clear_dc_input_source_screen(void)
 
 /* 0x08013894 - Recovered from Thumb. Clear the DC Power warning slot, then
  * delete the screen container's children.
+
  */
 static void clear_dc_power_screen(void)
 
@@ -6482,9 +6532,9 @@ static void set_cell_voltage_label(lv_obj_t* label, unsigned int cell_index, uin
 
 static void set_dashboard_battery_gauge_colors(lv_color_t color)
 {
-    battery_gauge_t* gauge                     = &battery_gauge;
-    gauge->terminal_style.body.main_color      = color;
-    gauge->terminal_style.body.grad_color      = color;
+    battery_gauge_t* gauge                = &battery_gauge;
+    gauge->terminal_style.body.main_color = color;
+    gauge->terminal_style.body.grad_color = color;
     lv_obj_set_style(gauge->terminal, &gauge->terminal_style);
     gauge->outline_style.line.color = color;
     lv_obj_set_style(gauge->outline, &gauge->outline_style);
@@ -6529,6 +6579,7 @@ void apply_condition_preset_label_style(lv_obj_t* label)
 
 /* 0x0801F1C4 - Recovered from Thumb. Clear the screen stack and reset
  * its depth when no transition is in
+ *
  * progress. Literal 0x0801F1F4 is 0x2000C3D8. */
 static void clear_screen_manager_stack(void)
 {

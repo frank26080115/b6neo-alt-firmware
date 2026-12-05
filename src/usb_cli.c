@@ -20,7 +20,7 @@
 
 extern uint32_t __stack_limit;
 extern uint32_t __stack_top;
-extern void* _sbrk(ptrdiff_t increment);
+extern void*    _sbrk(ptrdiff_t increment);
 #endif
 
 #define EMBEDDED_CLI_IMPL

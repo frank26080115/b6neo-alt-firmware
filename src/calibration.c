@@ -2,12 +2,15 @@
  * Calibration data and workflows.
  *
  * Load and validate the factory and active records, collect reference
+ *
  * measurements,
  * and publish calibration status for the display. The ADC processing code applies
  * the resulting
+ *
  * coefficients. The flash layer handles erase and programming.
  *
  * The factory and active records share an erase
+ *
  * page. See docs/flash-memory-map.md for their stock layout
  * and the fallback behavior.
  */
@@ -511,7 +514,8 @@ void write_active_calibration_record(void)
 
 /* The foreground settings service shares the flash page scratch buffer.
  * Sample capture ends before publishing this
- * step from SysTick. */
+
+ * * step from SysTick. */
 void service_pending_calibration_save(void)
 {
     const calibration_mode_t mode = calibration_workflow.mode;

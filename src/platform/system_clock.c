@@ -2,10 +2,12 @@
  * STM32F103xE core and clock startup.
  *
  * Establish the application vector table and an 8 MHz HSI clock baseline
- * after
+
+ * * after
  * the bootloader hands off. Once HAL timekeeping is running, use the clock
  * tree inferred from the stock
- * SystemClock_Config.
+
+ * * SystemClock_Config.
  */
 
 #include "platform/system_clock.h"

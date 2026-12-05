@@ -2,7 +2,8 @@
  * Firmware entry point and top-level application loop.
  *
  * Bring up the board, then run charger, display and USB
- * console services.
+
+ * * console services.
  */
 
 #include "main.h"
@@ -176,7 +177,8 @@ void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
 }
 
 /* 0x08027670 - Every 1001 SysTicks, update temperature and fan control, set the second flag and increment the seconds
- * field. */
+
+ * * field. */
 void service_one_second_housekeeping(void)
 
 {
@@ -186,7 +188,8 @@ void service_one_second_housekeeping(void)
         update_temperature_and_fan_control();
         /* State machines consume this shared flag at 0x20000088.
      * It is a single pending flag, so events can
-         * coalesce. */
+
+         * * coalesce. */
         charger_second_pending = 1;
         charger_runtime_state.housekeeping_seconds += 1;
         housekeeping_systick_count = 0;
@@ -195,6 +198,7 @@ void service_one_second_housekeeping(void)
 }
 
 /* 0x08022FCC - Every 1000 active SysTicks, update power and session totals. Check input voltage drift every 20 such
+ *
  * updates. */
 void service_active_task_one_second_checks(void)
 
@@ -209,7 +213,8 @@ void service_active_task_one_second_checks(void)
             input_drift_second_count += 1;
             /* Check input drift every 20 active one-second passes.
        * The comparisons below use the stored input
-             * voltage baseline. */
+
+             * * voltage baseline. */
             if (input_drift_second_count >= 20)
             {
                 const uint16_t input_voltage_mv = charger_input_state.input_voltage_mv;

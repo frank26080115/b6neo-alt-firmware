@@ -3,7 +3,8 @@
  *
  * Provide a byte stream through the ST CDC class and STM32F103 full-speed
 
- * *
+
+ * * *
  * USB peripheral. Future CLI and telemetry clients can use the same stream.
  */
 

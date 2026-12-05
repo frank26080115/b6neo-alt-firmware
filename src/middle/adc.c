@@ -2,9 +2,11 @@
  * Board ADC acquisition on top of the STM32 HAL.
  *
  * Own board channel selection, sampling or DMA coordination,
- *
+
+ * *
  * and delivery of coherent raw readings with
- * status. Use b6neo_hardware.h for channel mappings. Keep calibrated
+ * status. Use b6neo_hardware.h for channel mappings. Keep
+ * calibrated
  *
  * engineering units and charger policy in
  * their application modules.
@@ -47,6 +49,7 @@ static volatile bool     adc_fault_latched;
 
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
  * mux and ADC selection, and
+ *
  * output
 
  * * current is sampled three times per scan. */
@@ -235,7 +238,8 @@ void start_next_adc1_sample(void)
     };
     /* ADC must still be enabled after calibration. Waiting for it inside the DMA
      * IRQ would block SysTick. The
-     * HAL also discards the DMA start status. */
+
+     * * HAL also discards the DMA start status. */
     if (ADC_IS_ENABLE(&scan_adc) == RESET || HAL_ADC_ConfigChannel(&scan_adc, &channel_config) != HAL_OK ||
         HAL_DMA_GetState(&scan_adc_dma) != HAL_DMA_STATE_READY ||
         HAL_ADC_Start_DMA(&scan_adc, (uint32_t*)(void*)adc1_dma_samples, ADC1_DMA_TRANSFER_SAMPLES) != HAL_OK)

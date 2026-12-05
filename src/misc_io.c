@@ -1,10 +1,12 @@
 /*
  * Shared fan, buzzer, and button services.
  *
- * Own the temperature-based fan policy, audible feedback, and keypad
+ * Own the temperature-based fan policy, audible feedback, and
+ * keypad
 
  * * debounce and hold handling. Board GPIO and timer setup stay in the
- * hardware layer. The LVGL callback routes
+ * hardware layer. The LVGL callback
+ * routes
  * actions to the screens.
  */
 
@@ -22,7 +24,8 @@
 #include "b6neo_types.h"
 
 /* Stock 0x20003614: track one press from the first active sample to
- * release or hold detection. Timing values are set
+ * release or hold detection. Timing values are
+ * set
  * during application startup. */
 typedef struct
 {
@@ -156,6 +159,7 @@ void update_temperature_and_fan_control(void)
 
 /* 0x08019208 - Sample the keypad if input is at least 7.5 V.
  * Publish the action, request a 2700 Hz key tone and
+ *
  * timestamp the event. */
 b6neo_keypad_action_t poll_keypad_action_and_beep(void)
 
@@ -251,6 +255,7 @@ void set_buzzer_tone(int frequency_hz, int duration_ticks, int enabled)
 
 /* 0x08018F98 - Poll three active-low inputs. Qualify a tap on release
  * after 5 ms. Recognize holds and PC15 key
+ *
  * combinations at the hold threshold.
  * Menus generally use PC14 for down, PA10 for up and PC15 for confirm. */
 static b6neo_keypad_action_t scan_debounced_keypad_action(int rearm_hold)

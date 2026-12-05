@@ -2,8 +2,10 @@
  * LVGL display bridge for the charger LCD.
  *
  * Own controller setup, display geometry and orientation, pixel
+ *
  * transfers, backlight control, and LVGL flush completion.
- * Coordinate buffer ownership across DMA transfers if used.
+ * Coordinate buffer ownership across DMA transfers if
+ * used.
  * The screens module owns widgets, formatting, and
  * navigation.
  */
@@ -509,7 +511,8 @@ static void lcd_write_data16(uint16_t value)
 
 /* Keep the stock parallel-bus write sequence on the pixel path. The two ODR
  * updates touch the data lanes and leave
- * the other GPIOC pins alone. */
+
+ * * the other GPIOC pins alone. */
 static void lcd_write_data8(uint8_t value)
 {
     WRITE_REG(B6NEO_LCD_REGISTER_SELECT_PORT->BSRR, B6NEO_LCD_REGISTER_SELECT_PIN);
@@ -538,6 +541,7 @@ static void lcd_delay_ms(uint32_t delay_ms)
 }
 
 /* 0x0802C486 - Empty firmware hook called from lv_port_disp_init before the display buffers and driver are registered.
+
  */
 void lv_port_disp_hardware_init_stub(void)
 

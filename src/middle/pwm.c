@@ -2,8 +2,10 @@
  * Board PWM outputs on top of the STM32 HAL.
  *
  * Own timer and channel mapping, enable and disable sequencing,
+ *
  * duty range checks, and output polarity.
- * Expose a deterministic shutdown path and confirm safe pin and timer states
+ * Expose a deterministic shutdown path and confirm safe pin and timer
+ * states
  * during bring-up. Charge
  * management owns control decisions and protection policy.
  */
@@ -21,7 +23,8 @@
 
 /* The stock RW image initializes both ARR-related fields to 1439 and both
  * compare shadows to zero. Charge feedback
- * and calibration read the same RAM. */
+
+ * * and calibration read the same RAM. */
 output_pwm_state_t output_pwm_state = {
     .period_ticks        = 1439,
     .compare_limit_ticks = 1439,

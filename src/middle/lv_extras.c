@@ -1,7 +1,8 @@
 /*
  * B6neo-specific LVGL port setup and widget helpers.
  *
- * Register the display and keypad with LVGL. The LCD module
+ * Register the display and keypad with LVGL. The LCD
+ * module
  * owns panel
  * transfers and the screens module owns navigation and input dispatch.
  */

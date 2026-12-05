@@ -1,6 +1,7 @@
 /*
  * Handle user interactions with settings and task menus. Apply edits through
- * the owning modules and use screens.c
+ * the owning modules and use
+ * screens.c
  * to build and refresh the UI.
  */
 
@@ -39,8 +40,8 @@ typedef enum
 
 enum
 {
-    CHARGE_SETTING_EVENT_ID_LIMIT           = 0x13,
-    SYSTEM_SETTING_REPEAT_PRESS_ON_HOLD_ID  = 10,
+    CHARGE_SETTING_EVENT_ID_LIMIT          = 0x13,
+    SYSTEM_SETTING_REPEAT_PRESS_ON_HOLD_ID = 10,
 };
 
 typedef struct
@@ -63,7 +64,7 @@ lv_obj_t*            preference_rows[PREFERENCE_ROW_COUNT];
 dc_power_widgets_t   dc_power_widgets = {0};
 lv_obj_t*            dc_power_rows[DC_POWER_ROW_COUNT];
 dc_input_widgets_t   dc_input_widgets = {0};
-lv_obj_t* dc_input_rows[DC_INPUT_ROW_COUNT];
+lv_obj_t*            dc_input_rows[DC_INPUT_ROW_COUNT];
 
 system_setting_widgets_t system_setting_widgets = {0};
 lv_obj_t*                system_setting_rows[SYSTEM_SETTING_ROW_COUNT];
@@ -154,7 +155,7 @@ static const char* const task_limit_disabled_labels[] = {
 static void    leave_dc_power_screen(void);
 static void    leave_dc_input_source_screen(void);
 static uint8_t preference_language_index(void);
-static void handle_numeric_editor_key(lv_obj_t* spinbox, int32_t tap_step, int32_t hold_step, bool confirm_on_hold);
+static void    handle_numeric_editor_key(lv_obj_t* spinbox, int32_t tap_step, int32_t hold_step, bool confirm_on_hold);
 static void    close_task_parameter_editor(lv_obj_t* editor, task_parameters_row_t row);
 static void    close_preference_roller(lv_obj_t* roller);
 static void    close_dc_power_editor(lv_obj_t* editor);
@@ -729,7 +730,8 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
 
 /* Handle the Cell Monitor keys. For normal lithium navigation, + advances the page,
  * and - returns to the dashboard.
- * The last + also returns to the dashboard. */
+
+ * * The last + also returns to the dashboard. */
 uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
 
 {
@@ -847,9 +849,11 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
 }
 
 /* 0x0800D1B4 - Dispatch physical keys on Charge Setting (screen 3).
- * Forward navigation to the active list or roller.
+ * Forward navigation to the active list or
+ * roller.
  * Wrap at the first and
  * Back rows, commit the active selection on Enter, and dismiss cutoff warnings.
+ *
  * Hold
  * actions can move a current picker by 500 mA. */
 void handle_charge_setting_keypad(void)
@@ -1328,7 +1332,8 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
     lv_obj_t* selected_row;
 
     /* The keypad sends event 0 to the list. Forward LV_EVENT_REFRESH
-     * to the selected button to activate its row.
+     * to the selected button to activate its
+     * row.
      */
     if (event_target == system_setting_widgets.list)
     {
@@ -2068,7 +2073,8 @@ void charge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 }
 
 /* Use the same preset tables for editing and charging. The spinbox shows
- * centivolts for voltage presets and signed millivolts for nickel delta peak. */
+ * centivolts for voltage presets and signed
+ * millivolts for nickel delta peak. */
 battery_condition_editor_t get_battery_condition_editor(void)
 {
     const primary_settings_record_t*    settings  = &STOCK_PRIMARY_SETTINGS;

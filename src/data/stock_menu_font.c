@@ -1,7 +1,9 @@
 /*
  * SkyRC B6neo v2.17 menu font recovered from the stock application image.
- * The glyph bitmaps, metrics, Unicode maps and kerning pairs are compiled as
+ * The glyph bitmaps, metrics, Unicode
+ * maps and kerning pairs are compiled as
  * ordinary LVGL data. Source addresses are recorded in src/data/readme.md.
+
  */
 
 #include "ui_fonts.h"

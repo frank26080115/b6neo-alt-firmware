@@ -81,6 +81,7 @@ void realign_charge_setting_row_labels(void)
 
 /* 0x0801BC94 - Align the safety timer, capacity, trickle charge and holding
  * voltage values to their End of Charge
+ *
  * rows. */
 void realign_end_of_charge_value_labels(void)
 {
@@ -147,8 +148,8 @@ void init_dc_input_source_popup_list_styles(menu_list_styles_t* styles, const lv
 void init_main_screen_fault_overlay_styles(lv_color_t accent_color, const lv_font_t* icon_font)
 {
     lv_style_copy(&main_fault_panel_style, &lv_style_plain_color);
-    main_fault_panel_style.body.main_color      = accent_color;
-    main_fault_panel_style.body.grad_color      = main_fault_panel_style.body.main_color;
+    main_fault_panel_style.body.main_color = accent_color;
+    main_fault_panel_style.body.grad_color = main_fault_panel_style.body.main_color;
     lv_style_copy(&main_fault_icon_style, &lv_style_transp);
     main_fault_icon_style.text.font  = icon_font;
     main_fault_icon_style.text.color = LV_COLOR_RED;
@@ -160,18 +161,18 @@ void init_main_screen_fault_overlay_styles(lv_color_t accent_color, const lv_fon
 void init_fault_dialog_style(lv_style_t* style)
 {
     lv_style_copy(style, &lv_style_plain_color);
-    style->body.main_color      = LV_COLOR_FROM16(0x3BCC);
-    style->body.grad_color      = style->body.main_color;
-    style->body.radius          = 5;
-    style->body.border.color    = LV_COLOR_WHITE;
-    style->body.border.part     = LV_BORDER_FULL;
-    style->body.border.width    = 2;
-    style->body.border.opa      = LV_OPA_COVER;
-    style->body.padding.top     = 2;
-    style->body.padding.bottom  = 2;
-    style->body.padding.left    = 5;
-    style->text.color           = LV_COLOR_RED;
-    style->text.font            = B6NEO_MENU_FONT;
+    style->body.main_color     = LV_COLOR_FROM16(0x3BCC);
+    style->body.grad_color     = style->body.main_color;
+    style->body.radius         = 5;
+    style->body.border.color   = LV_COLOR_WHITE;
+    style->body.border.part    = LV_BORDER_FULL;
+    style->body.border.width   = 2;
+    style->body.border.opa     = LV_OPA_COVER;
+    style->body.padding.top    = 2;
+    style->body.padding.bottom = 2;
+    style->body.padding.left   = 5;
+    style->text.color          = LV_COLOR_RED;
+    style->text.font           = B6NEO_MENU_FONT;
 }
 
 static void initialize_list_row_style(lv_style_t*               style,
@@ -181,30 +182,30 @@ static void initialize_list_row_style(lv_style_t*               style,
                                       lv_coord_t                right_padding)
 {
     lv_style_copy(style, base);
-    style->body.main_color      = colors->background;
-    style->body.grad_color      = style->body.main_color;
-    style->body.opa             = LV_OPA_COVER;
-    style->body.radius          = 0;
-    style->text.color           = colors->text;
-    style->text.font            = font;
-    style->text.line_space      = 0;
-    style->body.border.part     = LV_BORDER_NONE;
-    style->body.padding.top     = 3;
-    style->body.padding.bottom  = 3;
-    style->body.padding.left    = 5;
-    style->body.padding.right   = right_padding;
-    style->image.color          = colors->image;
+    style->body.main_color     = colors->background;
+    style->body.grad_color     = style->body.main_color;
+    style->body.opa            = LV_OPA_COVER;
+    style->body.radius         = 0;
+    style->text.color          = colors->text;
+    style->text.font           = font;
+    style->text.line_space     = 0;
+    style->body.border.part    = LV_BORDER_NONE;
+    style->body.padding.top    = 3;
+    style->body.padding.bottom = 3;
+    style->body.padding.left   = 5;
+    style->body.padding.right  = right_padding;
+    style->image.color         = colors->image;
 }
 
 static void initialize_list_area_style(lv_style_t* style, const lv_style_t* base, lv_color_t color)
 {
     lv_style_copy(style, base);
-    style->body.radius          = 0;
-    style->body.main_color      = color;
-    style->body.grad_color      = style->body.main_color;
-    style->body.padding.top     = 0;
-    style->body.padding.bottom  = 0;
-    style->body.padding.left    = 0;
-    style->body.padding.right   = 0;
-    style->body.border.width    = 0;
+    style->body.radius         = 0;
+    style->body.main_color     = color;
+    style->body.grad_color     = style->body.main_color;
+    style->body.padding.top    = 0;
+    style->body.padding.bottom = 0;
+    style->body.padding.left   = 0;
+    style->body.padding.right  = 0;
+    style->body.border.width   = 0;
 }

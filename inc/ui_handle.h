@@ -54,7 +54,7 @@ typedef struct
 } battery_condition_editor_t;
 
 battery_condition_editor_t get_battery_condition_editor(void);
-int32_t dc_input_cutoff_max_tenths_v(void);
+int32_t                    dc_input_cutoff_max_tenths_v(void);
 
 /* Shared Task Parameters widget and navigation state. */
 typedef struct
@@ -141,15 +141,15 @@ typedef struct
 
 typedef struct
 {
-    lv_obj_t*   list;
-    lv_obj_t*   profile_label;
-    lv_obj_t*   max_power_label;
-    lv_obj_t*   cutoff_voltage_label;
-    lv_obj_t*   key_target;
-    uint8_t     selection_seeded;
-    lv_obj_t*   profile_popup;
-    lv_obj_t*   profile_list;
-    lv_obj_t*   previous_selection;
+    lv_obj_t* list;
+    lv_obj_t* profile_label;
+    lv_obj_t* max_power_label;
+    lv_obj_t* cutoff_voltage_label;
+    lv_obj_t* key_target;
+    uint8_t   selection_seeded;
+    lv_obj_t* profile_popup;
+    lv_obj_t* profile_list;
+    lv_obj_t* previous_selection;
 } dc_input_widgets_t;
 
 /* Row order in the System Setting navigation list. */
@@ -217,16 +217,16 @@ extern const char* const        preference_level_labels[6][4];
 extern const char* const        completion_signal_labels[6][2];
 extern const char* const        on_off_labels[6][2];
 
-void     handle_task_parameters_input(void);
-void     handle_system_settings_menu_input(void);
-void     handle_preference_menu_input(void);
-void     return_to_dashboard_for_dc_power(void);
-void     return_from_cell_monitor(void);
-void     handle_dc_power_menu_input(void);
-void     handle_system_info_input(void);
-void     handle_factory_settings_input(void);
+void handle_task_parameters_input(void);
+void handle_system_settings_menu_input(void);
+void handle_preference_menu_input(void);
+void return_to_dashboard_for_dc_power(void);
+void return_from_cell_monitor(void);
+void handle_dc_power_menu_input(void);
+void handle_system_info_input(void);
+void handle_factory_settings_input(void);
 #if B6NEO_ENABLE_REGULATORY
-void     handle_regulatory_input(void);
+void handle_regulatory_input(void);
 #endif
 uint32_t handle_battery_meter_input(void);
 void     task_parameters_menu_event_cb(lv_obj_t* widget, lv_event_t event);
