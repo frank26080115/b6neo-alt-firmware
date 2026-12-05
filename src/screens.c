@@ -13,8 +13,10 @@
 #include <stddef.h>
 #include "ui_handle.h"
 #include "ui_text.h"
+#include "ui_color.h"
 #include "ui_fonts.h"
 
+#include "b6neo_config.h"
 #include "b6neo_hardware.h"
 #include "b6neo_types.h"
 #include "charge_mgnt.h"
@@ -29,6 +31,68 @@
 #include "usb_cli.h"
 #include "version.h"
 #include "stm32f1xx_hal.h"
+
+/* Match the LVGL 6 defaults for lv_style_plain, lv_style_plain_color and lv_style_transp. */
+#define STYLE_DEFAULT_PAD   (LV_DPI / 20)
+#define STYLE_DEFAULT_TEXT  LV_COLOR_MAKE(0x30, 0x30, 0x30)
+#define STYLE_PLAIN_INK     LV_COLOR_MAKE(0x20, 0x20, 0x20)
+#define STYLE_COLORED_INK   LV_COLOR_MAKE(0xF0, 0xF0, 0xF0)
+#define STYLE_COLORED_FILL  LV_COLOR_MAKE(0x55, 0x96, 0xD8)
+#define DIALOG_ACCENT       LV_COLOR_FROM16(0x3BCCu)
+
+#if LV_USE_DEBUG && LV_USE_ASSERT_STYLE
+#define STYLE_DEBUG_SENTINEL .debug_sentinel = LV_STYLE_DEGUG_SENTINEL_VALUE,
+#else
+#define STYLE_DEBUG_SENTINEL
+#endif
+
+#define STYLE_DRAW_DEFAULTS(ink)                                                                                       \
+    STYLE_DEBUG_SENTINEL.image = {.color = (ink), .intense = LV_OPA_TRANSP, .opa = LV_OPA_COVER},                      \
+    .line                      = {.color = (ink), .width = 2, .opa = LV_OPA_COVER}
+
+#define STYLE_TEXT(font_ptr, ink, spacing)                                                                             \
+    .text = {.font       = (font_ptr),                                                                                 \
+             .color      = (ink),                                                                                      \
+             .sel_color  = STYLE_COLORED_FILL,                                                                         \
+             .line_space = (spacing),                                                                                  \
+             .opa        = LV_OPA_COVER}
+
+#define STYLE_FILL(main, gradient, opacity, rounding)                                                                  \
+    .main_color = (main), .grad_color = (gradient), .opa = (opacity), .radius = (rounding)
+
+#define STYLE_BORDER(ink, thickness)                                                                                   \
+    .border = {.color = (ink), .width = (thickness), .part = LV_BORDER_FULL, .opa = LV_OPA_COVER}
+
+#define STYLE_SHADOW(ink, thickness) .shadow = {.color = (ink), .width = (thickness), .type = LV_SHADOW_FULL}
+
+#define STYLE_PADDING(top_pad, bottom_pad, inner_pad)                                                                  \
+    .padding = {.left   = STYLE_DEFAULT_PAD,                                                                           \
+                .right  = STYLE_DEFAULT_PAD,                                                                           \
+                .top    = (top_pad),                                                                                   \
+                .bottom = (bottom_pad),                                                                                \
+                .inner  = (inner_pad)}
+
+#define STYLE_DEFAULT_FRAME                                                                                            \
+    STYLE_BORDER(LV_COLOR_BLACK, 0), STYLE_SHADOW(LV_COLOR_GRAY, 0),                                                   \
+        STYLE_PADDING(STYLE_DEFAULT_PAD, STYLE_DEFAULT_PAD, STYLE_DEFAULT_PAD)
+
+#define MASTER_SOLID_STYLE(fill, rounding, font_ptr, ink)                                                              \
+    {.body = {STYLE_FILL(fill, fill, LV_OPA_COVER, rounding), STYLE_DEFAULT_FRAME},                                    \
+     STYLE_TEXT(font_ptr, ink, 2),                                                                                     \
+     STYLE_DRAW_DEFAULTS(STYLE_COLORED_INK)}
+
+#define MASTER_COLORED_LABEL(font_ptr, ink) MASTER_SOLID_STYLE(STYLE_COLORED_FILL, 0, font_ptr, ink)
+
+#define MASTER_PLAIN_STYLE(fill, font_ptr, ink)                                                                        \
+    {.body = {STYLE_FILL(fill, fill, LV_OPA_COVER, 0), STYLE_DEFAULT_FRAME},                                           \
+     STYLE_TEXT(font_ptr, ink, 2),                                                                                     \
+     STYLE_DRAW_DEFAULTS(STYLE_PLAIN_INK)}
+
+#define MASTER_TRANSPARENT_LABEL(font_ptr, ink, spacing)                                                               \
+    {.glass = 1,                                                                                                       \
+     .body  = {STYLE_FILL(LV_COLOR_WHITE, LV_COLOR_WHITE, LV_OPA_TRANSP, 0), STYLE_DEFAULT_FRAME},                     \
+     STYLE_TEXT(font_ptr, ink, spacing),                                                                               \
+     STYLE_DRAW_DEFAULTS(STYLE_PLAIN_INK)}
 
 /* Stock 0x20001FDC has 24 indexed messages for each language. */
 enum
@@ -186,7 +250,6 @@ uint8_t   startup_warning_active = 1;
 lv_obj_t* startup_warning_widget;
 
 /* Both stop confirmation callers load this color from the stock ROM. */
-const uint16_t stop_confirmation_accent_rgb565 = 0x3BCCu;
 
 /* Stock v2.17 routines retained for porting review. */
 
@@ -210,11 +273,11 @@ typedef enum
 
 typedef struct
 {
-    uint16_t heading_text_rgb565;
-    uint16_t heading_main_rgb565;
-    uint16_t heading_gradient_rgb565;
-    uint16_t unavailable_row_rgb565;
-    uint16_t available_row_rgb565;
+    lv_color_t heading_text_color;
+    lv_color_t heading_main_color;
+    lv_color_t heading_gradient_color;
+    lv_color_t unavailable_row_color;
+    lv_color_t available_row_color;
 } system_setting_palette_t;
 
 /* Contiguous LVGL handle slots shared by each builder and its refresh routine. */
@@ -324,24 +387,7 @@ typedef struct
     bool                blink_visible;
 } battery_gauge_t;
 
-static const uint16_t preference_palette_rgb565[]       = {0xFFFF, 0x1187, 0x1187};
-static const uint16_t dc_power_palette_rgb565[]         = {0xFFFF, 0xFFFF, 0x1187, 0x1187};
-static const uint16_t system_info_palette_rgb565[]      = {0xFFFF, 0x1187, 0x1187};
-#if B6NEO_ENABLE_REGULATORY
-static const uint16_t regulatory_palette_rgb565[]       = {0xFFFF, 0x1187, 0x1187, 0xFFFF};
-#endif
-static const uint16_t dc_input_palette_rgb565[]         = {0xFFFF, 0xFFFF, 0x1187, 0x1187};
-static const uint16_t task_parameters_palette_rgb565[]  = {0xFFFF, 0x1187, 0x1187};
-static const uint16_t factory_settings_palette_rgb565[] = {0xFFFF, 0x1187};
-static const uint16_t system_upgrade_palette_rgb565[]   = {0xFFFF, 0x1187};
-static const uint16_t cell_monitor_palette_rgb565[]     = {0x1187, 0x1187, 0x1B33, 0x1B33, 0xFFFF};
-static const uint16_t charge_setting_palette_rgb565[]   = {
-    0xFFFF, 0xFFFF, 0xFFFF, 0xCE59, 0x1B33, 0x1B33, 0x1187, 0x1187};
-static const uint16_t dashboard_palette_rgb565[] = {
-    0x1187, 0x1187, 0xFFFF, 0xFFFF, 0xFFFF, 0x0500, 0xFFFF, 0xFFFF, 0xFBE0, 0x0500, 0x3BCC, 0xF800};
-static const uint16_t    dc_warning_palette_rgb565[]      = {0x3BCC, 0xFFFF, 0xF800, 0xFFFF, 0xFFFF, 0x3BCC};
-static const uint16_t    startup_warning_palette_rgb565[] = {0xFFFF, 0xFFFF, 0xFFE0, 0xFFE0, 0xF800, 0xF800};
-static const uint16_t    dc_input_highlight_rgb565[]      = {0xC618, 0x3BCC};
+static const lv_color_t  dc_input_highlight_rgb565[]      = {LV_COLOR_FROM16(0xC618u), LV_COLOR_FROM16(0x3BCCu)};
 static const char* const hardware_version_caption[]       = {
     "Hardware Version",
     "硬件版本",
@@ -552,51 +598,138 @@ static const char* const dashboard_dc_power_setpoint_captions[] = {
     "Réglé:",
     "Установить:",
 };
-static lv_style_t     dashboard_title_style;
-static lv_style_t     dashboard_measurement_style;
-static lv_style_t     dashboard_units_style;
-static lv_style_t     dashboard_status_style;
-static lv_style_t     dc_power_regulation_badge_style;
-static lv_style_t     cell_monitor_header_style;
-static lv_style_t     cell_monitor_panel_style;
-static lv_style_t     cell_monitor_caption_style;
-static lv_style_t     charge_setting_header_style;
-static lv_style_t     charge_setting_panel_style;
-static lv_style_t     charge_setting_text_style;
-static lv_style_t     charge_setting_cell_count_style;
-static lv_style_t     condition_value_label_style;
-static lv_style_t     task_parameters_header_style;
-static lv_style_t     task_parameters_title_style;
-static lv_style_t     preference_panel_style;
-static lv_style_t     preference_text_style;
-static lv_style_t     preference_heading_style;
-static lv_style_t     dc_power_header_style;
-static lv_style_t     dc_power_title_style;
-static lv_style_t     dc_power_value_style;
-static lv_style_t     battery_meter_alternate_panel_style;
-static lv_style_t     system_info_title_style;
-static lv_style_t     system_info_header_style;
-static lv_style_t     factory_settings_label_style;
-static lv_style_t     factory_settings_panel_style;
-static lv_style_t     system_upgrade_caption_style;
-static lv_style_t     system_upgrade_header_style;
-static lv_style_t     startup_warning_panel_style;
-static lv_style_t     startup_warning_shadow_style;
-static lv_style_t     startup_warning_icon_style;
-static lv_style_t     startup_warning_title_style;
-static lv_style_t     startup_warning_message_style;
-static lv_style_t     startup_warning_hint_style;
-static lv_style_t     startup_warning_border_style;
+
+static const lv_style_t master_header_panel_style =
+    MASTER_SOLID_STYLE(LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565), 0, LV_FONT_DEFAULT, STYLE_COLORED_INK);
+static const lv_style_t master_menu_label_style    = MASTER_COLORED_LABEL(B6NEO_MENU_FONT, LV_COLOR_WHITE);
+static const lv_style_t master_large_label_style   = MASTER_COLORED_LABEL(B6NEO_LARGE_FONT, LV_COLOR_WHITE);
+static const lv_style_t master_display_label_style = MASTER_COLORED_LABEL(B6NEO_DISPLAY_FONT, LV_COLOR_WHITE);
+static const lv_style_t master_plain_menu_label_style =
+    MASTER_PLAIN_STYLE(LV_COLOR_WHITE, B6NEO_MENU_FONT, LV_COLOR_WHITE);
+static const lv_style_t master_charge_setting_header_style =
+    MASTER_SOLID_STYLE(LV_COLOR_FROM16(0x1B33u), 0, B6NEO_MENU_FONT, STYLE_COLORED_INK);
+static const lv_style_t master_charge_setting_panel_style =
+    MASTER_SOLID_STYLE(LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565), 0, B6NEO_MENU_FONT, STYLE_COLORED_INK);
+
+/* These aliases have no readers in the current screen builders. */
+static const lv_style_t master_alternate_panel_style __attribute__((unused)) =
+    MASTER_SOLID_STYLE(LV_COLOR_FROM16(0x1B33u), 0, LV_FONT_DEFAULT, STYLE_COLORED_INK);
+static const lv_style_t master_black_menu_label_style __attribute__((unused)) =
+    MASTER_COLORED_LABEL(B6NEO_MENU_FONT, LV_COLOR_BLACK);
+
+static const lv_style_t master_white_panel_style =
+    MASTER_SOLID_STYLE(LV_COLOR_WHITE, 0, LV_FONT_DEFAULT, STYLE_COLORED_INK);
+static const lv_style_t master_yellow_panel_style =
+    MASTER_SOLID_STYLE(LV_COLOR_YELLOW, 0, LV_FONT_DEFAULT, STYLE_COLORED_INK);
+static const lv_style_t master_black_panel_style =
+    MASTER_SOLID_STYLE(LV_COLOR_BLACK, 0, LV_FONT_DEFAULT, STYLE_COLORED_INK);
+static const lv_style_t master_black_divider_style =
+    MASTER_PLAIN_STYLE(LV_COLOR_BLACK, LV_FONT_DEFAULT, STYLE_DEFAULT_TEXT);
+static const lv_style_t master_unavailable_profile_style =
+    MASTER_SOLID_STYLE(LV_COLOR_BLACK, 0, LV_FONT_DEFAULT, LV_COLOR_FROM16(0x528Au));
+static const lv_style_t master_red_display_label_style = MASTER_TRANSPARENT_LABEL(B6NEO_DISPLAY_FONT, LV_COLOR_RED, 2);
+static const lv_style_t master_red_large_label_style   = MASTER_TRANSPARENT_LABEL(B6NEO_LARGE_FONT, LV_COLOR_RED, 2);
+static const lv_style_t master_warning_message_style   = MASTER_TRANSPARENT_LABEL(B6NEO_MENU_FONT, LV_COLOR_BLACK, -4);
+static const lv_style_t master_warning_hint_style      = MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_BLACK, -3);
+
+static const lv_style_t master_warning_panel_style = {
+    .body =
+        {
+            STYLE_FILL(DIALOG_ACCENT, DIALOG_ACCENT, LV_OPA_COVER, 0),
+            STYLE_BORDER(LV_COLOR_WHITE, 2),
+            STYLE_SHADOW(LV_COLOR_WHITE, 6),
+            STYLE_PADDING(10, 15, 10),
+        },
+    STYLE_TEXT(LV_FONT_DEFAULT, STYLE_COLORED_INK, 2),
+    STYLE_DRAW_DEFAULTS(STYLE_COLORED_INK),
+};
+static const lv_style_t master_warning_title_style = MASTER_TRANSPARENT_LABEL(B6NEO_MENU_FONT, LV_COLOR_RED, 2);
+static const lv_style_t master_warning_body_style  = MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_WHITE, 2);
+static const lv_style_t master_dc_power_warning_body_style =
+    MASTER_TRANSPARENT_LABEL(B6NEO_MENU_FONT, LV_COLOR_WHITE, 2);
+static const lv_style_t master_warning_ok_button_style =
+    MASTER_SOLID_STYLE(LV_COLOR_WHITE, 2, LV_FONT_DEFAULT, STYLE_COLORED_INK);
+static const lv_style_t master_warning_ok_label_style = MASTER_COLORED_LABEL(B6NEO_MENU_FONT, DIALOG_ACCENT);
+
+static const lv_style_t master_stop_panel_style = {
+    .body =
+        {
+            STYLE_FILL(DIALOG_ACCENT, DIALOG_ACCENT, LV_OPA_COVER, 0),
+            STYLE_BORDER(LV_COLOR_WHITE, 2),
+            STYLE_SHADOW(LV_COLOR_GRAY, 0),
+            STYLE_PADDING(STYLE_DEFAULT_PAD, STYLE_DEFAULT_PAD, STYLE_DEFAULT_PAD),
+        },
+    STYLE_TEXT(LV_FONT_DEFAULT, STYLE_COLORED_INK, 2),
+    STYLE_DRAW_DEFAULTS(STYLE_COLORED_INK),
+};
+static const lv_style_t master_stop_question_style = {
+    .glass = 1,
+    .body  = {STYLE_FILL(LV_COLOR_GRAY, LV_COLOR_WHITE, LV_OPA_TRANSP, 0), STYLE_DEFAULT_FRAME},
+    STYLE_TEXT(B6NEO_MENU_FONT, LV_COLOR_WHITE, 2),
+    STYLE_DRAW_DEFAULTS(STYLE_PLAIN_INK),
+};
+static const lv_style_t master_stop_ok_style = MASTER_SOLID_STYLE(LV_COLOR_WHITE, 5, B6NEO_LARGE_FONT, DIALOG_ACCENT);
+static const lv_style_t master_stop_key_icon_style =
+    MASTER_PLAIN_STYLE(LV_COLOR_WHITE, B6NEO_LARGE_FONT, LV_COLOR_WHITE);
+
+#define dashboard_title_style master_header_panel_style
+
+#define dashboard_measurement_style         master_large_label_style
+#define dashboard_units_style               master_plain_menu_label_style
+#define dashboard_status_style              master_display_label_style
+#define cell_monitor_header_style           master_header_panel_style
+#define cell_monitor_panel_style            master_alternate_panel_style
+#define cell_monitor_caption_style          master_plain_menu_label_style
+#define charge_setting_header_style         master_charge_setting_header_style
+#define charge_setting_panel_style          master_charge_setting_panel_style
+#define charge_setting_text_style           master_menu_label_style
+#define charge_setting_cell_count_style     master_menu_label_style
+#define task_parameters_header_style        master_header_panel_style
+#define task_parameters_title_style         master_menu_label_style
+#define preference_panel_style              master_header_panel_style
+#define preference_text_style               master_menu_label_style
+#define preference_heading_style            master_black_menu_label_style
+#define dc_power_header_style               master_header_panel_style
+#define dc_power_title_style                master_menu_label_style
+#define dc_power_value_style                master_menu_label_style
+#define battery_meter_alternate_panel_style master_alternate_panel_style
+#define system_info_title_style             master_menu_label_style
+#define system_info_header_style            master_header_panel_style
+#define factory_settings_label_style        master_menu_label_style
+#define factory_settings_panel_style        master_header_panel_style
+#define system_upgrade_caption_style        master_menu_label_style
+#define system_upgrade_header_style         master_header_panel_style
+#define startup_warning_panel_style         master_white_panel_style
+#define startup_warning_shadow_style        master_yellow_panel_style
+#define startup_warning_icon_style          master_red_display_label_style
+#define startup_warning_title_style         master_red_large_label_style
+#define startup_warning_message_style       master_warning_message_style
+#define startup_warning_hint_style          master_warning_hint_style
+#define startup_warning_border_style        master_black_divider_style
 #if B6NEO_ENABLE_REGULATORY
-static lv_style_t     regulatory_title_style;
-static lv_style_t     regulatory_label_style;
-static lv_style_t     regulatory_header_style;
+#define regulatory_title_style  master_menu_label_style
+#define regulatory_label_style  master_display_label_style
+#define regulatory_header_style master_header_panel_style
 #endif
-static lv_style_t     dc_input_title_style;
-static lv_style_t     dc_input_value_style;
-static lv_style_t     dc_input_panel_style;
-static lv_style_t     dc_input_profile_popup_style;
-static lv_style_t     dc_input_unavailable_profile_style;
+#define dc_input_title_style                master_menu_label_style
+#define dc_input_value_style                master_menu_label_style
+#define dc_input_panel_style                master_header_panel_style
+#define dc_input_profile_popup_style        master_black_panel_style
+#define dc_input_unavailable_profile_style  master_unavailable_profile_style
+#define cutoff_warning_panel_style          master_warning_panel_style
+#define cutoff_warning_title_style          master_warning_title_style
+#define cutoff_warning_body_style           master_warning_body_style
+#define cutoff_warning_ok_button_style      master_warning_ok_button_style
+#define cutoff_warning_ok_label_style       master_warning_ok_label_style
+#define dc_power_battery_warning_body_style master_dc_power_warning_body_style
+#define stop_confirmation_panel_style       master_stop_panel_style
+#define stop_confirmation_question_style    master_stop_question_style
+#define stop_confirmation_ok_style          master_stop_ok_style
+#define stop_confirmation_key_icon_style    master_stop_key_icon_style
+
+static lv_style_t dc_power_regulation_badge_style;
+static lv_style_t condition_value_label_style;
+
 static uint8_t        startup_pd_preview_tick_count = 0;
 static const uint32_t initial_charging_current_ma   = 0;
 static const uint32_t initial_charging_voltage_mv   = 0;
@@ -627,10 +760,6 @@ typedef struct
     lv_obj_t*  press_label;
     lv_obj_t*  key_icon_label;
     lv_obj_t*  back_label;
-    lv_style_t panel_style;
-    lv_style_t question_style;
-    lv_style_t ok_style;
-    lv_style_t key_icon_style;
 } stop_confirmation_dialog_t;
 
 typedef struct
@@ -680,16 +809,6 @@ static const cutoff_warning_text_t cutoff_warning_text_by_language[] = {
         "Продолжить?",
     },
 };
-
-/* LVGL retains pointers to these styles for the life of the warning. */
-static struct
-{
-    lv_style_t panel;
-    lv_style_t title;
-    lv_style_t body;
-    lv_style_t ok_button;
-    lv_style_t ok_label;
-} cutoff_warning_styles;
 
 static stop_confirmation_dialog_t stop_confirmation_dialog;
 static main_fault_labels_t        main_fault_labels           = {0};
@@ -944,11 +1063,11 @@ static const char language_picker_text[]   = "English\n简体中文 \n日本語 
  * The separate palette at 0x08058554 uses the same
  * final two colors. */
 static const system_setting_palette_t system_setting_palette = {
-    .heading_text_rgb565     = 0xFFFFu,
-    .heading_main_rgb565     = 0x1187u,
-    .heading_gradient_rgb565 = 0x1187u,
-    .unavailable_row_rgb565  = 0xC618u,
-    .available_row_rgb565    = 0x3BCCu,
+    .heading_text_color     = LV_COLOR_FROM16(0xFFFFu),
+    .heading_main_color     = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565),
+    .heading_gradient_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565),
+    .unavailable_row_color  = LV_COLOR_FROM16(0xC618u),
+    .available_row_color    = LV_COLOR_FROM16(0x3BCCu),
 };
 static lv_style_t system_setting_heading_style;
 static lv_style_t system_setting_heading_label_style;
@@ -1277,7 +1396,7 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
 static void        refresh_dc_power_dashboard(void);
 static void        get_dashboard_pack_voltage(uint16_t* pack_voltage_mv);
 static void        refresh_dashboard_battery_values(uint8_t* charge_percent, uint16_t* pack_voltage_mv);
-static void        set_dashboard_battery_gauge_colors(uint16_t rgb565);
+static void        set_dashboard_battery_gauge_colors(lv_color_t color);
 static void        set_battery_gauge_bar_opacity(unsigned bar, lv_opa_t opacity);
 static void        create_charge_setting_row_highlight(lv_obj_t* parent, charge_setting_row_t row);
 static const char* get_charger_fault_message(charger_fault_code_t fault);
@@ -1659,30 +1778,12 @@ static void initialize_screen_manager(void)
 void initialize_dc_input_source_screen(void)
 
 {
-    lv_style_t* title_style_address;
-    lv_obj_t*   panel;
-    lv_obj_t*   menu_panel;
-    lv_obj_t*   label;
-    uint16_t    panel_gradient_rgb565;
-    uint16_t    panel_main_rgb565;
-    uint16_t    value_rgb565;
-    uint16_t    title_rgb565;
+    lv_obj_t* panel;
+    lv_obj_t* menu_panel;
+    lv_obj_t* label;
 
     dc_input_widgets.selection_seeded = 0;
     lv_obj_move_foreground(dc_input_source_screen_root);
-    lv_style_copy(&dc_input_title_style, &lv_style_plain_color);
-    dc_input_title_style.text.font       = B6NEO_MENU_FONT;
-    title_style_address                  = &dc_input_title_style;
-    title_rgb565                         = (uint16_t)dc_input_palette_rgb565[0];
-    dc_input_title_style.text.color.full = title_rgb565;
-    lv_style_copy(&dc_input_value_style, title_style_address);
-    value_rgb565                         = (uint16_t)dc_input_palette_rgb565[1];
-    dc_input_value_style.text.color.full = value_rgb565;
-    lv_style_copy(&dc_input_panel_style, &lv_style_plain_color);
-    panel_main_rgb565                         = (uint16_t)dc_input_palette_rgb565[2];
-    dc_input_panel_style.body.main_color.full = panel_main_rgb565;
-    panel_gradient_rgb565                     = (uint16_t)dc_input_palette_rgb565[3];
-    dc_input_panel_style.body.grad_color.full = panel_gradient_rgb565;
     panel                                     = lv_obj_create(dc_input_source_screen_root, 0);
     lv_obj_set_style(panel, &dc_input_panel_style);
     lv_obj_set_size(panel, 160, 26);
@@ -1708,21 +1809,8 @@ static void initialize_regulatory_screen(void)
     lv_obj_t* panel;
     lv_obj_t* label;
     lv_obj_t* regulatory_label;
-    uint16_t  regulatory_text_rgb565;
-    uint16_t  header_gradient_rgb565;
-    uint16_t  header_main_rgb565;
-    uint16_t  title_rgb565;
 
     lv_obj_move_foreground(regulatory_screen_root);
-    lv_style_copy(&regulatory_title_style, &lv_style_plain_color);
-    regulatory_title_style.text.font       = B6NEO_MENU_FONT;
-    title_rgb565                           = (uint16_t)regulatory_palette_rgb565[0];
-    regulatory_title_style.text.color.full = title_rgb565;
-    lv_style_copy(&regulatory_header_style, &lv_style_plain_color);
-    header_main_rgb565                           = (uint16_t)regulatory_palette_rgb565[1];
-    regulatory_header_style.body.main_color.full = header_main_rgb565;
-    header_gradient_rgb565                       = (uint16_t)regulatory_palette_rgb565[2];
-    regulatory_header_style.body.grad_color.full = header_gradient_rgb565;
     content_widget                               = lv_obj_create(regulatory_screen_root, 0);
     lv_obj_set_style(content_widget, &regulatory_header_style);
     lv_obj_set_size(content_widget, 160, 26);
@@ -1734,10 +1822,6 @@ static void initialize_regulatory_screen(void)
     lv_obj_set_style(label, &regulatory_title_style);
     lv_label_set_text(label, regulatory_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
     lv_obj_align(label, content_widget, LV_ALIGN_IN_LEFT_MID, 5, 0);
-    lv_style_copy(&regulatory_label_style, &lv_style_plain_color);
-    regulatory_label_style.text.font       = B6NEO_DISPLAY_FONT;
-    regulatory_text_rgb565                 = (uint16_t)regulatory_palette_rgb565[3];
-    regulatory_label_style.text.color.full = regulatory_text_rgb565;
     content_widget                         = lv_label_create(panel, 0);
     lv_obj_set_style(content_widget, &regulatory_label_style);
     lv_label_set_text_fmt(content_widget, "");
@@ -1780,12 +1864,6 @@ static void initialize_system_upgrade_screen(void)
     lv_obj_t* question_label;
 
     lv_obj_move_foreground(screen);
-    lv_style_copy(&system_upgrade_caption_style, &lv_style_plain_color);
-    system_upgrade_caption_style.text.font       = B6NEO_MENU_FONT;
-    system_upgrade_caption_style.text.color.full = (uint16_t)system_upgrade_palette_rgb565[0];
-    lv_style_copy(&system_upgrade_header_style, &lv_style_plain_color);
-    system_upgrade_header_style.body.main_color.full = (uint16_t)system_upgrade_palette_rgb565[1];
-    system_upgrade_header_style.body.grad_color.full = system_upgrade_header_style.body.main_color.full;
     header                                           = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &system_upgrade_header_style);
     lv_obj_set_size(header, 160, 26);
@@ -1819,12 +1897,6 @@ static void initialize_factory_settings_screen(void)
     lv_obj_t* question;
 
     lv_obj_move_foreground(screen);
-    lv_style_copy(&factory_settings_label_style, &lv_style_plain_color);
-    factory_settings_label_style.text.font       = B6NEO_MENU_FONT;
-    factory_settings_label_style.text.color.full = (uint16_t)factory_settings_palette_rgb565[0];
-    lv_style_copy(&factory_settings_panel_style, &lv_style_plain_color);
-    factory_settings_panel_style.body.main_color.full = (uint16_t)factory_settings_palette_rgb565[1];
-    factory_settings_panel_style.body.grad_color.full = factory_settings_panel_style.body.main_color.full;
     header                                            = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &factory_settings_panel_style);
     lv_obj_set_size(header, 160, 26);
@@ -1849,20 +1921,7 @@ static void initialize_factory_settings_screen(void)
 static void initialize_system_info_screen(void)
 
 {
-    uint16_t header_gradient_rgb565;
-    uint16_t header_main_rgb565;
-    uint16_t title_rgb565;
-
     lv_obj_move_foreground(system_info_screen_root);
-    lv_style_copy(&system_info_title_style, &lv_style_plain_color);
-    system_info_title_style.text.font       = B6NEO_MENU_FONT;
-    title_rgb565                            = (uint16_t)system_info_palette_rgb565[0];
-    system_info_title_style.text.color.full = title_rgb565;
-    lv_style_copy(&system_info_header_style, &lv_style_plain_color);
-    header_main_rgb565                            = (uint16_t)system_info_palette_rgb565[1];
-    system_info_header_style.body.main_color.full = header_main_rgb565;
-    header_gradient_rgb565                        = (uint16_t)system_info_palette_rgb565[2];
-    system_info_header_style.body.grad_color.full = header_gradient_rgb565;
     lv_obj_t* header                              = lv_obj_create(system_info_screen_root, NULL);
     lv_obj_set_style(header, &system_info_header_style);
     lv_obj_set_size(header, 160, 26);
@@ -1915,29 +1974,11 @@ static void initialize_battery_meter_screen(void)
 static void initialize_dc_power_screen(void)
 
 {
-    lv_style_t* title_style_address;
-    lv_obj_t*   panel;
-    lv_obj_t*   menu_panel;
-    lv_obj_t*   label;
-    uint16_t    panel_gradient_rgb565;
-    uint16_t    panel_main_rgb565;
-    uint16_t    value_rgb565;
-    uint16_t    title_rgb565;
+    lv_obj_t* panel;
+    lv_obj_t* menu_panel;
+    lv_obj_t* label;
 
     lv_obj_move_foreground(dc_power_screen_root);
-    lv_style_copy(&dc_power_title_style, &lv_style_plain_color);
-    dc_power_title_style.text.font       = B6NEO_MENU_FONT;
-    title_style_address                  = &dc_power_title_style;
-    title_rgb565                         = (uint16_t)dc_power_palette_rgb565[0];
-    dc_power_title_style.text.color.full = title_rgb565;
-    lv_style_copy(&dc_power_value_style, title_style_address);
-    value_rgb565                         = (uint16_t)dc_power_palette_rgb565[1];
-    dc_power_value_style.text.color.full = value_rgb565;
-    lv_style_copy(&dc_power_header_style, &lv_style_plain_color);
-    panel_main_rgb565                          = (uint16_t)dc_power_palette_rgb565[2];
-    dc_power_header_style.body.main_color.full = panel_main_rgb565;
-    panel_gradient_rgb565                      = (uint16_t)dc_power_palette_rgb565[3];
-    dc_power_header_style.body.grad_color.full = panel_gradient_rgb565;
     panel                                      = lv_obj_create(dc_power_screen_root, 0);
     lv_obj_set_style(panel, &dc_power_header_style);
     lv_obj_set_size(panel, 160, 26);
@@ -1957,27 +1998,11 @@ static void initialize_dc_power_screen(void)
 void initialize_system_settings_screen(void)
 
 {
-    lv_style_t* title_style_address;
-    lv_obj_t*   panel;
-    lv_obj_t*   menu_panel;
-    lv_obj_t*   label;
-    uint16_t    panel_gradient_rgb565;
-    uint16_t    panel_main_rgb565;
-    uint16_t    title_rgb565;
+    lv_obj_t* panel;
+    lv_obj_t* menu_panel;
+    lv_obj_t* label;
 
     lv_obj_move_foreground(system_settings_screen_root);
-    lv_style_copy(&preference_text_style, &lv_style_plain_color);
-    preference_text_style.text.font       = B6NEO_MENU_FONT;
-    title_style_address                   = &preference_text_style;
-    title_rgb565                          = (uint16_t)preference_palette_rgb565[0];
-    preference_text_style.text.color.full = title_rgb565;
-    lv_style_copy(&preference_heading_style, title_style_address);
-    preference_heading_style.text.color.full = 0;
-    lv_style_copy(&preference_panel_style, &lv_style_plain_color);
-    panel_main_rgb565                           = (uint16_t)preference_palette_rgb565[1];
-    preference_panel_style.body.main_color.full = panel_main_rgb565;
-    panel_gradient_rgb565                       = (uint16_t)preference_palette_rgb565[2];
-    preference_panel_style.body.grad_color.full = panel_gradient_rgb565;
     panel                                       = lv_obj_create(system_settings_screen_root, 0);
     lv_obj_set_style(panel, &preference_panel_style);
     lv_obj_set_size(panel, 160, 26);
@@ -2007,12 +2032,6 @@ static void initialize_task_parameters_screen(void)
     lv_obj_t* title;
 
     lv_obj_move_foreground(screen);
-    lv_style_copy(&task_parameters_title_style, &lv_style_plain_color);
-    task_parameters_title_style.text.font       = B6NEO_MENU_FONT;
-    task_parameters_title_style.text.color.full = (uint16_t)task_parameters_palette_rgb565[0];
-    lv_style_copy(&task_parameters_header_style, &lv_style_plain_color);
-    task_parameters_header_style.body.main_color.full = (uint16_t)task_parameters_palette_rgb565[1];
-    task_parameters_header_style.body.grad_color.full = (uint16_t)task_parameters_palette_rgb565[2];
     initialize_menu_roller_styles(B6NEO_MENU_FONT);
     header = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &task_parameters_header_style);
@@ -2034,10 +2053,10 @@ static void initialize_system_setting_screen(void)
     lv_obj_move_foreground(system_setting_screen_root);
     lv_style_copy(&system_setting_heading_label_style, &lv_style_plain_color);
     system_setting_heading_label_style.text.font       = B6NEO_MENU_FONT;
-    system_setting_heading_label_style.text.color.full = system_setting_palette.heading_text_rgb565;
+    system_setting_heading_label_style.text.color      = system_setting_palette.heading_text_color;
     lv_style_copy(&system_setting_heading_style, &system_setting_heading_label_style);
-    system_setting_heading_style.body.main_color.full = system_setting_palette.heading_main_rgb565;
-    system_setting_heading_style.body.grad_color.full = system_setting_palette.heading_gradient_rgb565;
+    system_setting_heading_style.body.main_color = system_setting_palette.heading_main_color;
+    system_setting_heading_style.body.grad_color = system_setting_palette.heading_gradient_color;
 
     lv_obj_t* heading = lv_obj_create(system_setting_screen_root, NULL);
     lv_obj_set_style(heading, &system_setting_heading_style);
@@ -2143,7 +2162,7 @@ static void create_screen_containers(void)
 
         /* Stock lv_style_plain at 0x20004084 and RGB565 at 0x0805809C. */
         lv_style_copy(&container->style, &lv_style_plain);
-        container->style.body.main_color.full = 0xffff;
+        container->style.body.main_color      = LV_COLOR_FROM16(0xffff);
         container->style.body.grad_color      = container->style.body.main_color;
         lv_obj_set_style(container->root, &container->style);
     }
@@ -2156,7 +2175,7 @@ static void create_screen_containers(void)
 /* 0x0802C030 - Draw the battery gauge from a five-point outline, a terminal and four fill bars.
  * The battery icon is
  * visible on the dashboard illustrated on manual p. 13. */
-static void build_main_battery_icon(lv_obj_t* parent, uint16_t background_rgb565)
+static void build_main_battery_icon(lv_obj_t* parent, lv_color_t background_color)
 {
     static const lv_point_t outline_points[] = {
         {40, 10},
@@ -2168,8 +2187,8 @@ static void build_main_battery_icon(lv_obj_t* parent, uint16_t background_rgb565
     battery_gauge_t* gauge = &battery_gauge;
 
     lv_style_copy(&gauge->panel_style, &lv_style_plain_color);
-    gauge->panel_style.body.main_color.full = background_rgb565;
-    gauge->panel_style.body.grad_color.full = background_rgb565;
+    gauge->panel_style.body.main_color      = background_color;
+    gauge->panel_style.body.grad_color      = background_color;
     gauge->panel_style.body.radius          = 30;
     gauge->panel                            = lv_obj_create(parent, NULL);
     lv_obj_set_style(gauge->panel, &gauge->panel_style);
@@ -2179,13 +2198,13 @@ static void build_main_battery_icon(lv_obj_t* parent, uint16_t background_rgb565
     gauge->terminal = lv_obj_create(gauge->panel, NULL);
     gauge->outline  = lv_line_create(gauge->panel, NULL);
     lv_style_copy(&gauge->terminal_style, &lv_style_plain_color);
-    gauge->terminal_style.body.main_color.full = 0xFFFFu;
-    gauge->terminal_style.body.grad_color.full = 0xFFFFu;
+    gauge->terminal_style.body.main_color = LV_COLOR_FROM16(0xFFFFu);
+    gauge->terminal_style.body.grad_color = LV_COLOR_FROM16(0xFFFFu);
     lv_obj_set_size(gauge->terminal, 16, 5);
     lv_obj_align(gauge->terminal, gauge->panel, LV_ALIGN_IN_TOP_LEFT, 48, 5);
     lv_obj_set_style(gauge->terminal, &gauge->terminal_style);
     lv_style_copy(&gauge->outline_style, &lv_style_plain_color);
-    gauge->outline_style.line.color.full = 0xFFFFu;
+    gauge->outline_style.line.color      = LV_COLOR_FROM16(0xFFFFu);
     gauge->outline_style.line.width      = 2;
     gauge->outline_style.line.rounded    = false;
     lv_line_set_points(gauge->outline, outline_points, 5);
@@ -2193,8 +2212,8 @@ static void build_main_battery_icon(lv_obj_t* parent, uint16_t background_rgb565
 
     gauge->bars[0].widget = lv_obj_create(gauge->panel, NULL);
     lv_style_copy(&gauge->bars[0].style, &lv_style_plain_color);
-    gauge->bars[0].style.body.main_color.full = 0xFFFFu;
-    gauge->bars[0].style.body.grad_color.full = 0xFFFFu;
+    gauge->bars[0].style.body.main_color      = LV_COLOR_FROM16(0xFFFFu);
+    gauge->bars[0].style.body.grad_color      = LV_COLOR_FROM16(0xFFFFu);
     gauge->bars[0].style.body.opa             = LV_OPA_COVER;
     for (unsigned bar = 1; bar < 4; ++bar)
     {
@@ -2298,8 +2317,8 @@ void build_voltage_calibration_screen(lv_obj_t* screen)
     /* The screen inherits the two stock theme templates and its icon font. */
 
     lv_style_copy(&voltage_calibration_panel_style, &lv_style_plain_color);
-    voltage_calibration_panel_style.body.main_color.full = 0x1187;
-    voltage_calibration_panel_style.body.grad_color.full = 0x1187;
+    voltage_calibration_panel_style.body.main_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
+    voltage_calibration_panel_style.body.grad_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
     lv_style_copy(&voltage_calibration_title_style, &lv_style_plain);
     voltage_calibration_title_style.text.font  = B6NEO_MENU_FONT;
     voltage_calibration_title_style.text.color = LV_COLOR_WHITE;
@@ -2704,7 +2723,7 @@ static void build_preference_menu(lv_obj_t* menu_panel)
 /* 0x0801D3C0 - Draw a warning glyph and localized fault text over the dashboard.
  * Uses the same error table as charge
  * start. Includes input-voltage messages. Manual p. 29. */
-lv_obj_t* build_main_screen_fault_overlay(lv_obj_t* parent, uint32_t accent_rgb565, int fault_code)
+lv_obj_t* build_main_screen_fault_overlay(lv_obj_t* parent, lv_color_t accent_color, int fault_code)
 
 {
     lv_obj_t* fault_overlay;
@@ -2714,7 +2733,7 @@ lv_obj_t* build_main_screen_fault_overlay(lv_obj_t* parent, uint32_t accent_rgb5
     main_fault_labels.message_label = lv_label_create(fault_overlay, NULL);
     lv_obj_t* warning_icon          = main_fault_labels.icon_label;
     lv_obj_t* warning_text          = main_fault_labels.message_label;
-    init_main_screen_fault_overlay_styles((uint16_t)accent_rgb565, B6NEO_DISPLAY_FONT);
+    init_main_screen_fault_overlay_styles(accent_color, B6NEO_DISPLAY_FONT);
     lv_obj_set_width(fault_overlay, 160);
     lv_obj_set_height(fault_overlay, 99);
     lv_obj_set_style(fault_overlay, &main_fault_panel_style);
@@ -2764,26 +2783,6 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
     lv_obj_t* label;
     int       dc_power_mode;
     unsigned  cycle_row;
-    uint16_t  label_rgb565;
-    uint16_t  panel_gradient_rgb565;
-    uint16_t  panel_main_rgb565;
-    uint16_t  header_gradient_rgb565;
-    uint16_t  header_main_rgb565;
-
-    lv_style_copy(&cell_monitor_header_style, &lv_style_plain_color);
-    header_main_rgb565                             = (uint16_t)cell_monitor_palette_rgb565[0];
-    cell_monitor_header_style.body.main_color.full = header_main_rgb565;
-    header_gradient_rgb565                         = (uint16_t)cell_monitor_palette_rgb565[1];
-    cell_monitor_header_style.body.grad_color.full = header_gradient_rgb565;
-    lv_style_copy(&cell_monitor_panel_style, &lv_style_plain_color);
-    panel_main_rgb565                             = (uint16_t)cell_monitor_palette_rgb565[2];
-    cell_monitor_panel_style.body.main_color.full = panel_main_rgb565;
-    panel_gradient_rgb565                         = (uint16_t)cell_monitor_palette_rgb565[3];
-    cell_monitor_panel_style.body.grad_color.full = panel_gradient_rgb565;
-    lv_style_copy(&cell_monitor_caption_style, &lv_style_plain);
-    cell_monitor_caption_style.text.font       = B6NEO_MENU_FONT;
-    label_rgb565                               = (uint16_t)cell_monitor_palette_rgb565[4];
-    cell_monitor_caption_style.text.color.full = label_rgb565;
     header                                     = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &cell_monitor_header_style);
     lv_obj_set_size(header, 160, 27);
@@ -2909,34 +2908,13 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
 static void build_charge_setting_screen(lv_obj_t* screen)
 
 {
-    lv_style_t* source_style_address;
     lv_obj_t*   panel;
     lv_obj_t*   menu_panel;
     lv_obj_t*   label;
     unsigned    row_index;
-    uint16_t    panel_gradient_rgb565;
-    uint16_t    panel_main_rgb565;
-    uint16_t    header_gradient_rgb565;
-    uint16_t    header_main_rgb565;
-    uint16_t    row_highlight_rgb565;
-    uint16_t    condition_rgb565;
-    uint16_t    value_rgb565;
-    uint16_t    title_rgb565;
-
-    lv_style_copy(&charge_setting_text_style, &lv_style_plain_color);
-    charge_setting_text_style.text.font       = B6NEO_MENU_FONT;
-    source_style_address                      = &charge_setting_text_style;
-    title_rgb565                              = (uint16_t)charge_setting_palette_rgb565[0];
-    charge_setting_text_style.text.color.full = title_rgb565;
-    lv_style_copy(&charge_setting_cell_count_style, source_style_address);
-    value_rgb565                                    = (uint16_t)charge_setting_palette_rgb565[1];
-    charge_setting_cell_count_style.text.color.full = value_rgb565;
     lv_style_copy(&condition_value_label_style, &charge_setting_text_style);
-    condition_rgb565                            = (uint16_t)charge_setting_palette_rgb565[2];
-    condition_value_label_style.text.color.full = condition_rgb565;
     lv_style_copy(&charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE], &charge_setting_text_style);
-    row_highlight_rgb565 = (uint16_t)charge_setting_palette_rgb565[3];
-    charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE].body.main_color.full = row_highlight_rgb565;
+    charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE].body.main_color = LV_COLOR_FROM16(0xCE59u);
     charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE].body.grad_color =
         charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE].body.main_color;
     charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE].body.opa = LV_OPA_TRANSP;
@@ -2945,18 +2923,6 @@ static void build_charge_setting_screen(lv_obj_t* screen)
         lv_style_copy(&charge_setting_highlight_styles[row_index],
                       &charge_setting_highlight_styles[CHARGE_SETTING_ROW_BATTERY_TYPE]);
     }
-    lv_style_copy(&charge_setting_header_style, &lv_style_plain_color);
-    header_main_rgb565                               = (uint16_t)charge_setting_palette_rgb565[4];
-    charge_setting_header_style.body.main_color.full = header_main_rgb565;
-    source_style_address                             = &charge_setting_header_style;
-    header_gradient_rgb565                           = (uint16_t)charge_setting_palette_rgb565[5];
-    charge_setting_header_style.body.grad_color.full = header_gradient_rgb565;
-    source_style_address->text.font                  = B6NEO_MENU_FONT;
-    lv_style_copy(&charge_setting_panel_style, source_style_address);
-    panel_main_rgb565                               = (uint16_t)charge_setting_palette_rgb565[6];
-    charge_setting_panel_style.body.main_color.full = panel_main_rgb565;
-    panel_gradient_rgb565                           = (uint16_t)charge_setting_palette_rgb565[7];
-    charge_setting_panel_style.body.grad_color.full = panel_gradient_rgb565;
     initialize_menu_roller_styles(B6NEO_MENU_FONT);
     panel = lv_obj_create(screen, 0);
     lv_obj_set_style(panel, &charge_setting_header_style);
@@ -3025,76 +2991,44 @@ static void build_main_charger_screen(lv_obj_t* screen)
     lv_obj_t*   header;
     lv_obj_t*   dashboard_widget;
     lv_obj_t*   label;
-    lv_style_t* badge_style_address;
-    uint16_t    badge_text_rgb565;
-    uint16_t    badge_border_rgb565;
-    uint16_t    badge_background_rgb565;
-    uint16_t    numeric_readout_rgb565;
-    uint16_t    title_rgb565;
-    uint16_t    unit_label_rgb565;
-    uint16_t    panel_gradient_rgb565;
-    uint16_t    panel_main_rgb565;
+    lv_style_t* const badge_style = &dc_power_regulation_badge_style;
 
-    lv_style_copy(&dashboard_title_style, &lv_style_plain_color);
-    panel_main_rgb565                          = (uint16_t)dashboard_palette_rgb565[0];
-    dashboard_title_style.body.main_color.full = panel_main_rgb565;
-    panel_gradient_rgb565                      = (uint16_t)dashboard_palette_rgb565[1];
-    dashboard_title_style.body.grad_color.full = panel_gradient_rgb565;
-    lv_style_copy(&dashboard_measurement_style, &lv_style_plain_color);
-    dashboard_measurement_style.text.font       = B6NEO_LARGE_FONT;
-    unit_label_rgb565                           = (uint16_t)dashboard_palette_rgb565[2];
-    dashboard_measurement_style.text.color.full = unit_label_rgb565;
-    lv_style_copy(&dashboard_units_style, &lv_style_plain);
-    dashboard_units_style.text.font       = B6NEO_MENU_FONT;
-    title_rgb565                          = (uint16_t)dashboard_palette_rgb565[3];
-    dashboard_units_style.text.color.full = title_rgb565;
-    lv_style_copy(&dashboard_status_style, &dashboard_measurement_style);
-    dashboard_status_style.text.font       = B6NEO_DISPLAY_FONT;
-    numeric_readout_rgb565                 = (uint16_t)dashboard_palette_rgb565[4];
-    dashboard_status_style.text.color.full = numeric_readout_rgb565;
     header                                 = lv_obj_create(screen, 0);
     lv_obj_set_style(header, &dashboard_title_style);
     lv_obj_set_size(header, 160, 27);
     lv_obj_align(header, screen, LV_ALIGN_IN_TOP_LEFT, 0, 0);
-    lv_style_copy(&dc_power_regulation_badge_style, &lv_style_plain_color);
-    badge_style_address                                    = &dc_power_regulation_badge_style;
-    badge_background_rgb565                                = (uint16_t)dashboard_palette_rgb565[5];
-    dc_power_regulation_badge_style.body.main_color.full   = badge_background_rgb565;
-    badge_style_address->body.grad_color.full              = badge_style_address->body.main_color.full;
-    badge_style_address->body.opa                          = LV_OPA_COVER;
-    badge_style_address->body.radius                       = 4;
-    badge_style_address->body.padding.top                  = 3;
-    badge_style_address->body.padding.bottom               = 3;
-    badge_style_address                                    = &dc_power_regulation_badge_style;
-    badge_border_rgb565                                    = (uint16_t)dashboard_palette_rgb565[6];
-    dc_power_regulation_badge_style.body.border.color.full = badge_border_rgb565;
-    badge_style_address->body.border.part                  = LV_BORDER_FULL;
-    badge_style_address->body.border.width                 = 2;
-    badge_style_address->body.border.opa                   = LV_OPA_COVER;
-    badge_style_address                                    = &dc_power_regulation_badge_style;
-    badge_text_rgb565                                      = (uint16_t)dashboard_palette_rgb565[7];
-    dc_power_regulation_badge_style.text.color.full        = badge_text_rgb565;
-    badge_style_address->text.font                         = B6NEO_MENU_FONT;
+    lv_style_copy(badge_style, &lv_style_plain_color);
+    badge_style->body.main_color                           = LV_COLOR_FROM16(0x0500u);
+    badge_style->body.grad_color                           = badge_style->body.main_color;
+    badge_style->body.opa                                  = LV_OPA_COVER;
+    badge_style->body.radius                               = 4;
+    badge_style->body.padding.top                          = 3;
+    badge_style->body.padding.bottom                       = 3;
+    badge_style->body.border.color                         = LV_COLOR_WHITE;
+    badge_style->body.border.part                          = LV_BORDER_FULL;
+    badge_style->body.border.width                         = 2;
+    badge_style->body.border.opa                           = LV_OPA_COVER;
+    badge_style->text.color                                = LV_COLOR_WHITE;
+    badge_style->text.font                                 = B6NEO_MENU_FONT;
     dashboard_widget                                       = lv_label_create(header, 0);
     dc_power_regulation_badge                              = dashboard_widget;
     lv_label_set_long_mode(dc_power_regulation_badge, LV_LABEL_LONG_BREAK);
     lv_obj_set_size(dc_power_regulation_badge, 30, 18);
-    badge_style_address = &dc_power_regulation_badge_style;
     if (dc_power_regulation_mode == DC_POWER_CONSTANT_CURRENT)
     {
-        dc_power_regulation_badge_style.body.main_color.full = (short)dashboard_palette_rgb565[8];
-        badge_style_address->body.grad_color.full            = badge_style_address->body.main_color.full;
+        dc_power_regulation_badge_style.body.main_color = LV_COLOR_FROM16(0xFBE0u);
+        badge_style->body.grad_color                    = badge_style->body.main_color;
         lv_obj_refresh_style(dc_power_regulation_badge);
         lv_label_set_text(dc_power_regulation_badge, "CC");
     }
     else
     {
-        dc_power_regulation_badge_style.body.main_color.full = (short)dashboard_palette_rgb565[9];
-        badge_style_address->body.grad_color.full            = badge_style_address->body.main_color.full;
+        dc_power_regulation_badge_style.body.main_color = LV_COLOR_FROM16(0x0500u);
+        badge_style->body.grad_color                    = badge_style->body.main_color;
         lv_obj_refresh_style(dc_power_regulation_badge);
         lv_label_set_text(dc_power_regulation_badge, "CV");
     }
-    lv_obj_set_style(dc_power_regulation_badge, &dc_power_regulation_badge_style);
+    lv_obj_set_style(dc_power_regulation_badge, badge_style);
     lv_obj_align(dc_power_regulation_badge, header, LV_ALIGN_IN_RIGHT_MID, -5, 0);
     lv_label_set_body_draw(dc_power_regulation_badge, 1);
     lv_label_set_align(dc_power_regulation_badge, LV_LABEL_ALIGN_CENTER);
@@ -3103,7 +3037,7 @@ static void build_main_charger_screen(lv_obj_t* screen)
     lv_obj_set_style(dashboard_widget, &dashboard_title_style);
     lv_obj_set_size(dashboard_widget, 160, 99);
     lv_obj_align(dashboard_widget, screen, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
-    build_main_battery_icon(dashboard_widget, dashboard_palette_rgb565[10]);
+    build_main_battery_icon(dashboard_widget, LV_COLOR_FROM16(0x3BCCu));
     label                 = lv_label_create(header, 0);
     dashboard_title_label = label;
     lv_obj_set_style(dashboard_title_label, &dashboard_units_style);
@@ -3121,7 +3055,7 @@ static void build_main_charger_screen(lv_obj_t* screen)
     update_charging_screen(dashboard_widget);
     if (get_dashboard_output_direction() == CHARGER_OUTPUT_DISCHARGE)
     {
-        set_dashboard_battery_gauge_colors(dashboard_palette_rgb565[0xb]);
+        set_dashboard_battery_gauge_colors(LV_COLOR_FROM16(0xF800u));
     }
     refresh_main_charger_readouts();
     lv_task_t* dashboard_refresh_task = lv_task_create(main_charger_screen_refresh_task, 250, LV_TASK_PRIO_MID, NULL);
@@ -3140,12 +3074,12 @@ static void build_main_charger_screen(lv_obj_t* screen)
 
 static void build_calibrate_screen(lv_obj_t* screen)
 {
-    const uint16_t panel_color_rgb565 = 0x1187;
+    const lv_color_t panel_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
     /* These templates and font descriptors still use the stock theme assets. */
 
     lv_style_copy(&calibration_display.panel_style, &lv_style_plain_color);
-    calibration_display.panel_style.body.main_color.full = panel_color_rgb565;
-    calibration_display.panel_style.body.grad_color.full = panel_color_rgb565;
+    calibration_display.panel_style.body.main_color = panel_color;
+    calibration_display.panel_style.body.grad_color = panel_color;
     lv_style_copy(&calibration_display.title_style, &lv_style_plain_color);
     calibration_display.title_style.text.font  = B6NEO_MENU_FONT;
     calibration_display.title_style.text.color = LV_COLOR_WHITE;
@@ -3195,7 +3129,7 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
     background->body.grad_color        = background->body.main_color;
     background->body.radius            = 10;
     background->body.border.width      = 0;
-    background->body.border.color.full = 0x94B2;
+    background->body.border.color      = LV_COLOR_FROM16(0x94B2);
     background->body.shadow.color      = background->body.border.color;
     background->body.shadow.width      = 6;
     background->body.padding.top       = 5;
@@ -3218,7 +3152,7 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
     lv_style_copy(pressed, released);
     pressed->body.opa             = LV_OPA_COVER;
     pressed->body.border.part     = LV_BORDER_FULL;
-    pressed->body.main_color.full = 0x9492;
+    pressed->body.main_color      = LV_COLOR_FROM16(0x9492);
     pressed->body.grad_color      = pressed->body.main_color;
     pressed->text.font            = B6NEO_MENU_FONT;
 
@@ -3261,7 +3195,7 @@ static void build_yes_no_prompt_buttons(lv_obj_t* parent, yes_no_prompt_t* promp
     lv_style_copy(&prompt->selected, &lv_style_plain_color);
     prompt->selected.body.opa               = LV_OPA_TRANSP;
     prompt->selected.body.radius            = 5;
-    prompt->selected.body.border.color.full = 0xCE59;
+    prompt->selected.body.border.color      = LV_COLOR_FROM16(0xCE59);
     prompt->selected.body.border.part       = LV_BORDER_FULL;
     prompt->selected.body.border.width      = 2;
     prompt->selected.body.border.opa        = LV_OPA_COVER;
@@ -3293,74 +3227,33 @@ static void build_yes_no_prompt_buttons(lv_obj_t* parent, yes_no_prompt_t* promp
 lv_obj_t* build_dc_power_battery_warning_dialog(lv_obj_t* parent)
 
 {
-    lv_style_t* active_style;
     lv_obj_t*   warning_panel;
     lv_obj_t*   title_label;
     lv_obj_t*   warning_body_label;
     lv_obj_t*   ok_button;
     lv_obj_t*   ok_text_label;
-    uint16_t    ok_text_rgb565;
-    uint16_t    button_rgb565;
-    uint16_t    body_rgb565;
-    uint16_t    title_rgb565;
-    uint16_t    border_rgb565;
-    uint16_t    background_rgb565;
-
-    lv_style_copy(&cutoff_warning_styles.panel, &lv_style_plain_color);
-    active_style                                       = &cutoff_warning_styles.panel;
-    background_rgb565                                  = (uint16_t)dc_warning_palette_rgb565[0];
-    cutoff_warning_styles.panel.body.main_color.full   = background_rgb565;
-    active_style->body.grad_color.full                 = active_style->body.main_color.full;
-    active_style->body.radius                          = 0;
-    active_style->body.border.width                    = 2;
-    active_style                                       = &cutoff_warning_styles.panel;
-    border_rgb565                                      = (uint16_t)dc_warning_palette_rgb565[1];
-    cutoff_warning_styles.panel.body.border.color.full = border_rgb565;
-    active_style->body.shadow.color.full               = active_style->body.border.color.full;
-    active_style->body.shadow.width                    = 6;
-    active_style->body.padding.top                     = 10;
-    active_style->body.padding.bottom                  = 15;
-    active_style->body.padding.inner                   = 10;
-    lv_style_copy(&cutoff_warning_styles.title, &lv_style_transp);
-    cutoff_warning_styles.title.text.font       = B6NEO_MENU_FONT;
-    title_rgb565                                = (uint16_t)dc_warning_palette_rgb565[2];
-    cutoff_warning_styles.title.text.color.full = title_rgb565;
-    lv_style_copy(&cutoff_warning_styles.body, &lv_style_transp);
-    cutoff_warning_styles.body.text.font       = B6NEO_MENU_FONT;
-    body_rgb565                                = (uint16_t)dc_warning_palette_rgb565[3];
-    cutoff_warning_styles.body.text.color.full = body_rgb565;
     warning_panel                              = lv_obj_create(parent, 0);
     lv_obj_set_size(warning_panel, 154, 100);
-    lv_obj_set_style(warning_panel, &cutoff_warning_styles.panel);
+    lv_obj_set_style(warning_panel, &cutoff_warning_panel_style);
     lv_obj_align(warning_panel, parent, LV_ALIGN_CENTER, 0, 0);
     title_label = lv_label_create(warning_panel, 0);
     lv_label_set_text_fmt(title_label, "%s", dc_warning_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
-    lv_obj_set_style(title_label, &cutoff_warning_styles.title);
+    lv_obj_set_style(title_label, &cutoff_warning_title_style);
     lv_obj_align(title_label, warning_panel, LV_ALIGN_IN_TOP_MID, 0, 4);
     warning_body_label = lv_label_create(warning_panel, 0);
     lv_label_set_long_mode(warning_body_label, LV_LABEL_LONG_BREAK);
     lv_obj_set_size(warning_body_label, 146, 0);
     lv_label_set_align(warning_body_label, LV_LABEL_ALIGN_LEFT);
-    lv_obj_set_style(warning_body_label, &cutoff_warning_styles.body);
+    lv_obj_set_style(warning_body_label, &dc_power_battery_warning_body_style);
     /* English body: "DO NOT use DC mode to charge the battery!" */
     lv_label_set_text_fmt(warning_body_label, dc_warning_message[STOCK_SECONDARY_SETTINGS.fields.language_index]);
     lv_obj_align(warning_body_label, warning_panel, LV_ALIGN_IN_TOP_LEFT, 4, 22);
-    lv_style_copy(&cutoff_warning_styles.ok_button, &lv_style_plain_color);
-    active_style                                         = &cutoff_warning_styles.ok_button;
-    button_rgb565                                        = (uint16_t)dc_warning_palette_rgb565[4];
-    cutoff_warning_styles.ok_button.body.main_color.full = button_rgb565;
-    active_style->body.grad_color.full                   = active_style->body.main_color.full;
-    active_style->body.radius                            = 2;
-    lv_style_copy(&cutoff_warning_styles.ok_label, &lv_style_plain_color);
-    cutoff_warning_styles.ok_label.text.font       = B6NEO_MENU_FONT;
-    ok_text_rgb565                                 = (uint16_t)dc_warning_palette_rgb565[5];
-    cutoff_warning_styles.ok_label.text.color.full = ok_text_rgb565;
     ok_button                                      = lv_btn_create(warning_panel, 0);
     lv_obj_set_size(ok_button, 60, 16);
-    lv_obj_set_style(ok_button, &cutoff_warning_styles.ok_button);
+    lv_obj_set_style(ok_button, &cutoff_warning_ok_button_style);
     ok_text_label = lv_label_create(ok_button, 0);
     lv_label_set_text(ok_text_label, "OK");
-    lv_obj_set_style(ok_text_label, &cutoff_warning_styles.ok_label);
+    lv_obj_set_style(ok_text_label, &cutoff_warning_ok_label_style);
     lv_obj_align(ok_button, warning_panel, LV_ALIGN_IN_BOTTOM_MID, 0, -4);
     usb_cli_report_memory("dialog/dc-power-battery-warning");
     return warning_panel;
@@ -3451,28 +3344,12 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
     lv_obj_t* supervision_warning_label;
     lv_obj_t* lipo_notice_label;
     lv_obj_t* notice_divider;
-    uint16_t  title_rgb565;
-    uint16_t  icon_rgb565;
-    uint16_t  panel_gradient_rgb565;
-    uint16_t  panel_main_rgb565;
-    uint16_t  frame_gradient_rgb565;
-    uint16_t  frame_main_rgb565;
 
     overlay = lv_obj_create(parent, 0);
-    lv_style_copy(&startup_warning_panel_style, &lv_style_plain_color);
-    frame_main_rgb565                                = (uint16_t)startup_warning_palette_rgb565[0];
-    startup_warning_panel_style.body.main_color.full = frame_main_rgb565;
-    frame_gradient_rgb565                            = (uint16_t)startup_warning_palette_rgb565[1];
-    startup_warning_panel_style.body.grad_color.full = frame_gradient_rgb565;
     lv_obj_set_size(overlay, 160, 128);
     lv_obj_set_style(overlay, &startup_warning_panel_style);
     lv_obj_align(overlay, parent, LV_ALIGN_IN_TOP_LEFT, 0, 0);
     notice_panel = lv_obj_create(overlay, 0);
-    lv_style_copy(&startup_warning_shadow_style, &startup_warning_panel_style);
-    panel_main_rgb565                                 = (uint16_t)startup_warning_palette_rgb565[2];
-    startup_warning_shadow_style.body.main_color.full = panel_main_rgb565;
-    panel_gradient_rgb565                             = (uint16_t)startup_warning_palette_rgb565[3];
-    startup_warning_shadow_style.body.grad_color.full = panel_gradient_rgb565;
     lv_obj_set_size(notice_panel, 160, 58);
     lv_obj_set_style(notice_panel, &startup_warning_shadow_style);
     lv_obj_align(notice_panel, overlay, LV_ALIGN_IN_TOP_LEFT, 0, 70);
@@ -3481,41 +3358,21 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
     supervision_warning_label = lv_label_create(overlay, 0);
     lipo_notice_label         = lv_label_create(notice_panel, 0);
     notice_divider            = lv_obj_create(notice_panel, 0);
-    lv_style_copy(&startup_warning_icon_style, &lv_style_transp);
-    startup_warning_icon_style.text.font       = B6NEO_DISPLAY_FONT;
-    icon_rgb565                                = (uint16_t)startup_warning_palette_rgb565[4];
-    startup_warning_icon_style.text.color.full = icon_rgb565;
     lv_label_set_align(warning_icon_label, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(warning_icon_label, &startup_warning_icon_style);
     lv_label_set_text(warning_icon_label, LV_SYMBOL_WARNING);
     lv_obj_align(warning_icon_label, overlay, LV_ALIGN_IN_TOP_LEFT, 5, 15);
-    lv_style_copy(&startup_warning_title_style, &lv_style_transp);
-    startup_warning_title_style.text.font       = B6NEO_LARGE_FONT;
-    title_rgb565                                = (uint16_t)startup_warning_palette_rgb565[5];
-    startup_warning_title_style.text.color.full = title_rgb565;
     lv_obj_set_style(warning_title_label, &startup_warning_title_style);
     lv_label_set_text(warning_title_label, "WARNING!");
     lv_obj_align(warning_title_label, warning_icon_label, LV_ALIGN_OUT_RIGHT_TOP, 10, -15);
-    lv_style_copy(&startup_warning_message_style, &lv_style_transp);
-    startup_warning_message_style.text.font       = B6NEO_MENU_FONT;
-    startup_warning_message_style.text.color.full = 0;
-    startup_warning_message_style.text.line_space = -4;
     lv_label_set_long_mode(supervision_warning_label, LV_LABEL_LONG_EXPAND);
     lv_label_set_align(supervision_warning_label, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(supervision_warning_label, &startup_warning_message_style);
     lv_label_set_text(supervision_warning_label, "NEVER USE THE \nCHARGER\nUNSUPERVISED!");
     lv_obj_align(supervision_warning_label, warning_title_label, LV_ALIGN_OUT_BOTTOM_LEFT, -5, -4);
-    lv_style_copy(&startup_warning_border_style, &lv_style_plain);
-    startup_warning_border_style.body.main_color.full = 0;
-    startup_warning_border_style.body.grad_color.full = 0;
     lv_obj_set_size(notice_divider, 160, 2);
     lv_obj_set_style(notice_divider, &startup_warning_border_style);
     lv_obj_align(notice_divider, notice_panel, LV_ALIGN_IN_TOP_LEFT, 0, 0);
-    lv_style_copy(&startup_warning_hint_style, &lv_style_transp);
-    startup_warning_hint_style.text.font         = B6NEO_SMALL_FONT;
-    startup_warning_hint_style.text.color.full   = 0;
-    startup_warning_hint_style.text.letter_space = 0;
-    startup_warning_hint_style.text.line_space   = -3;
     lv_label_set_long_mode(lipo_notice_label, LV_LABEL_LONG_BREAK);
     lv_obj_set_size(lipo_notice_label, 150, 0);
     lv_label_set_align(lipo_notice_label, LV_LABEL_ALIGN_LEFT);
@@ -4090,10 +3947,6 @@ static void build_dc_input_source_menu(lv_obj_t* menu_panel)
                      0);
         lv_obj_set_auto_realign(dc_input_widgets.cutoff_voltage_label, 1);
     }
-    lv_style_copy(&dc_input_unavailable_profile_style, &lv_style_plain_color);
-    dc_input_unavailable_profile_style.body.main_color = dc_input_profile_popup_style.body.main_color;
-    dc_input_unavailable_profile_style.body.grad_color = dc_input_profile_popup_style.body.grad_color;
-    dc_input_unavailable_profile_style.text.color.full = 0x528Au;
     lv_list_set_anim_time(dc_input_widgets.list, 0);
     lv_obj_set_event_cb(dc_input_widgets.list, dc_input_source_menu_event_cb);
     for (row_index = DC_INPUT_ROW_PROFILE; row_index < DC_INPUT_ROW_COUNT; ++row_index)
@@ -4115,14 +3968,11 @@ static void build_battery_meter_screen(lv_obj_t* screen)
 {
     /* Low halfwords of the five RGB565 palette words at stock 0x080585C8. */
     lv_style_copy(&battery_meter_panel_style, &lv_style_plain_color);
-    battery_meter_panel_style.body.main_color.full = 0x1187;
-    battery_meter_panel_style.body.grad_color.full = 0x1187;
-    lv_style_copy(&battery_meter_alternate_panel_style, &lv_style_plain_color);
-    battery_meter_alternate_panel_style.body.main_color.full = 0x1B33;
-    battery_meter_alternate_panel_style.body.grad_color.full = 0x1B33;
+    battery_meter_panel_style.body.main_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
+    battery_meter_panel_style.body.grad_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
     lv_style_copy(&battery_meter_title_style, &lv_style_plain);
     battery_meter_title_style.text.font       = B6NEO_MENU_FONT;
-    battery_meter_title_style.text.color.full = 0xFFFF;
+    battery_meter_title_style.text.color      = LV_COLOR_FROM16(0xFFFF);
 
     battery_meter_widgets.header = lv_obj_create(screen, NULL);
     lv_obj_set_style(battery_meter_widgets.header, &battery_meter_panel_style);
@@ -4190,29 +4040,29 @@ void refresh_charge_setting_menu_highlight(void)
 {
     lv_obj_t* charge_list  = charge_setting_widgets.list;
     lv_obj_t* selected_row = lv_list_get_btn_selected(charge_list);
-    uint16_t  highlight_color;
+    lv_color_t highlight_color;
 
     if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE)
     {
-        highlight_color = 0x3BCCu;
+        highlight_color = LV_COLOR_FROM16(0x3BCCu);
         if (charge_setting_rows[CHARGE_SETTING_ROW_START] == selected_row)
         {
-            highlight_color = 0x0400u;
+            highlight_color = LV_COLOR_FROM16(0x0400u);
         }
     }
     else
     {
-        highlight_color = 0xC618u;
+        highlight_color = LV_COLOR_FROM16(0xC618u);
         if (charge_setting_rows[CHARGE_SETTING_ROW_CHARGE_CURRENT] == selected_row ||
             charge_setting_rows[CHARGE_SETTING_ROW_DISCHARGE_CURRENT] == selected_row ||
             charge_setting_rows[CHARGE_SETTING_ROW_BACK] == selected_row)
         {
-            highlight_color = 0x3BCCu;
+            highlight_color = LV_COLOR_FROM16(0x3BCCu);
         }
     }
 
     lv_style_t* pressed_style           = &shared_menu_list_styles.pressed_row;
-    pressed_style->body.main_color.full = highlight_color;
+    pressed_style->body.main_color      = highlight_color;
     pressed_style->body.grad_color      = pressed_style->body.main_color;
     lv_list_set_style(charge_list, LV_LIST_STYLE_BTN_PR, pressed_style);
 }
@@ -4225,7 +4075,7 @@ void refresh_preference_menu_highlight(void)
     if (charger_runtime_state.output_mode != CHARGER_OUTPUT_IDLE)
     {
         lv_style_t* pressed_style           = &shared_menu_list_styles.pressed_row;
-        pressed_style->body.main_color.full = 0x1B33u;
+        pressed_style->body.main_color      = LV_COLOR_FROM16(0x1B33u);
         pressed_style->body.grad_color      = pressed_style->body.main_color;
         lv_list_set_style(preference_list, LV_LIST_STYLE_BTN_PR, pressed_style);
     }
@@ -4239,36 +4089,14 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
     const uint8_t                language = STOCK_SECONDARY_SETTINGS.fields.language_index;
     const cutoff_warning_text_t* text     = &cutoff_warning_text_by_language[language < language_count ? language : 0];
 
-    /* Palette from stock ROM 0x0805853C. */
-    const lv_color_t panel_color = {.full = 0x3BCC};
-    lv_style_t*      panel_style = &cutoff_warning_styles.panel;
-    lv_style_copy(panel_style, &lv_style_plain_color);
-    panel_style->body.main_color     = panel_color;
-    panel_style->body.grad_color     = panel_color;
-    panel_style->body.radius         = 0;
-    panel_style->body.border.color   = LV_COLOR_WHITE;
-    panel_style->body.border.width   = 2;
-    panel_style->body.shadow.color   = panel_style->body.border.color;
-    panel_style->body.shadow.width   = 6;
-    panel_style->body.padding.top    = 10;
-    panel_style->body.padding.bottom = 15;
-    panel_style->body.padding.inner  = 10;
-
-    lv_style_copy(&cutoff_warning_styles.title, &lv_style_transp);
-    cutoff_warning_styles.title.text.font  = B6NEO_MENU_FONT;
-    cutoff_warning_styles.title.text.color = LV_COLOR_RED;
-    lv_style_copy(&cutoff_warning_styles.body, &lv_style_transp);
-    cutoff_warning_styles.body.text.font  = B6NEO_SMALL_FONT;
-    cutoff_warning_styles.body.text.color = LV_COLOR_WHITE;
-
     lv_obj_t* dialog = lv_obj_create(parent, NULL);
     lv_obj_set_size(dialog, 154, 100);
-    lv_obj_set_style(dialog, panel_style);
+    lv_obj_set_style(dialog, &cutoff_warning_panel_style);
     lv_obj_align(dialog, parent, LV_ALIGN_CENTER, 0, 0);
 
     lv_obj_t* warning_title = lv_label_create(dialog, NULL);
     lv_label_set_text(warning_title, text->title);
-    lv_obj_set_style(warning_title, &cutoff_warning_styles.title);
+    lv_obj_set_style(warning_title, &cutoff_warning_title_style);
     lv_obj_align(warning_title, dialog, LV_ALIGN_IN_TOP_MID, 0, 4);
 
     char cutoff_text[24];
@@ -4287,39 +4115,30 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
     lv_obj_t* cutoff_threshold = lv_label_create(dialog, NULL);
     lv_obj_set_size(cutoff_threshold, 146, 0);
     lv_label_set_align(cutoff_threshold, LV_LABEL_ALIGN_LEFT);
-    lv_obj_set_style(cutoff_threshold, &cutoff_warning_styles.body);
+    lv_obj_set_style(cutoff_threshold, &cutoff_warning_body_style);
     lv_label_set_text_fmt(cutoff_threshold, text->threshold_format, cutoff_text);
     lv_obj_align(cutoff_threshold, dialog, LV_ALIGN_IN_TOP_LEFT, 4, 22);
 
     lv_obj_t* hazard_label = lv_label_create(dialog, NULL);
     lv_obj_set_size(hazard_label, 146, 0);
     lv_label_set_align(hazard_label, LV_LABEL_ALIGN_LEFT);
-    lv_obj_set_style(hazard_label, &cutoff_warning_styles.body);
+    lv_obj_set_style(hazard_label, &cutoff_warning_body_style);
     lv_label_set_text(hazard_label, text->hazard);
     lv_obj_align(hazard_label, cutoff_threshold, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 0);
 
     lv_obj_t* continue_prompt = lv_label_create(dialog, NULL);
     lv_obj_set_size(continue_prompt, 146, 0);
     lv_label_set_align(continue_prompt, LV_LABEL_ALIGN_LEFT);
-    lv_obj_set_style(continue_prompt, &cutoff_warning_styles.body);
+    lv_obj_set_style(continue_prompt, &cutoff_warning_body_style);
     lv_label_set_text(continue_prompt, text->continue_prompt);
     lv_obj_align(continue_prompt, hazard_label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 0);
 
-    lv_style_copy(&cutoff_warning_styles.ok_button, &lv_style_plain_color);
-    cutoff_warning_styles.ok_button.body.main_color = LV_COLOR_WHITE;
-    cutoff_warning_styles.ok_button.body.grad_color = LV_COLOR_WHITE;
-    cutoff_warning_styles.ok_button.body.radius     = 2;
-
-    lv_style_copy(&cutoff_warning_styles.ok_label, &lv_style_plain_color);
-    cutoff_warning_styles.ok_label.text.font  = B6NEO_MENU_FONT;
-    cutoff_warning_styles.ok_label.text.color = panel_color;
-
     lv_obj_t* ok_button = lv_btn_create(dialog, NULL);
     lv_obj_set_size(ok_button, 60, 16);
-    lv_obj_set_style(ok_button, &cutoff_warning_styles.ok_button);
+    lv_obj_set_style(ok_button, &cutoff_warning_ok_button_style);
     lv_obj_t* ok_label = lv_label_create(ok_button, NULL);
     lv_label_set_text(ok_label, "OK");
-    lv_obj_set_style(ok_label, &cutoff_warning_styles.ok_label);
+    lv_obj_set_style(ok_label, &cutoff_warning_ok_label_style);
     lv_obj_align(ok_button, dialog, LV_ALIGN_IN_BOTTOM_MID, 0, -4);
     usb_cli_report_memory("dialog/cutoff-voltage-warning");
     return dialog;
@@ -4329,7 +4148,8 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
 void refresh_voltage_calibration_selection_styles(void)
 {
     const uint8_t  selected_row    = voltage_calibration_editor.selected_item;
-    const uint16_t selected_rgb565 = voltage_calibration_editor.editing_value ? 0x001Fu : 0xFFE0u;
+    const lv_color_t selected_color =
+        voltage_calibration_editor.editing_value ? LV_COLOR_FROM16(0x001Fu) : LV_COLOR_FROM16(0xFFE0u);
     lv_style_t*    style;
     lv_style_t*    previous_style;
     lv_obj_t*      label;
@@ -4395,9 +4215,9 @@ void refresh_voltage_calibration_selection_styles(void)
         return;
     }
 
-    style->text.color.full = selected_rgb565;
+    style->text.color = selected_color;
     lv_obj_refresh_style(label);
-    previous_style->text.color.full = 0xFFFFu;
+    previous_style->text.color = LV_COLOR_FROM16(0xFFFFu);
     lv_obj_refresh_style(previous_label);
 }
 
@@ -4720,8 +4540,8 @@ void refresh_system_settings_menu_highlight(void)
     }
 
     lv_style_t* pressed_style = &shared_menu_list_styles.pressed_row;
-    pressed_style->body.main_color.full =
-        unavailable ? system_setting_palette.unavailable_row_rgb565 : system_setting_palette.available_row_rgb565;
+    pressed_style->body.main_color =
+        unavailable ? system_setting_palette.unavailable_row_color : system_setting_palette.available_row_color;
     pressed_style->body.grad_color = pressed_style->body.main_color;
     lv_list_set_style(list, LV_LIST_STYLE_BTN_PR, pressed_style);
     for (unsigned row_index = SYSTEM_SETTING_ROW_DC_INPUT_SOURCE; row_index < SYSTEM_SETTING_ROW_BACK; ++row_index)
@@ -4731,46 +4551,18 @@ void refresh_system_settings_menu_highlight(void)
 }
 
 /* 0x08025744 - Build the localized Stop? confirmation dialog. */
-void update_stop_confirm_dialog(lv_obj_t* parent, uint16_t accent_rgb565)
+void update_stop_confirm_dialog(lv_obj_t* parent)
 {
     const uint8_t                     language = STOCK_SECONDARY_SETTINGS.fields.language_index;
     stop_confirmation_dialog_t* const dialog   = &stop_confirmation_dialog;
 
-    lv_style_copy(&dialog->panel_style, &lv_style_plain_color);
-    dialog->panel_style.body.main_color.full   = accent_rgb565;
-    dialog->panel_style.body.grad_color.full   = accent_rgb565;
-    dialog->panel_style.body.opa               = LV_OPA_COVER;
-    dialog->panel_style.body.radius            = 0;
-    dialog->panel_style.body.border.color.full = 0xFFFFu;
-    dialog->panel_style.body.border.part       = LV_BORDER_FULL;
-    dialog->panel_style.body.border.width      = 2;
-    dialog->panel_style.body.border.opa        = LV_OPA_COVER;
-
-    lv_style_copy(&dialog->question_style, &lv_style_transp);
-    dialog->question_style.body.main_color.full = 0x8410u;
-    dialog->question_style.body.grad_color      = main_fault_icon_style.body.main_color;
-    dialog->question_style.text.font            = B6NEO_MENU_FONT;
-    dialog->question_style.text.color.full      = 0xFFFFu;
-
-    lv_style_copy(&dialog->ok_style, &lv_style_plain_color);
-    dialog->ok_style.body.main_color.full = 0xFFFFu;
-    dialog->ok_style.body.grad_color.full = 0xFFFFu;
-    dialog->ok_style.body.opa             = LV_OPA_COVER;
-    dialog->ok_style.body.radius          = 5;
-    dialog->ok_style.text.font            = B6NEO_LARGE_FONT;
-    dialog->ok_style.text.color.full      = accent_rgb565;
-
-    lv_style_copy(&dialog->key_icon_style, &lv_style_plain);
-    dialog->key_icon_style.text.font       = B6NEO_LARGE_FONT;
-    dialog->key_icon_style.text.color.full = 0xFFFFu;
-
     lv_obj_t* root         = lv_obj_create(parent, NULL);
     dialog->question_label = lv_label_create(root, NULL);
     lv_obj_set_size(root, 140, 99);
-    lv_obj_set_style(root, &dialog->panel_style);
+    lv_obj_set_style(root, &stop_confirmation_panel_style);
     lv_obj_align(root, parent, LV_ALIGN_CENTER, 0, 0);
     lv_label_set_align(dialog->question_label, LV_LABEL_ALIGN_LEFT);
-    lv_obj_set_style(dialog->question_label, &dialog->question_style);
+    lv_obj_set_style(dialog->question_label, &stop_confirmation_question_style);
     lv_label_set_text(dialog->question_label, stop_question_by_language[language]);
     lv_obj_align(dialog->question_label, root, LV_ALIGN_IN_TOP_MID, 0, 5);
 
@@ -4778,13 +4570,13 @@ void update_stop_confirm_dialog(lv_obj_t* parent, uint16_t accent_rgb565)
     lv_label_set_long_mode(dialog->ok_label, LV_LABEL_LONG_DOT);
     lv_obj_set_size(dialog->ok_label, 60, 24);
     lv_label_set_align(dialog->ok_label, LV_LABEL_ALIGN_CENTER);
-    lv_obj_set_style(dialog->ok_label, &dialog->ok_style);
+    lv_obj_set_style(dialog->ok_label, &stop_confirmation_ok_style);
     lv_label_set_text(dialog->ok_label, "OK");
     lv_label_set_body_draw(dialog->ok_label, true);
     lv_obj_align(dialog->ok_label, dialog->question_label, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
 
     dialog->key_icon_label = lv_label_create(root, NULL);
-    lv_obj_set_style(dialog->key_icon_label, &dialog->key_icon_style);
+    lv_obj_set_style(dialog->key_icon_label, &stop_confirmation_key_icon_style);
     lv_label_set_text(dialog->key_icon_label, LV_SYMBOL_OK);
     lv_obj_align(dialog->key_icon_label, root, LV_ALIGN_IN_BOTTOM_MID, 0, -5);
     dialog->press_label = lv_label_create(root, dialog->question_label);
@@ -5056,11 +4848,11 @@ static void refresh_dashboard_battery_gauge(uint8_t charge_percent, charger_outp
     {
         if (output_mode == CHARGER_OUTPUT_CHARGE)
         {
-            set_dashboard_battery_gauge_colors(0xFFFFu);
+            set_dashboard_battery_gauge_colors(LV_COLOR_FROM16(0xFFFFu));
         }
         else if (output_mode == CHARGER_OUTPUT_DISCHARGE)
         {
-            set_dashboard_battery_gauge_colors(0xF800u);
+            set_dashboard_battery_gauge_colors(LV_COLOR_FROM16(0xF800u));
         }
     }
     if (charge_percent == 0)
@@ -5294,7 +5086,7 @@ void update_condition_preset_label_color(void)
     const bool                            warn = charge_condition_warning_required(task->chemistry, task->task_mode);
 
     /* Stock RGB565 values at 0x080584D8: warning red, normal white. */
-    condition_value_label_style.text.color.full = warn ? 0xF800u : 0xFFFFu;
+    condition_value_label_style.text.color = warn ? LV_COLOR_FROM16(0xF800u) : LV_COLOR_FROM16(0xFFFFu);
 }
 
 /* 0x08012B04 - Refresh the alternate Cell Monitor layout with measured cell values or the input supply readout. */
@@ -5769,7 +5561,9 @@ static void refresh_dc_power_dashboard(void)
     const int32_t  display_power_uw = (int32_t)((uint32_t)display_voltage_mv * display_current_ma);
     const uint16_t display_power_w  = (uint16_t)(display_power_uw / 1000000);
 
-    dc_power_regulation_badge_style.body.main_color.full = constant_voltage ? 0x280500u : 0xFBE0u;
+    /* The stock CV word stores its RGB565 color in the low halfword. */
+    dc_power_regulation_badge_style.body.main_color =
+        constant_voltage ? LV_COLOR_FROM16(0x280500u) : LV_COLOR_FROM16(0xFBE0u);
     dc_power_regulation_badge_style.body.grad_color      = dc_power_regulation_badge_style.body.main_color;
     lv_obj_refresh_style(dc_power_regulation_badge);
     lv_label_set_text(dc_power_regulation_badge, constant_voltage ? "CV" : "CC");
@@ -6009,7 +5803,7 @@ void refresh_dc_input_source_menu_highlight(void)
                                        selected_row_index == 1;
 
     lv_style_t* pressed_style           = &shared_menu_list_styles.pressed_row;
-    pressed_style->body.main_color.full = (uint16_t)dc_input_highlight_rgb565[highlight_input_cutoff ? 0 : 1];
+    pressed_style->body.main_color      = dc_input_highlight_rgb565[highlight_input_cutoff ? 0 : 1];
     pressed_style->body.grad_color      = pressed_style->body.main_color;
     lv_list_set_style(input_source_list, LV_LIST_STYLE_BTN_PR, pressed_style);
 }
@@ -6337,9 +6131,6 @@ void open_dc_input_source_setting_popup(dc_input_row_t popup_index)
     init_dc_input_source_popup_list_styles(&dc_input_source_popup_list_styles, B6NEO_MENU_FONT);
     if (popup_index == DC_INPUT_ROW_PROFILE)
     {
-        lv_style_copy(&dc_input_profile_popup_style, &lv_style_plain_color);
-        dc_input_profile_popup_style.body.main_color.full = 0;
-        dc_input_profile_popup_style.body.grad_color      = dc_input_profile_popup_style.body.main_color;
         popup_widget                                      = lv_obj_create(dc_input_source_screen_root, 0);
         dc_input_widgets.profile_popup                    = popup_widget;
         lv_obj_set_style(dc_input_widgets.profile_popup, &dc_input_profile_popup_style);
@@ -6689,18 +6480,18 @@ static void set_cell_voltage_label(lv_obj_t* label, unsigned int cell_index, uin
     lv_label_set_text_fmt(label, "%s %d.%02d", cell_number_text[cell_index], millivolts / 1000, millivolts % 1000 / 10);
 }
 
-static void set_dashboard_battery_gauge_colors(uint16_t rgb565)
+static void set_dashboard_battery_gauge_colors(lv_color_t color)
 {
     battery_gauge_t* gauge                     = &battery_gauge;
-    gauge->terminal_style.body.main_color.full = rgb565;
-    gauge->terminal_style.body.grad_color.full = rgb565;
+    gauge->terminal_style.body.main_color      = color;
+    gauge->terminal_style.body.grad_color      = color;
     lv_obj_set_style(gauge->terminal, &gauge->terminal_style);
-    gauge->outline_style.line.color.full = rgb565;
+    gauge->outline_style.line.color = color;
     lv_obj_set_style(gauge->outline, &gauge->outline_style);
     for (unsigned bar = 0; bar < 4; ++bar)
     {
-        gauge->bars[bar].style.body.main_color.full = rgb565;
-        gauge->bars[bar].style.body.grad_color.full = rgb565;
+        gauge->bars[bar].style.body.main_color = color;
+        gauge->bars[bar].style.body.grad_color = color;
         lv_obj_set_style(gauge->bars[bar].widget, &gauge->bars[bar].style);
     }
 }

@@ -1,3 +1,3 @@
 #include "version.h"
 
-const char firmware_version[] = "2.17";
+const char firmware_version[] = "3.00";

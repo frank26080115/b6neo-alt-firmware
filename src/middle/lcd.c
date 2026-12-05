@@ -14,6 +14,7 @@
 #include "charge_mgnt.h"
 #include "init.h"
 #include "nvm_config.h"
+#include "ui_color.h"
 #include "usb_pd.h"
 
 enum
@@ -21,8 +22,9 @@ enum
     LCD_CONTROLLER_ID_83     = 0x83,
     LCD_CONTROLLER_ID_98     = 0x98,
     LCD_BACKLIGHT_PWM_PERIOD = 199,
-    LCD_BOOT_FILL_RGB565     = 0x7D7C,
 };
+
+static const lv_color_t lcd_boot_fill_color = LV_COLOR_FROM16(0x7D7C);
 
 lcd_backlight_state_t lcd_backlight_state; /* Stock 0x20000190. */
 static uint8_t        lcd_controller_id;   /* Stock 0x20000191. */
@@ -37,11 +39,12 @@ static uint8_t lcd_read_controller_id(void);
 static void    lcd_set_bus_input(void);
 static void    lcd_set_bus_output(void);
 static void    lcd_read_data8(uint8_t* out_byte);
+static void    lcd_write_1pixel(lv_color_t value);
 static void    lcd_write_data16(uint16_t value);
 static void    lcd_write_data8(uint8_t value);
 static void    lcd_write_command(uint8_t command);
-static void    lcd_write_rect_pixels(int x_start, int y_start, int x_end, int y_end, const uint16_t* pixel_buffer);
-static void    lcd_write_pixel_buffer(const uint16_t* pixel_buffer, uint16_t pixel_count);
+static void    lcd_write_rect_pixels(int x_start, int y_start, int x_end, int y_end, const lv_color_t* pixel_buffer);
+static void    lcd_write_pixel_buffer(const lv_color_t* pixel_buffer, uint16_t pixel_count);
 
 /* Stock v2.17 routines retained for porting review. */
 
@@ -68,25 +71,24 @@ void lcd_reset_and_init(void)
 
 void lcd_lvgl_flush(lv_disp_drv_t* display_driver, const lv_area_t* area, lv_color_t* pixels)
 {
-    _Static_assert(sizeof(lv_color_t) == sizeof(uint16_t), "LCD requires LVGL RGB565");
-    lcd_write_rect_pixels(area->x1, area->y1, area->x2, area->y2, (const uint16_t*)pixels);
+    lcd_write_rect_pixels(area->x1, area->y1, area->x2, area->y2, pixels);
     lv_disp_flush_ready(display_driver);
 }
 
 static void lcd_fill_rect_color(
-    uint16_t x_start, uint16_t y_start, uint16_t x_end_exclusive, uint16_t y_end_exclusive, uint16_t rgb565)
+    uint16_t x_start, uint16_t y_start, uint16_t x_end_exclusive, uint16_t y_end_exclusive, lv_color_t color)
 {
     lcd_set_write_window(x_start, y_start, x_end_exclusive - 1, y_end_exclusive - 1);
     for (uint16_t y = y_start; y < y_end_exclusive; ++y)
     {
         for (uint16_t x = x_start; x < x_end_exclusive; ++x)
         {
-            lcd_write_data16(rgb565);
+            lcd_write_1pixel(color);
         }
     }
 }
 
-static void lcd_write_rect_pixels(int x_start, int y_start, int x_end, int y_end, const uint16_t* pixel_buffer)
+static void lcd_write_rect_pixels(int x_start, int y_start, int x_end, int y_end, const lv_color_t* pixel_buffer)
 
 {
     WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BRR, B6NEO_LCD_CHIP_SELECT_PIN);
@@ -251,7 +253,7 @@ static void lcd_init_panel_id_83(void)
     lcd_write_command(0x3a);
     lcd_write_data8(5);
     lcd_write_command(0x29);
-    lcd_fill_rect_color(0, 0, B6NEO_LCD_WIDTH_PIXELS, B6NEO_LCD_HEIGHT_PIXELS, LCD_BOOT_FILL_RGB565);
+    lcd_fill_rect_color(0, 0, B6NEO_LCD_WIDTH_PIXELS, B6NEO_LCD_HEIGHT_PIXELS, lcd_boot_fill_color);
     return;
 }
 
@@ -381,7 +383,7 @@ static void lcd_init_panel_id_98(void)
     lcd_write_data8(5);
     lcd_write_command(0x29);
     lcd_write_command(0x2c);
-    lcd_fill_rect_color(0, 0, B6NEO_LCD_WIDTH_PIXELS, B6NEO_LCD_HEIGHT_PIXELS, LCD_BOOT_FILL_RGB565);
+    lcd_fill_rect_color(0, 0, B6NEO_LCD_WIDTH_PIXELS, B6NEO_LCD_HEIGHT_PIXELS, lcd_boot_fill_color);
     return;
 }
 
@@ -434,11 +436,11 @@ static uint8_t lcd_read_controller_id(void)
     return controller_id;
 }
 
-static void lcd_write_pixel_buffer(const uint16_t* pixel_buffer, uint16_t pixel_count)
+static void lcd_write_pixel_buffer(const lv_color_t* pixel_buffer, uint16_t pixel_count)
 {
     for (uint16_t pixel_index = 0; pixel_index < pixel_count; ++pixel_index)
     {
-        lcd_write_data16(pixel_buffer[pixel_index]);
+        lcd_write_1pixel(pixel_buffer[pixel_index]);
     }
 }
 
@@ -478,6 +480,25 @@ static void lcd_read_data8(uint8_t* out_byte)
     lcd_delay_ms(1);
     WRITE_REG(B6NEO_LCD_READ_STROBE_PORT->BSRR, B6NEO_LCD_READ_STROBE_PIN);
     WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BSRR, B6NEO_LCD_CHIP_SELECT_PIN);
+}
+
+static void lcd_write_1pixel(lv_color_t value)
+{
+#if LV_COLOR_DEPTH == 8
+    /* Expand RGB332 to the panel's RGB565 format by repeating channel bits. */
+    const uint16_t red   = LV_COLOR_GET_R(value);
+    const uint16_t green = LV_COLOR_GET_G(value);
+    const uint16_t blue  = LV_COLOR_GET_B(value);
+
+    const uint16_t red5   = (red << 2) | (red >> 1);
+    const uint16_t green6 = (green << 3) | green;
+    const uint16_t blue5  = (blue << 3) | (blue << 1) | (blue >> 1);
+    lcd_write_data16((red5 << 11) | (green6 << 5) | blue5);
+#elif LV_COLOR_DEPTH == 16 && LV_COLOR_16_SWAP
+    lcd_write_data16((uint16_t)__REV16(lv_color_to16(value)));
+#else
+    lcd_write_data16(lv_color_to16(value));
+#endif
 }
 
 static void lcd_write_data16(uint16_t value)

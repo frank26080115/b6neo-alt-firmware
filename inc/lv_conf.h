@@ -7,7 +7,10 @@
 
 #define LV_HOR_RES_MAX B6NEO_LCD_WIDTH_PIXELS
 #define LV_VER_RES_MAX B6NEO_LCD_HEIGHT_PIXELS
-#define LV_COLOR_DEPTH 16
+/* LVGL can render in RGB565 (16) or RGB332 (8). The panel always receives RGB565. */
+#ifndef LV_COLOR_DEPTH
+#define LV_COLOR_DEPTH 8
+#endif
 
 typedef int16_t lv_coord_t;
 

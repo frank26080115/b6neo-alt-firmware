@@ -3,6 +3,8 @@
  */
 
 #include "lv_utils.h"
+#include "b6neo_config.h"
+#include "ui_color.h"
 #include "ui_fonts.h"
 #include "ui_handle.h"
 
@@ -11,21 +13,24 @@
 /* The RGB565 values are the low halfwords of the stock ROM words. */
 typedef struct
 {
-    uint16_t background;
-    uint16_t text;
-    uint16_t image;
+    lv_color_t background;
+    lv_color_t text;
+    lv_color_t image;
 } list_row_palette_t;
 
 /* Stock ROM 0x080584EC. */
-static const list_row_palette_t released_menu_row      = {0x1187, 0xffff, 0xffff};
-static const list_row_palette_t pressed_menu_row       = {0x3bcc, 0xffff, 0xffff};
-static const uint16_t           menu_background        = 0x1187;
-static const uint16_t           menu_scroll_background = 0x3bcc;
+static const list_row_palette_t released_menu_row = {
+    LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565), LV_COLOR_FROM16(0xffff), LV_COLOR_FROM16(0xffff)};
+static const list_row_palette_t pressed_menu_row = {
+    LV_COLOR_FROM16(0x3bcc), LV_COLOR_FROM16(0xffff), LV_COLOR_FROM16(0xffff)};
+static const lv_color_t menu_background        = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
+static const lv_color_t menu_scroll_background = LV_COLOR_FROM16(0x3bcc);
 
 /* Stock ROM 0x080586CC, with zeros supplied by the Thumb initializer. */
-static const list_row_palette_t released_popup_row      = {0, 0xffff, 0xffff};
-static const list_row_palette_t pressed_popup_row       = {0xffff, 0, 0};
-static const uint16_t           popup_scroll_background = 0x3bcc;
+static const list_row_palette_t released_popup_row = {
+    LV_COLOR_FROM16(0), LV_COLOR_FROM16(0xffff), LV_COLOR_FROM16(0xffff)};
+static const list_row_palette_t pressed_popup_row = {LV_COLOR_FROM16(0xffff), LV_COLOR_FROM16(0), LV_COLOR_FROM16(0)};
+static const lv_color_t         popup_scroll_background = LV_COLOR_FROM16(0x3bcc);
 
 /* Four zero-initialized styles at 0x2000CCF4, stride 0x3C in stock LVGL. */
 menu_list_styles_t shared_menu_list_styles;
@@ -41,7 +46,7 @@ static void initialize_list_row_style(lv_style_t*               style,
                                       const lv_font_t*          font,
                                       const list_row_palette_t* colors,
                                       lv_coord_t                right_padding);
-static void initialize_list_area_style(lv_style_t* style, const lv_style_t* base, uint16_t color);
+static void initialize_list_area_style(lv_style_t* style, const lv_style_t* base, lv_color_t color);
 
 /* Align the Charge Setting values and captions to their visible list rows. */
 void realign_charge_setting_row_labels(void)
@@ -134,15 +139,15 @@ void init_dc_input_source_popup_list_styles(menu_list_styles_t* styles, const lv
 {
     initialize_list_row_style(&styles->released_row, &lv_style_btn_rel, menu_font, &released_popup_row, 0);
     initialize_list_row_style(&styles->pressed_row, &lv_style_btn_pr, menu_font, &pressed_popup_row, 5);
-    initialize_list_area_style(&styles->background, &lv_style_pretty_color, 0);
+    initialize_list_area_style(&styles->background, &lv_style_pretty_color, LV_COLOR_FROM16(0));
     initialize_list_area_style(&styles->scrollable, &lv_style_pretty, popup_scroll_background);
     styles->scrollable.body.padding.inner = 0;
 }
 
-void init_main_screen_fault_overlay_styles(uint16_t accent_rgb565, const lv_font_t* icon_font)
+void init_main_screen_fault_overlay_styles(lv_color_t accent_color, const lv_font_t* icon_font)
 {
     lv_style_copy(&main_fault_panel_style, &lv_style_plain_color);
-    main_fault_panel_style.body.main_color.full = accent_rgb565;
+    main_fault_panel_style.body.main_color      = accent_color;
     main_fault_panel_style.body.grad_color      = main_fault_panel_style.body.main_color;
     lv_style_copy(&main_fault_icon_style, &lv_style_transp);
     main_fault_icon_style.text.font  = icon_font;
@@ -155,7 +160,7 @@ void init_main_screen_fault_overlay_styles(uint16_t accent_rgb565, const lv_font
 void init_fault_dialog_style(lv_style_t* style)
 {
     lv_style_copy(style, &lv_style_plain_color);
-    style->body.main_color.full = 0x3BCC;
+    style->body.main_color      = LV_COLOR_FROM16(0x3BCC);
     style->body.grad_color      = style->body.main_color;
     style->body.radius          = 5;
     style->body.border.color    = LV_COLOR_WHITE;
@@ -176,11 +181,11 @@ static void initialize_list_row_style(lv_style_t*               style,
                                       lv_coord_t                right_padding)
 {
     lv_style_copy(style, base);
-    style->body.main_color.full = colors->background;
+    style->body.main_color      = colors->background;
     style->body.grad_color      = style->body.main_color;
     style->body.opa             = LV_OPA_COVER;
     style->body.radius          = 0;
-    style->text.color.full      = colors->text;
+    style->text.color           = colors->text;
     style->text.font            = font;
     style->text.line_space      = 0;
     style->body.border.part     = LV_BORDER_NONE;
@@ -188,14 +193,14 @@ static void initialize_list_row_style(lv_style_t*               style,
     style->body.padding.bottom  = 3;
     style->body.padding.left    = 5;
     style->body.padding.right   = right_padding;
-    style->image.color.full     = colors->image;
+    style->image.color          = colors->image;
 }
 
-static void initialize_list_area_style(lv_style_t* style, const lv_style_t* base, uint16_t color)
+static void initialize_list_area_style(lv_style_t* style, const lv_style_t* base, lv_color_t color)
 {
     lv_style_copy(style, base);
     style->body.radius          = 0;
-    style->body.main_color.full = color;
+    style->body.main_color      = color;
     style->body.grad_color      = style->body.main_color;
     style->body.padding.top     = 0;
     style->body.padding.bottom  = 0;

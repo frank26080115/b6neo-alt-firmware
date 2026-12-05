@@ -22,7 +22,7 @@ extern lv_style_t         output_validation_fault_box_style;
 extern lv_obj_t*          charge_setting_highlights[CHARGE_SETTING_ROW_BACK];
 extern uint8_t            charge_setting_row_visible[CHARGE_SETTING_ROW_BACK];
 
-void init_main_screen_fault_overlay_styles(uint16_t accent_rgb565, const lv_font_t* icon_font);
+void init_main_screen_fault_overlay_styles(lv_color_t accent_color, const lv_font_t* icon_font);
 void init_fault_dialog_style(lv_style_t* style);
 
 void       realign_charge_setting_row_labels(void);

@@ -22,6 +22,8 @@
 #include "platform/system_clock.h"
 #include "screens.h"
 #include "stm32f1xx_hal.h"
+#include "b6neo_config.h"
+#include "ui_color.h"
 #include "ui_handle.h"
 #include "usb_cli.h"
 #include "usb_pd.h"
@@ -141,7 +143,7 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
 /* 0x0802A0B8 - Create the main dashboard fault overlay when a new fault is latched. */
 void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
 {
-    const uint32_t fault_accent_rgb565 = 0x1187u; /* Stock 0x080586B8. */
+    const lv_color_t fault_accent = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565); /* Stock 0x080586B8. */
 
     if (HAL_GetTick() <= 2000)
     {
@@ -167,7 +169,7 @@ void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
     if (main_fault_overlay.active && !main_fault_overlay.was_active && main_fault_overlay.widget == NULL)
     {
         main_fault_overlay.widget =
-            build_main_screen_fault_overlay(parent, fault_accent_rgb565, main_fault_overlay.fault_code);
+            build_main_screen_fault_overlay(parent, fault_accent, main_fault_overlay.fault_code);
         request_repeating_buzzer_alert();
     }
     main_fault_overlay.was_active = main_fault_overlay.active;

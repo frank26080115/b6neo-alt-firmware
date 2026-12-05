@@ -666,7 +666,7 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
                     }
                     else if (task->active_mode == BATTERY_TASK_ACTIVE)
                     {
-                        update_stop_confirm_dialog(main_charger_screen_root, stop_confirmation_accent_rgb565);
+                        update_stop_confirm_dialog(main_charger_screen_root);
                     }
                     else if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED)
                     {
@@ -783,7 +783,7 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
                     }
                     else if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE)
                     {
-                        update_stop_confirm_dialog(cell_monitor_screen_root, stop_confirmation_accent_rgb565);
+                        update_stop_confirm_dialog(cell_monitor_screen_root);
                     }
                     else if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED)
                     {

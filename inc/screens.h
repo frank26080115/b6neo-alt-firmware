@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "lvgl.h"
+
 #ifndef B6NEO_ENABLE_REGULATORY
 #define B6NEO_ENABLE_REGULATORY 0
 #endif
@@ -105,9 +107,8 @@ extern struct _lv_obj_t* battery_meter_fault_dialog;
 
 extern uint8_t           startup_warning_active;
 extern struct _lv_obj_t* startup_warning_widget;
-extern const uint16_t    stop_confirmation_accent_rgb565;
 
-struct _lv_obj_t* build_main_screen_fault_overlay(struct _lv_obj_t* parent, uint32_t accent_rgb565, int fault_code);
+struct _lv_obj_t* build_main_screen_fault_overlay(struct _lv_obj_t* parent, lv_color_t accent_color, int fault_code);
 extern struct _lv_obj_t* main_charger_screen_root;
 extern struct _lv_obj_t* cell_monitor_screen_root;
 extern struct _lv_obj_t* charge_setting_screen_root;
@@ -117,7 +118,7 @@ extern struct _lv_obj_t* battery_meter_screen_root;
 struct _lv_obj_t* update_cutoffvoltagewarning_dialog(struct _lv_obj_t* parent, int cutoff_setting);
 void              update_condition_preset_label_color(void);
 void              apply_condition_preset_label_style(struct _lv_obj_t* label);
-void              update_stop_confirm_dialog(struct _lv_obj_t* parent, uint16_t accent_rgb565);
+void              update_stop_confirm_dialog(struct _lv_obj_t* parent);
 bool              is_stop_confirmation_open(void);
 void              dismiss_stop_confirmation_dialog(void);
 void              set_dashboard_battery_widgets_hidden(bool hidden);

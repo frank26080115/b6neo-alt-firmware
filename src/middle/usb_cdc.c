@@ -37,7 +37,7 @@ static size_t  rx_offset;
 /* CDC line coding reports 115200 baud, one stop bit, no parity, eight bits. */
 static uint8_t line_coding[] = {0x00, 0xC2, 0x01, 0x00, 0x00, 0x00, 0x08};
 
-static uint8_t device_descriptor[USB_LEN_DEV_DESC] = {
+static const uint8_t device_descriptor[USB_LEN_DEV_DESC] = {
     USB_LEN_DEV_DESC,
     USB_DESC_TYPE_DEVICE,
     0x00,
@@ -62,7 +62,7 @@ static uint8_t* get_device_descriptor(USBD_SpeedTypeDef speed, uint16_t* length)
 {
     (void)speed;
     *length = sizeof(device_descriptor);
-    return device_descriptor;
+    return (uint8_t*)device_descriptor;
 }
 
 static uint8_t* get_language_descriptor(USBD_SpeedTypeDef speed, uint16_t* length)
