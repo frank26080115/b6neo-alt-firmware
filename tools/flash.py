@@ -15,7 +15,8 @@ import time
 APPLICATION_START = 0x0800C000
 APPLICATION_END = 0x0807E800
 SRAM_START = 0x20000000
-STOCK_STACK_TOP = 0x2000EF58
+# The factory v1.55 image uses a higher initial stack than the v2.17 updater image.
+MAX_SUPPORTED_STACK_TOP = 0x2000FA98
 VECTOR_COUNT = 76
 
 USB_VENDOR_ID = 0x0000
@@ -87,7 +88,7 @@ def load_image(path: Path) -> bytes:
         raise FlashError("Image is too short to contain the B6neo application vectors and code.")
 
     stack_top, reset, *handlers = vectors.unpack_from(image)
-    if not (SRAM_START < stack_top <= STOCK_STACK_TOP and stack_top % 8 == 0):
+    if not (SRAM_START < stack_top <= MAX_SUPPORTED_STACK_TOP and stack_top % 8 == 0):
         raise FlashError(f"Invalid initial stack pointer 0x{stack_top:08X}.")
     if not reset:
         raise FlashError("Image has no reset handler.")

@@ -229,9 +229,6 @@ void service_active_task_one_second_checks(void)
 
 static void firmware_main_loop(void)
 {
-    /* Stock startup asserts PA15 before the first USB-PD poll. */
-    HAL_GPIO_WritePin(B6NEO_AUX_OUTPUT_PA15_PORT, B6NEO_AUX_OUTPUT_PA15_PIN, GPIO_PIN_SET);
-
     for (;;)
     {
         const int32_t poll_elapsed_ms = elapsed_hal_ticks(last_usb_pd_poll_tick_ms);

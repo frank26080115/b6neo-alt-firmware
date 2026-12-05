@@ -12,7 +12,7 @@ LVGL_DIR := libs/lvgl-6.1.2
 CMSIS_CORE_INC ?= libs/CMSIS/Core/Include
 CMSIS_DEVICE_INC ?= libs/cmsis-device-f1/Include
 
-C_SOURCES := $(wildcard src/*.c src/middle/*.c src/platform/*.c)
+C_SOURCES := $(wildcard src/*.c src/data/*.c src/middle/*.c src/platform/*.c)
 C_SOURCES += $(addprefix $(HAL_DIR)/Src/,stm32f1xx_hal.c stm32f1xx_hal_cortex.c \
              stm32f1xx_hal_adc.c stm32f1xx_hal_adc_ex.c stm32f1xx_hal_dma.c \
              stm32f1xx_hal_flash.c stm32f1xx_hal_flash_ex.c stm32f1xx_hal_i2c.c stm32f1xx_hal_iwdg.c \

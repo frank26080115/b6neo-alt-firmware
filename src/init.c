@@ -122,7 +122,7 @@ void board_init_gpio(void)
     /* Preload the stock latches before changing pin modes. */
     HAL_GPIO_WritePin(B6NEO_LCD_DATA_PORT, lcd_data_and_balance_pins | mux_pins, GPIO_PIN_RESET);
     HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, lcd_control_and_balance_pins | power_control_pins, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(B6NEO_AUX_OUTPUT_PA15_PORT, B6NEO_AUX_OUTPUT_PA15_PIN, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_MCU);
     HAL_GPIO_WritePin(B6NEO_LCD_WRITE_STROBE_PORT, B6NEO_LCD_WRITE_STROBE_PIN, GPIO_PIN_RESET);
 
     pins.Pin = lcd_data_and_balance_pins;
@@ -140,10 +140,10 @@ void board_init_gpio(void)
     pins.Pin  = B6NEO_BUTTON_UP_PIN;
     pins.Mode = GPIO_MODE_INPUT;
     HAL_GPIO_Init(B6NEO_BUTTON_UP_PORT, &pins);
-    pins.Pin   = B6NEO_AUX_OUTPUT_PA15_PIN;
+    pins.Pin   = B6NEO_USB_ROUTE_SELECT_PIN;
     pins.Mode  = GPIO_MODE_OUTPUT_PP;
     pins.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(B6NEO_AUX_OUTPUT_PA15_PORT, &pins);
+    HAL_GPIO_Init(B6NEO_USB_ROUTE_SELECT_PORT, &pins);
 
     pins.Pin   = B6NEO_LCD_WRITE_STROBE_PIN;
     pins.Speed = GPIO_SPEED_FREQ_HIGH;
@@ -154,10 +154,10 @@ void board_init_gpio(void)
     pins.Speed = GPIO_SPEED_FREQ_MEDIUM;
     HAL_GPIO_Init(B6NEO_OUTPUT_ENABLE_PORT, &pins);
 
-    HAL_GPIO_WritePin(B6NEO_USB_DM_PORT, usb_data_pins, GPIO_PIN_SET);
-    pins.Pin   = usb_data_pins;
-    pins.Pull  = GPIO_PULLUP;
-    pins.Speed = GPIO_SPEED_FREQ_HIGH;
+    /* Leave the data pair floating until the USB peripheral connects it. */
+    pins.Pin  = usb_data_pins;
+    pins.Mode = GPIO_MODE_INPUT;
+    pins.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(B6NEO_USB_DM_PORT, &pins);
 }
 

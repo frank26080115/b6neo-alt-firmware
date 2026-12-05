@@ -551,7 +551,6 @@ static const char* const dashboard_dc_power_setpoint_captions[] = {
 static lv_style_t     dashboard_title_style;
 static lv_style_t     dashboard_measurement_style;
 static lv_style_t     dashboard_units_style;
-static lv_style_t     dashboard_compact_title_style;
 static lv_style_t     dashboard_status_style;
 static lv_style_t     dc_power_regulation_badge_style;
 static lv_style_t     cell_monitor_header_style;
@@ -1514,7 +1513,6 @@ static charger_output_mode_t get_dashboard_output_direction(void);
 static void
 refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_current_ma, uint16_t display_voltage_mv);
 static void        refresh_dc_power_dashboard(void);
-static void        fit_dashboard_title(bool dc_power);
 static void        get_dashboard_pack_voltage(uint16_t* pack_voltage_mv);
 static void        refresh_dashboard_battery_values(uint8_t* charge_percent, uint16_t* pack_voltage_mv);
 static void        set_dashboard_battery_gauge_colors(uint16_t rgb565);
@@ -3246,8 +3244,6 @@ static void build_main_charger_screen(lv_obj_t* screen)
     dashboard_units_style.text.font       = B6NEO_MENU_FONT;
     title_rgb565                          = (uint16_t)dashboard_palette_rgb565[3];
     dashboard_units_style.text.color.full = title_rgb565;
-    lv_style_copy(&dashboard_compact_title_style, &dashboard_units_style);
-    dashboard_compact_title_style.text.font = B6NEO_SMALL_FONT;
     lv_style_copy(&dashboard_status_style, &dashboard_measurement_style);
     dashboard_status_style.text.font       = B6NEO_DISPLAY_FONT;
     numeric_readout_rgb565                 = (uint16_t)dashboard_palette_rgb565[4];
@@ -3315,7 +3311,8 @@ static void build_main_charger_screen(lv_obj_t* screen)
                           get_task_mode_label(STOCK_SECONDARY_SETTINGS.fields.language_index,
                                               STOCK_PRIMARY_SETTINGS.fields.task.chemistry,
                                               STOCK_PRIMARY_SETTINGS.fields.task.task_mode));
-    fit_dashboard_title(false);
+    const lv_coord_t title_inset = STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_JAPANESE ? 2 : 10;
+    lv_obj_align(dashboard_title_label, header, LV_ALIGN_IN_LEFT_MID, title_inset, 0);
     dashboard.voltage_current_panel = battery_gauge.panel;
     update_charging_screen(dashboard_widget);
     if (get_dashboard_output_direction() == CHARGER_OUTPUT_DISCHARGE)
@@ -3330,7 +3327,6 @@ static void build_main_charger_screen(lv_obj_t* screen)
         dashboard_dc_view_latched = 1;
         lv_label_set_text(dashboard_title_label,
                           dashboard_dc_power_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
-        fit_dashboard_title(true);
         set_dashboard_battery_widgets_hidden(true);
         lv_obj_set_hidden(dc_power_regulation_badge, 0);
     }
@@ -5234,7 +5230,6 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
                           get_task_mode_label(STOCK_SECONDARY_SETTINGS.fields.language_index,
                                               STOCK_PRIMARY_SETTINGS.fields.task.chemistry,
                                               STOCK_PRIMARY_SETTINGS.fields.task.task_mode));
-    fit_dashboard_title(false);
     return;
 }
 
@@ -5965,7 +5960,6 @@ static void refresh_dc_power_dashboard(void)
     lv_obj_refresh_style(dc_power_regulation_badge);
     lv_label_set_text(dc_power_regulation_badge, constant_voltage ? "CV" : "CC");
     lv_label_set_text(dashboard_title_label, dashboard_dc_power_titles[language]);
-    fit_dashboard_title(true);
     lv_label_set_text_fmt(dashboard.voltage_label, "%0.2f", display_voltage_mv / 1000.0f);
     lv_label_set_text_fmt(dashboard.current_label, "%0.2f", display_current_ma / 1000.0f);
     lv_label_set_text_fmt(dashboard.power_label, "%d", display_power_w);
@@ -5975,30 +5969,6 @@ static void refresh_dc_power_dashboard(void)
                           STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv / 1000.0f,
                           STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma / 1000.0f);
     lv_obj_align(dashboard.elapsed_or_cycle_label, main_charger_screen_root, LV_ALIGN_IN_BOTTOM_MID, 0, -10);
-}
-
-static void fit_dashboard_title(bool dc_power)
-{
-    lv_obj_t* const  header     = lv_obj_get_parent(dashboard_title_label);
-    const lv_coord_t inset      = STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_JAPANESE ? 2 : 10;
-    const lv_coord_t right_edge = dc_power ? lv_obj_get_x(dc_power_regulation_badge) - 2 : lv_obj_get_width(header);
-
-    /* The bundled menu font is wider than the stock dashboard font. */
-    lv_point_t text_size;
-    lv_txt_get_size(&text_size,
-                    lv_label_get_text(dashboard_title_label),
-                    dashboard_units_style.text.font,
-                    dashboard_units_style.text.letter_space,
-                    dashboard_units_style.text.line_space,
-                    LV_COORD_MAX,
-                    LV_TXT_FLAG_EXPAND);
-    const lv_style_t* style =
-        text_size.x > right_edge - inset ? &dashboard_compact_title_style : &dashboard_units_style;
-    if (lv_obj_get_style(dashboard_title_label) != style)
-    {
-        lv_obj_set_style(dashboard_title_label, style);
-    }
-    lv_obj_align(dashboard_title_label, header, LV_ALIGN_IN_LEFT_MID, inset, 0);
 }
 
 /* 0x08021608 (FUN_08021608) - Refresh the six Battery Meter cell labels, the Sigma total and localized test status. */

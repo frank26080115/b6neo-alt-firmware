@@ -9,6 +9,14 @@ Localized UI strings and picker options are compiled from C source. The
 stock image was used offline to recover their values. Firmware startup
 initializes its own RAM from the linked data and BSS sections.
 
-The screen styles use the enabled LVGL fonts selected by `inc/ui_fonts.h`.
-The bundled fonts have limited glyph coverage for the stock translations
-and symbols.
+`stock_menu_font.c` is the stock v2.17 menu face used by `B6NEO_MENU_FONT`.
+It was recovered from the archived `3901-0200-23_V217_UPDATEROM.bin` image.
+The font object was at `0x20001AF8` after stock startup, with its descriptor
+at `0x20001ADC`. Its bitmap, glyph descriptors, character maps, and kerning
+descriptor begin at `0x08044300`, `0x080492C8`, `0x0804A4E0`, and
+`0x0804AB5C` respectively. The upstream typeface and its license have not
+been identified.
+
+The stock data covers the menu text and measurement symbols. The font falls
+back to bundled Roboto 16 for LVGL symbols outside the stock maps. Small
+text and other display sizes are selected separately in `inc/ui_fonts.h`.

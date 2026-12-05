@@ -2,7 +2,8 @@
  * USB CDC virtual serial transport.
  *
  * Provide a byte stream through the ST CDC class and STM32F103 full-speed
- *
+
+ * *
  * USB peripheral. Future CLI and telemetry clients can use the same stream.
  */
 
@@ -17,6 +18,11 @@
 /* Shared test VID/PID from pid.codes for private development. */
 #define USB_VENDOR_ID  0x1209U
 #define USB_PRODUCT_ID 0x0001U
+
+enum
+{
+    USB_DISCONNECT_INTERVAL_MS = 250U,
+};
 
 static USBD_HandleTypeDef     usb_device;
 static PCD_HandleTypeDef      usb_pcd;
@@ -36,9 +42,9 @@ static uint8_t device_descriptor[USB_LEN_DEV_DESC] = {
     USB_DESC_TYPE_DEVICE,
     0x00,
     0x02, /* USB 2.0 */
-    0x02,
-    0x00,
-    0x00, /* Communications device */
+    0x02, /* Communications device class */
+    0x02, /* Abstract Control Model subclass for Windows usbser */
+    0x00, /* Device protocol */
     USB_MAX_EP0_SIZE,
     LOBYTE(USB_VENDOR_ID),
     HIBYTE(USB_VENDOR_ID),
@@ -273,8 +279,8 @@ USBD_StatusTypeDef USBD_LL_DeInit(USBD_HandleTypeDef* device)
 
 USBD_StatusTypeDef USBD_LL_Start(USBD_HandleTypeDef* device)
 {
-    /* Give the host time to see the detach before releasing D+. */
-    HAL_Delay(20U);
+    /* Let the host drop the previous USB device after a bootloader handoff. */
+    HAL_Delay(USB_DISCONNECT_INTERVAL_MS);
     HAL_NVIC_ClearPendingIRQ(USB_LP_CAN1_RX0_IRQn);
     USBD_StatusTypeDef status = usb_status(HAL_PCD_Start(device->pData));
     if (status == USBD_OK)
@@ -392,10 +398,6 @@ void HAL_PCD_MspDeInit(PCD_HandleTypeDef* pcd)
 
 void HAL_PCDEx_SetConnectionState(PCD_HandleTypeDef* pcd, uint8_t connected)
 {
-    /* This detach pulse assumes an external D+ pull-up and a path from PA12 to the connector.
-     * The RS2228 route,
-     * switch controls and pull-up location need tracing.
-     * See docs/reverse-engineering-notes.md. */
     GPIO_InitTypeDef dp = {
         .Pin   = B6NEO_USB_DP_PIN,
         .Mode  = connected ? GPIO_MODE_INPUT : GPIO_MODE_OUTPUT_OD,
@@ -406,9 +408,14 @@ void HAL_PCDEx_SetConnectionState(PCD_HandleTypeDef* pcd, uint8_t connected)
     (void)pcd;
     if (!connected)
     {
+        HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_DISCONNECT);
         HAL_GPIO_WritePin(B6NEO_USB_DP_PORT, B6NEO_USB_DP_PIN, GPIO_PIN_RESET);
     }
     HAL_GPIO_Init(B6NEO_USB_DP_PORT, &dp);
+    if (connected)
+    {
+        HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_MCU);
+    }
 }
 
 void USB_LP_CAN1_RX0_IRQHandler(void)

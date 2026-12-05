@@ -23,10 +23,10 @@ flash from `0x0807E800` for the stock persistent records. Startup selects the
 internal 8 MHz HSI clock. The CDC bring-up then uses the inferred 8 MHz external
 oscillator to supply the 48 MHz USB clock. The application CDC console sends
 `.` every three seconds until a command is submitted. Its development VID/PID
-is `1209:0001`.
-The [teardown notes](docs/reverse-engineering-notes.md) track the RS2228
-switch routing and D+ pull-up wiring. USB enumeration and bootloader handoff
-still need device validation.
+is `1209:0001`. On Windows it appears as a USB Serial Device. Open its COM
+port at 115200 baud and enter `version` to check the console.
+The [teardown notes](docs/reverse-engineering-notes.md) record the PA15
+routing level verified during USB bring-up.
 
 ## Flash
 

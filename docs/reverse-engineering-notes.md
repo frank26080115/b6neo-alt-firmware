@@ -46,10 +46,11 @@ datasheet](https://en.run-ic.com/upload/goods/20240528/202405281639584842.pdf#pa
   Trace these pins and the connector pair to the RS2228 data pins, then
   trace its `S` and `/OE` inputs and locate the D+ pull-up.
   [CKS pinout and alternate functions](https://datasheet.lcsc.com/datasheet/pdf/26cbd78dfa11fc26e9ece4deea73e4a6.pdf)
-- PA15 is a candidate to check. Stock `board_init_gpio` configures it as
-  an output and drives it low. `firmware_main_loop` drives it high at
-  `0x0803F488`, after the application's initial PD setup. The code establishes
-  the timing and level. Continuity to the switch control pins is unresolved.
+- PA15 selects the MCU USB path when low on the tested board. Changing it
+  from high to low over SWD caused the running CDC firmware to enumerate.
+  The factory bootloader drives it low in upgrade mode. The stock v2.17
+  application instead drives it high at `0x0803F488`, after initial PD setup.
+  The exact RS2228 pin connections remain untraced.
 - The cell-voltage mux has a separate firmware mapping. PC2/PC3 select
   cells 3–6 for ADC1 IN2 using the stock scan table at `0x0804065C`.
   Keep the RS2228 routing hypothesis with USB CDC bring-up and the cell
