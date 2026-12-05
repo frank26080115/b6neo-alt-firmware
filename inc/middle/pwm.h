@@ -1,6 +1,7 @@
 #ifndef B6NEO_MIDDLE_PWM_H
 #define B6NEO_MIDDLE_PWM_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "stm32f1xx_hal_dma.h"
@@ -42,6 +43,7 @@ uint8_t seed_output_pwm_from_voltage_ratio(uint32_t             requested_output
                                            output_pwm_profile_t profile);
 void    start_output_pwm_channels(void);
 void    stop_output_pwm_channels(void);
+bool    enable_output_power_stage(void);
 void    disable_pb5_and_clear_output_pwm(void);
 void    clear_output_pwm_compares(void);
 

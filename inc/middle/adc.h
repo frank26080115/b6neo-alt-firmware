@@ -1,6 +1,7 @@
 #ifndef B6NEO_MIDDLE_ADC_H
 #define B6NEO_MIDDLE_ADC_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "stm32f1xx_hal_dma.h"
@@ -52,9 +53,13 @@ extern adc_scan_progress_t adc1_scan_progress;
 extern uint32_t            adc1_scaled_results[ADC1_RESULT_COUNT];
 extern uint16_t            adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
 
-void calibrate_adcs_and_start_adc1_dma(void);
+void calibrate_and_start_board_adcs(void);
+/* The scan watchdog runs from SysTick, independently of ADC1 DMA. */
+bool service_adc_scan_watchdog(void);
+bool adc_acquisition_fault_latched(void);
+bool adc_scan_is_ready(void);
 /* Sort the samples in place and average the middle half. */
 uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count);
-void     configure_and_start_next_adc_sample(ADC_HandleTypeDef* adc, adc_scan_progress_t* scan, uint32_t sample_time);
+void     start_next_adc1_sample(void);
 
 #endif /* B6NEO_MIDDLE_ADC_H */

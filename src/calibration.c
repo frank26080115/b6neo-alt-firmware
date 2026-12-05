@@ -350,7 +350,7 @@ static void capture_factory_voltage_point(factory_voltage_point_id_t point)
     set_coefficient(ADC_CAL_OUTPUT_VOLTAGE_24_TO_27_V_CORRECTION,
                     high_range_ratio > 1.0f ? 2.0f - high_range_ratio : high_range_ratio);
     calibration_workflow.step = CALIBRATION_STEP_WAIT_FOR_CURRENT_CAPTURE;
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+    enable_output_power_stage();
 }
 
 static void capture_factory_current(void)
@@ -601,7 +601,7 @@ static bool write_calibration_record(uint32_t flash_address)
     /* Each calibration record contains exactly 30 halfwords. Both share one erase page. */
     uint16_t record_halfwords[sizeof(adc_calibration_record_t) / sizeof(uint16_t)];
     memcpy(record_halfwords, &adc_calibration_table, sizeof(record_halfwords));
-    flash_write_status = write_internal_flash_halfwords((int)(uintptr_t)record_halfwords,
+    flash_write_status = write_internal_flash_halfwords(record_halfwords,
                                                         flash_address,
                                                         sizeof(record_halfwords) / sizeof(record_halfwords[0]));
     if (flash_write_status != HAL_OK)
@@ -851,10 +851,11 @@ static void change_output_debug_setting(bool increase)
         }
         break;
     case OUTPUT_DEBUG_RELAY_ENABLE:
-        output_debug.relay_enabled = increase;
-        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT,
-                          B6NEO_OUTPUT_ENABLE_PIN,
-                          increase ? B6NEO_OUTPUT_ENABLE_STATE : B6NEO_OUTPUT_DISABLE_STATE);
+        output_debug.relay_enabled = increase && enable_output_power_stage();
+        if (!increase)
+        {
+            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+        }
         break;
     case OUTPUT_DEBUG_CONTROL_COUNT:
         break;

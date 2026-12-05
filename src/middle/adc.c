@@ -18,6 +18,7 @@
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
 #include "init.h"
+#include "middle/pwm.h"
 
 enum
 {
@@ -26,6 +27,8 @@ enum
     ADC_MUX_SETTLING_SPINS  = 8,
     ADC_MUX_SELECT_LOW_BIT  = 1,
     ADC_MUX_SELECT_HIGH_BIT = 2,
+    /* The conversion time of a full scan is about 12 ms at 12 MHz. */
+    ADC1_FULL_SCAN_TIMEOUT_MS = 50,
 };
 
 _Static_assert(sizeof(adc_scan_entry_t) == 8, "stock ADC schedule entry size");
@@ -38,6 +41,9 @@ static DMA_HandleTypeDef scan_adc_dma;
 adc_scan_progress_t      adc1_scan_progress;
 uint32_t                 adc1_scaled_results[ADC1_RESULT_COUNT];
 _Alignas(uint32_t) uint16_t adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
+static volatile uint32_t adc1_last_full_scan_tick_ms;
+static volatile bool     adc1_full_scan_received;
+static volatile bool     adc_fault_latched;
 
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
  * mux and ADC selection, and
@@ -70,32 +76,47 @@ static const adc_scan_entry_t adc1_scan_schedule[ADC1_SCAN_ENTRY_COUNT] = {
 static void wait_for_adc_mux_settling(uint32_t settling_passes);
 static void select_cell_voltage_mux_channel(uint8_t mux_position);
 static void sort_u16_descending(uint16_t* samples, uint16_t sample_count);
+static void latch_adc_acquisition_fault(void);
 
-/* 0x0800CB48 - Disable both ADCs, calibrate ADC1 twice, start ADC1 DMA,
- * then calibrate ADC2 twice. The caller
- * starts
- * ADC2 separately. */
-void calibrate_adcs_and_start_adc1_dma(void)
+/* 0x0800CB48 - Calibrate both ADCs before starting the scan and fast voltage monitor. */
+void calibrate_and_start_board_adcs(void)
 {
     __HAL_ADC_DISABLE(&scan_adc);
     __HAL_ADC_DISABLE(&fast_output_voltage_adc);
-    if (HAL_ADCEx_Calibration_Start(&scan_adc) != HAL_OK)
+    if (HAL_ADCEx_Calibration_Start(&scan_adc) != HAL_OK || HAL_ADCEx_Calibration_Start(&scan_adc) != HAL_OK ||
+        HAL_ADCEx_Calibration_Start(&fast_output_voltage_adc) != HAL_OK ||
+        HAL_ADCEx_Calibration_Start(&fast_output_voltage_adc) != HAL_OK ||
+        HAL_ADC_Start(&fast_output_voltage_adc) != HAL_OK)
     {
-        fatal_error_handler();
+        latch_adc_acquisition_fault();
+        return;
     }
-    if (HAL_ADCEx_Calibration_Start(&scan_adc) != HAL_OK)
+
+    adc1_last_full_scan_tick_ms = HAL_GetTick();
+    start_next_adc1_sample();
+}
+
+bool service_adc_scan_watchdog(void)
+{
+    /* Exclude the DMA callback while checking the deadline and latching a fault. */
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    if (!adc_fault_latched && HAL_GetTick() - adc1_last_full_scan_tick_ms >= ADC1_FULL_SCAN_TIMEOUT_MS)
     {
-        fatal_error_handler();
+        latch_adc_acquisition_fault();
     }
-    HAL_ADC_Start_DMA(&scan_adc, (uint32_t*)(void*)adc1_dma_samples, ADC1_DMA_TRANSFER_SAMPLES);
-    if (HAL_ADCEx_Calibration_Start(&fast_output_voltage_adc) != HAL_OK)
-    {
-        fatal_error_handler();
-    }
-    if (HAL_ADCEx_Calibration_Start(&fast_output_voltage_adc) != HAL_OK)
-    {
-        fatal_error_handler();
-    }
+    __set_PRIMASK(interrupt_mask);
+    return !adc_fault_latched;
+}
+
+bool adc_acquisition_fault_latched(void)
+{
+    return adc_fault_latched;
+}
+
+bool adc_scan_is_ready(void)
+{
+    return adc1_full_scan_received && !adc_fault_latched;
 }
 
 /* Enable the ADC clocks and analog GPIO, link the ADC1 DMA channel and configure the shared ADC IRQ. */
@@ -170,46 +191,65 @@ void DMA1_Channel1_IRQHandler(void)
     HAL_DMA_IRQHandler(&scan_adc_dma);
 }
 
-/* The stock callback always advances the ADC1 scan, regardless of the supplied handle. */
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* adc)
 {
-    (void)adc;
-    process_adc1_scan_and_update_measurements();
+    if (adc == &scan_adc && !adc_fault_latched)
+    {
+        const bool full_scan_complete = adc1_scan_progress.entry_index == ADC1_SCAN_ENTRY_COUNT - 1;
+        process_adc1_scan_and_update_measurements();
+        if (full_scan_complete && !adc_fault_latched)
+        {
+            adc1_last_full_scan_tick_ms = HAL_GetTick();
+            adc1_full_scan_received     = true;
+        }
+    }
+}
+
+void HAL_ADC_ErrorCallback(ADC_HandleTypeDef* adc)
+{
+    if (adc == &scan_adc || adc == &fast_output_voltage_adc)
+    {
+        latch_adc_acquisition_fault();
+    }
 }
 
 /* Reprogram rank 1 for the current scan entry and start the next acquisition. */
-void configure_and_start_next_adc_sample(ADC_HandleTypeDef* adc, adc_scan_progress_t* scan, uint32_t sample_time)
+void start_next_adc1_sample(void)
 {
-    const adc_scan_entry_t* entry        = &adc1_scan_schedule[scan->entry_index];
-    bool                    use_scan_dma = adc == &scan_adc;
+    adc_scan_progress_t*    scan  = &adc1_scan_progress;
+    const adc_scan_entry_t* entry = &adc1_scan_schedule[scan->entry_index];
 
     scan->result_slot   = entry->result_slot;
     scan->scaled_result = 0;
     scan->adc_channel   = entry->adc_channel;
-    if (use_scan_dma)
+    select_cell_voltage_mux_channel(entry->mux_select);
+    if (scan->result_slot > ADC1_RESULT_CELL_3 && scan->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY)
     {
-        select_cell_voltage_mux_channel(entry->mux_select);
-        if (scan->result_slot > ADC1_RESULT_CELL_3 && scan->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY)
-        {
-            wait_for_adc_mux_settling(ADC_MUX_SETTLING_PASSES);
-        }
+        wait_for_adc_mux_settling(ADC_MUX_SETTLING_PASSES);
     }
-    /* Stock selects the long sample time using the shared ADC1 scan index. */
     ADC_ChannelConfTypeDef channel_config = {
         .Channel = entry->adc_channel,
         .Rank    = ADC_REGULAR_RANK_1,
         .SamplingTime =
-            adc1_scan_progress.entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY ? ADC_SAMPLETIME_239CYCLES_5 : sample_time,
+            scan->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY ? ADC_SAMPLETIME_239CYCLES_5 : ADC_SAMPLETIME_71CYCLES_5,
     };
-    HAL_ADC_ConfigChannel(adc, &channel_config);
-    if (use_scan_dma)
+    /* ADC must still be enabled after calibration. Waiting for it inside the DMA
+     * IRQ would block SysTick. The
+     * HAL also discards the DMA start status. */
+    if (ADC_IS_ENABLE(&scan_adc) == RESET || HAL_ADC_ConfigChannel(&scan_adc, &channel_config) != HAL_OK ||
+        HAL_DMA_GetState(&scan_adc_dma) != HAL_DMA_STATE_READY ||
+        HAL_ADC_Start_DMA(&scan_adc, (uint32_t*)(void*)adc1_dma_samples, ADC1_DMA_TRANSFER_SAMPLES) != HAL_OK)
     {
-        HAL_ADC_Start_DMA(adc, (uint32_t*)(void*)adc1_dma_samples, ADC1_DMA_TRANSFER_SAMPLES);
+        latch_adc_acquisition_fault();
     }
-    else
-    {
-        HAL_ADC_Start_IT(adc);
-    }
+}
+
+static void latch_adc_acquisition_fault(void)
+{
+    adc_fault_latched = true;
+    disable_pb5_and_clear_output_pwm();
+    stop_output_pwm_channels();
+    set_balance_discharge_mask(0);
 }
 
 static void wait_for_adc_mux_settling(uint32_t settling_passes)

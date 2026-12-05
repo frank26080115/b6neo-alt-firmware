@@ -23,7 +23,6 @@
 
 enum
 {
-    MAX_STORED_LANGUAGE_INDEX         = 7,
     PRIMARY_SETTINGS_COMPARED_BYTES   = PRIMARY_SETTINGS_RECORD_BYTES - 1,
     SECONDARY_SETTINGS_COMPARED_BYTES = SECONDARY_SETTINGS_RECORD_BYTES - 1,
 };
@@ -267,10 +266,13 @@ void load_and_validate_settings(void)
     }
 
     if (secondary->fields.input_cutoff_mv < 4000 || secondary->fields.input_cutoff_mv > 24000 ||
-        secondary->fields.language_index > MAX_STORED_LANGUAGE_INDEX || secondary->fields.input_power_limit_w < 20 ||
-        secondary->fields.input_power_limit_w > 200)
+        secondary->fields.input_power_limit_w < 20 || secondary->fields.input_power_limit_w > 200)
     {
         memcpy(secondary->bytes, default_secondary_settings.bytes, sizeof(secondary->bytes));
+    }
+    if (secondary->fields.language_index >= UI_LANGUAGE_COUNT)
+    {
+        secondary->fields.language_index = default_secondary_settings.fields.language_index;
     }
     if (mirrored_secondary_settings_bytes[1] > 0x80)
     {
@@ -328,7 +330,7 @@ static char write_settings_records(void)
 
     if (!primary_matches)
     {
-        flash_write_status = write_internal_flash_halfwords((int)(uintptr_t)STOCK_PRIMARY_SETTINGS.halfwords,
+        flash_write_status = write_internal_flash_halfwords(STOCK_PRIMARY_SETTINGS.halfwords,
                                                             STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
                                                             PRIMARY_SETTINGS_RECORD_BYTES / sizeof(uint16_t));
         if (flash_write_status != 0)
@@ -338,7 +340,7 @@ static char write_settings_records(void)
     }
     if (!secondary_matches)
     {
-        flash_write_status = write_internal_flash_halfwords((int)(uintptr_t)STOCK_SECONDARY_SETTINGS.halfwords,
+        flash_write_status = write_internal_flash_halfwords(STOCK_SECONDARY_SETTINGS.halfwords,
                                                             STOCK_SECONDARY_SETTINGS_FLASH_ADDRESS,
                                                             SECONDARY_SETTINGS_RECORD_BYTES / sizeof(uint16_t));
     }

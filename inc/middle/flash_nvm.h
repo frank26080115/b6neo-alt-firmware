@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "stm32f1xx_hal_def.h"
+
 /*
  * Addressed flash read, erase, and program interfaces.
  */
@@ -11,6 +13,8 @@
 extern uint8_t flash_write_status;
 
 void copy_flash_halfwords(uint16_t* destination, const uint16_t* source, int byte_count);
-char write_internal_flash_halfwords(int source_address, uint32_t flash_address, uint32_t halfword_count);
+/* Write within one persistent-data page, preserving halfwords outside the requested range. */
+HAL_StatusTypeDef
+write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, uint32_t halfword_count);
 
 #endif /* B6NEO_MIDDLE_FLASH_NVM_H */

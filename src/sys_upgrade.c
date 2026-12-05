@@ -14,6 +14,7 @@
 #include "sys_upgrade.h"
 
 #include <stdbool.h>
+#include <string.h>
 
 #include "b6neo_globals.h"
 #include "lvgl.h"
@@ -27,11 +28,15 @@
 
 #define STOCK_IDENTITY_FLASH_ADDRESS 0x0807E800u
 
-typedef struct
+typedef union
 {
-    uint8_t marker[2];
-    uint8_t model_identity[B6NEO_MODEL_IDENTITY_BYTES];
-    uint8_t trailing_bytes[2];
+    struct
+    {
+        uint8_t marker[2];
+        uint8_t model_identity[B6NEO_MODEL_IDENTITY_BYTES];
+        uint8_t trailing_bytes[2];
+    } fields;
+    uint16_t halfwords[(2 + B6NEO_MODEL_IDENTITY_BYTES + 2) / sizeof(uint16_t)];
 } system_identity_record_t;
 
 _Static_assert(sizeof(system_identity_record_t) == 20, "Stock identity record size");
@@ -58,10 +63,7 @@ const uint8_t b6neo_model_identity[B6NEO_MODEL_IDENTITY_BYTES] = {
 
 settings_prompt_t system_upgrade_prompt = {0};
 
-/* Stock 0x20002D48. Captured on LV_EVENT_PRESSED and consumed on deletion. */
-static uint16_t confirmed_upgrade_button_index = 0;
-
-void write_system_upgrade_request_record(void);
+static bool write_system_upgrade_request_record(void);
 
 /* Match the stock display by replacing the last byte with the additive checksum. */
 void format_b6neo_product_identity(char text[B6NEO_PRODUCT_ID_HEX_LENGTH + 1])
@@ -78,14 +80,6 @@ void format_b6neo_product_identity(char text[B6NEO_PRODUCT_ID_HEX_LENGTH + 1])
     }
     text[B6NEO_PRODUCT_ID_HEX_LENGTH] = '\0';
 }
-
-/* Stock v2.17 decompilation copied here for porting review.
- * Both routines address the same identity page. The stock
- * upgrade writer passes
- * 20 halfwords from a 20-byte buffer. The stock confirmation callback requests
- * a reset even
- * if writing the upgrade record fails.
- */
 
 /* 0x08029578 - Dispatch keypad actions for the System Upgrade confirmation. */
 void handle_system_upgrade_input(void)
@@ -165,54 +159,55 @@ void handle_system_upgrade_input(void)
     return;
 }
 
-/* 0x080296BC - Capture the selected button on press. On deletion, YES requests the upgrade reset and NO returns to the
- * first prompt. */
+/* Confirm the handoff only on an explicit YES press and a verified write. */
 void system_upgrade_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event_id)
-
 {
     if (system_upgrade_prompt.confirmation.message_box == message_box)
     {
         if (event_id == LV_EVENT_PRESSED)
         {
-            confirmed_upgrade_button_index = lv_mbox_get_active_btn(message_box);
-            lv_mbox_start_auto_close(message_box, 0);
+            if (lv_mbox_get_active_btn(message_box) == 0)
+            {
+                if (write_system_upgrade_request_record())
+                {
+                    NVIC_SystemReset();
+                }
+                lv_mbox_set_text(message_box, "Upgrade write failed. Retry?");
+                request_repeating_buzzer_alert();
+            }
+            else
+            {
+                lv_mbox_start_auto_close(message_box, 0);
+            }
         }
         else if (event_id == LV_EVENT_DELETE)
         {
             system_upgrade_prompt.confirmation.message_box = NULL;
             system_upgrade_prompt.focused_widget           = system_upgrade_prompt.choices.yes_button;
-            if (confirmed_upgrade_button_index == 0)
-            { /* Index 0 is YES. */
-                /* The write result is latched by the helper. This path requests
-         * SYSRESETREQ regardless of
-                 * that result. Boot handling is outside this image. */
-                write_system_upgrade_request_record();
-                NVIC_SystemReset();
-            }
         }
     }
     return;
 }
 
 /* 0x080239B4 - Write the upgrade marker and model identity to the same flash record used by startup. */
-void write_system_upgrade_request_record(void)
-
+static bool write_system_upgrade_request_record(void)
 {
-    _Alignas(uint16_t) system_identity_record_t upgrade_record;
+    const uint16_t*          flash_record = (const uint16_t*)(uintptr_t)STOCK_IDENTITY_FLASH_ADDRESS;
+    system_identity_record_t upgrade_record;
 
-    upgrade_record.marker[0] = 0x55;
-    upgrade_record.marker[1] = 0xAA;
-    for (unsigned identity_index = 0; identity_index < B6NEO_MODEL_IDENTITY_BYTES; ++identity_index)
-    {
-        upgrade_record.model_identity[identity_index] = b6neo_model_identity[identity_index];
-    }
-    /* The Thumb code passes 20 halfwords to the flash writer. This
-   * reads 40 bytes from a 20-byte stack buffer with
-     * 18 initialized bytes.
-   * The ordinary startup identity writer passes 10 halfwords. */
+    copy_flash_halfwords(upgrade_record.halfwords, flash_record, sizeof(upgrade_record));
+    upgrade_record.fields.marker[0] = 0x55;
+    upgrade_record.fields.marker[1] = 0xAA;
+    memcpy(upgrade_record.fields.model_identity, b6neo_model_identity, sizeof(upgrade_record.fields.model_identity));
     flash_write_status =
-        write_internal_flash_halfwords((int)(uintptr_t)&upgrade_record, STOCK_IDENTITY_FLASH_ADDRESS, 20);
-    return;
+        write_internal_flash_halfwords(upgrade_record.halfwords,
+                                       STOCK_IDENTITY_FLASH_ADDRESS,
+                                       sizeof(upgrade_record.halfwords) / sizeof(upgrade_record.halfwords[0]));
+    if (flash_write_status == HAL_OK && memcmp(flash_record, upgrade_record.halfwords, sizeof(upgrade_record)) != 0)
+    {
+        flash_write_status = HAL_ERROR;
+    }
+    return flash_write_status == HAL_OK;
 }
 
 /* Application startup restores the ordinary FF FF header at the
@@ -222,16 +217,16 @@ void initialize_flash_identity_record(void)
 
 {
     bool                                        identity_needs_rewrite = false;
-    _Alignas(uint16_t) system_identity_record_t current_record;
+    system_identity_record_t                    current_record;
 
-    copy_flash_halfwords((uint16_t*)&current_record,
+    copy_flash_halfwords(current_record.halfwords,
                          (const uint16_t*)(uintptr_t)STOCK_IDENTITY_FLASH_ADDRESS,
                          sizeof(current_record));
-    if (current_record.marker[0] == UINT8_MAX || current_record.marker[1] == UINT8_MAX)
+    if (current_record.fields.marker[0] == UINT8_MAX || current_record.fields.marker[1] == UINT8_MAX)
     {
         for (unsigned identity_index = 0; identity_index < B6NEO_MODEL_IDENTITY_BYTES; ++identity_index)
         {
-            if (current_record.model_identity[identity_index] != b6neo_model_identity[identity_index])
+            if (current_record.fields.model_identity[identity_index] != b6neo_model_identity[identity_index])
             {
                 identity_needs_rewrite = true;
                 break;
@@ -244,13 +239,13 @@ void initialize_flash_identity_record(void)
     }
     if (identity_needs_rewrite)
     {
-        current_record.marker[0] = UINT8_MAX;
-        current_record.marker[1] = UINT8_MAX;
+        current_record.fields.marker[0] = UINT8_MAX;
+        current_record.fields.marker[1] = UINT8_MAX;
         for (unsigned identity_index = 0; identity_index < B6NEO_MODEL_IDENTITY_BYTES; ++identity_index)
         {
-            current_record.model_identity[identity_index] = b6neo_model_identity[identity_index];
+            current_record.fields.model_identity[identity_index] = b6neo_model_identity[identity_index];
         }
-        flash_write_status = write_internal_flash_halfwords((int)(uintptr_t)&current_record,
+        flash_write_status = write_internal_flash_halfwords(current_record.halfwords,
                                                             STOCK_IDENTITY_FLASH_ADDRESS,
                                                             sizeof(current_record) / sizeof(uint16_t));
     }

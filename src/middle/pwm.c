@@ -15,6 +15,7 @@
 
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
+#include "middle/adc.h"
 
 /* Stock v2.17 routines retained for porting review. */
 
@@ -37,13 +38,31 @@ enum
 
 /* 0x0803F830 - Start TIM1 channels 1 and 2 and their complementary outputs. */
 void start_output_pwm_channels(void)
-
 {
-    HAL_TIMEx_PWMN_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
-    HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
-    HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
-    HAL_TIMEx_PWMN_Start(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
-    return;
+    /* Serialize hardware enables with the ADC fault shutdown. */
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    if (!adc_acquisition_fault_latched())
+    {
+        HAL_TIMEx_PWMN_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
+        HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
+        HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
+        HAL_TIMEx_PWMN_Start(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
+    }
+    __set_PRIMASK(interrupt_mask);
+}
+
+bool enable_output_power_stage(void)
+{
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    const bool can_enable = adc_scan_is_ready();
+    if (can_enable)
+    {
+        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+    }
+    __set_PRIMASK(interrupt_mask);
+    return can_enable;
 }
 
 /* 0x0803F81C - Drive PB5 low, zero TIM1 CCR1 and CCR2 and force a timer update. */
@@ -134,6 +153,7 @@ void clear_output_pwm_compares(void)
 void stop_output_pwm_channels(void)
 
 {
+    __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(&output_pwm_timer);
     HAL_TIM_PWM_Stop(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
     HAL_TIMEx_PWMN_Stop(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
     HAL_TIM_PWM_Stop(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);

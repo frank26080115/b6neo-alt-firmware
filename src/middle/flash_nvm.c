@@ -10,9 +10,13 @@
  */
 
 #include "middle/flash_nvm.h"
+
+#include <string.h>
+
 #include "stm32f1xx_hal.h"
 
-#define STOCK_FLASH_END_ADDRESS 0x08080000u
+#define PERSISTENT_FLASH_START_ADDRESS 0x0807E800u
+#define PERSISTENT_FLASH_END_ADDRESS   0x08080000u
 
 enum
 {
@@ -22,103 +26,91 @@ enum
 
 uint8_t flash_write_status; /* Recovered startup value 0 at 0x200001F9. */
 
-/* Stock zero-initialized scratch at 0x20003648 and erase request at 0x20003E48. */
-static uint16_t               flash_page_scratch[STOCK_FLASH_PAGE_HALFWORDS];
-static FLASH_EraseInitTypeDef flash_erase_request;
+static uint16_t flash_page_scratch[STOCK_FLASH_PAGE_HALFWORDS];
 
-static char program_flash_halfwords(int flash_address, int source_address, int halfword_count);
+static HAL_StatusTypeDef
+program_flash_halfwords(uint32_t flash_address, const uint16_t* source, uint32_t halfword_count);
 
-/* 0x080236EC - Write a count of halfwords, with page erase and rewrite when required. */
-/* Snapshot all 2048 bytes before erase. Both calibration records share this
- * page, so each update must retain the
- * other record and reserved bytes. */
-char write_internal_flash_halfwords(int source_address, uint32_t flash_address, uint32_t halfword_count)
-
+/* Snapshot the whole page before erasing so other records and reserved bytes survive. */
+HAL_StatusTypeDef
+write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, uint32_t halfword_count)
 {
-    uint32_t chunk_halfwords;
-    uint32_t halfword_index;
-    uint32_t page_number;
-    uint32_t page_offset_halfwords;
-    uint32_t erase_error_page = 0;
+    if (source == NULL || (uintptr_t)source % sizeof(uint16_t) != 0 || flash_address % sizeof(uint16_t) != 0 ||
+        flash_address < PERSISTENT_FLASH_START_ADDRESS || flash_address >= PERSISTENT_FLASH_END_ADDRESS)
+    {
+        return HAL_ERROR;
+    }
 
-    if (flash_address < FLASH_BASE || flash_address >= STOCK_FLASH_END_ADDRESS)
+    const uint32_t page_byte_offset = flash_address % STOCK_FLASH_PAGE_BYTES;
+    if (halfword_count == 0 || halfword_count > (STOCK_FLASH_PAGE_BYTES - page_byte_offset) / sizeof(uint16_t))
     {
-        return 1;
+        return HAL_ERROR;
     }
-    HAL_FLASH_Unlock();
-    page_number           = (flash_address - FLASH_BASE) / STOCK_FLASH_PAGE_BYTES;
-    page_offset_halfwords = (flash_address % STOCK_FLASH_PAGE_BYTES) / sizeof(uint16_t);
-    chunk_halfwords       = STOCK_FLASH_PAGE_HALFWORDS - page_offset_halfwords;
-    if ((int)halfword_count <= (int)chunk_halfwords)
+
+    const uint16_t* destination = (const uint16_t*)(uintptr_t)flash_address;
+    const size_t    byte_count  = halfword_count * sizeof(uint16_t);
+    if (memcmp(destination, source, byte_count) == 0)
     {
-        chunk_halfwords = halfword_count;
+        return HAL_OK;
     }
-    do
+
+    uint32_t erased_halfwords = 0;
+    while (erased_halfwords < halfword_count && destination[erased_halfwords] == UINT16_MAX)
     {
-        uint32_t page_address = FLASH_BASE + page_number * STOCK_FLASH_PAGE_BYTES;
+        ++erased_halfwords;
+    }
+
+    HAL_StatusTypeDef status = HAL_FLASH_Unlock();
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    if (erased_halfwords == halfword_count)
+    {
+        status = program_flash_halfwords(flash_address, source, halfword_count);
+    }
+    else
+    {
+        const uint32_t page_address = flash_address - page_byte_offset;
         copy_flash_halfwords(flash_page_scratch, (const uint16_t*)(uintptr_t)page_address, sizeof(flash_page_scratch));
-        halfword_index = 0;
-        while ((int)halfword_index < (int)chunk_halfwords &&
-               flash_page_scratch[page_offset_halfwords + halfword_index] == UINT16_MAX)
-        {
-            halfword_index = (halfword_index + 1) & UINT16_MAX;
-        }
-        if ((int)halfword_index < (int)chunk_halfwords)
-        {
-            flash_erase_request.TypeErase   = FLASH_TYPEERASE_PAGES;
-            flash_erase_request.PageAddress = page_address;
-            flash_erase_request.NbPages     = 1;
-            flash_write_status              = HAL_FLASHEx_Erase(&flash_erase_request, &erase_error_page);
-            if (flash_write_status != 0)
-            {
-                break;
-            }
-            for (halfword_index = 0; (int)halfword_index < (int)chunk_halfwords;
-                 halfword_index = (halfword_index + 1) & UINT16_MAX)
-            {
-                flash_page_scratch[page_offset_halfwords + halfword_index] =
-                    ((const uint16_t*)(uintptr_t)source_address)[halfword_index];
-            }
-            flash_write_status =
-                program_flash_halfwords(page_address, (int)(uintptr_t)flash_page_scratch, STOCK_FLASH_PAGE_HALFWORDS);
-        }
-        else
-        {
-            flash_write_status = program_flash_halfwords(flash_address, source_address, chunk_halfwords);
-        }
-        if (flash_write_status != 0 || halfword_count == chunk_halfwords)
-        {
-            break;
-        }
-        ++page_number;
-        page_offset_halfwords = 0;
-        source_address += chunk_halfwords * sizeof(uint16_t);
-        /* The stock multi-page path advances this byte address by a halfword count. */
-        flash_address += chunk_halfwords;
-        halfword_count  = (halfword_count - chunk_halfwords) & UINT16_MAX;
-        chunk_halfwords = halfword_count <= STOCK_FLASH_PAGE_HALFWORDS ? halfword_count : STOCK_FLASH_PAGE_HALFWORDS;
-    } while (1);
+        memcpy(&flash_page_scratch[page_byte_offset / sizeof(uint16_t)], source, byte_count);
 
-    HAL_FLASH_Lock();
-    return flash_write_status;
+        FLASH_EraseInitTypeDef erase = {
+            .TypeErase   = FLASH_TYPEERASE_PAGES,
+            .PageAddress = page_address,
+            .NbPages     = 1,
+        };
+        uint32_t erase_error_page;
+        status = HAL_FLASHEx_Erase(&erase, &erase_error_page);
+        if (status == HAL_OK)
+        {
+            status = program_flash_halfwords(page_address, flash_page_scratch, STOCK_FLASH_PAGE_HALFWORDS);
+        }
+    }
+
+    const HAL_StatusTypeDef lock_status = HAL_FLASH_Lock();
+    return status == HAL_OK ? lock_status : status;
 }
 
 /* 0x08023814 - Program a sequence of 16-bit values through HAL_FLASH_Program. */
-static char program_flash_halfwords(int flash_address, int source_address, int halfword_count)
-
+static HAL_StatusTypeDef
+program_flash_halfwords(uint32_t flash_address, const uint16_t* source, uint32_t halfword_count)
 {
-    const uint16_t* source = (const uint16_t*)(uintptr_t)source_address;
-    for (uint32_t halfword_index = 0; (int)halfword_index < halfword_count;
-         halfword_index          = (halfword_index + 1) & UINT16_MAX)
+    for (uint32_t halfword_index = 0; halfword_index < halfword_count; ++halfword_index)
     {
-        flash_write_status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, flash_address, source[halfword_index]);
-        flash_address += sizeof(uint16_t);
-        if (flash_write_status != 0)
+        if (source[halfword_index] != UINT16_MAX)
         {
-            break;
+            const HAL_StatusTypeDef status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD,
+                                                               flash_address + halfword_index * sizeof(uint16_t),
+                                                               source[halfword_index]);
+            if (status != HAL_OK)
+            {
+                return status;
+            }
         }
     }
-    return flash_write_status;
+    return HAL_OK;
 }
 
 void copy_flash_halfwords(uint16_t* destination, const uint16_t* source, int byte_count)

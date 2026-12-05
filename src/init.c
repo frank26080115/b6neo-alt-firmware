@@ -55,8 +55,7 @@ void initialize_application(void)
     initialize_keypad_timing();
     board_init_fan_gpio();
     board_configure_power_stage_pwm();
-    calibrate_adcs_and_start_adc1_dma();
-    HAL_ADC_Start(&fast_output_voltage_adc);
+    calibrate_and_start_board_adcs();
     __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, 0);
     __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, 0);
     start_output_pwm_channels();
@@ -542,6 +541,12 @@ static void board_init_fan_gpio(void)
  * GPIOB aliases. */
 void set_balance_discharge_mask(uint32_t cell_mask)
 {
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    if (adc_acquisition_fault_latched())
+    {
+        cell_mask = 0;
+    }
     HAL_GPIO_WritePin(B6NEO_BALANCE_CELL_1_PORT,
                       B6NEO_BALANCE_CELL_1_PIN,
                       (cell_mask & (1u << 0)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
@@ -560,6 +565,7 @@ void set_balance_discharge_mask(uint32_t cell_mask)
     HAL_GPIO_WritePin(B6NEO_BALANCE_CELL_6_PORT,
                       B6NEO_BALANCE_CELL_6_PIN,
                       (cell_mask & (1u << 5)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
+    __set_PRIMASK(interrupt_mask);
 }
 
 void fatal_error_handler(void)

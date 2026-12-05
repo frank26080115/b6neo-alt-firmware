@@ -40,6 +40,7 @@ enum
     DC_INPUT_CURRENT_LIMIT_MA               = 12000,
     DC_POWER_BUDGET_CEILING_MW              = 200000,
     USB_PD_POWER_BUDGET_CEILING_MW          = 100000,
+    DISCHARGE_POWER_BUDGET_MW               = 10000,
     INPUT_PROTECTION_MAX_MV                 = 30000,
     INPUT_PROTECTION_STEP_MV                = 4000,
     DC_INPUT_OVERVOLTAGE_SCANS              = 20,
@@ -338,7 +339,7 @@ static uint16_t                 nickel_pre_cycle_output_voltage_mv;             
 static charger_fault_snapshot_t fault_snapshot;                                           /* Stock 0x20000068/6A/6C. */
 static uint8_t                  overtemperature_sample_count;                             /* Stock 0x20000182. */
 static output_feedback_phase_t  charge_feedback_phase;                                    /* Stock 0x20000021. */
-static uint32_t                 charger_power_budget_mw = USB_PD_POWER_BUDGET_CEILING_MW; /* 0x20000028. */
+static volatile uint32_t        charger_power_budget_mw = USB_PD_POWER_BUDGET_CEILING_MW; /* 0x20000028. */
 static uint32_t                 cached_usb_pd_power_budget_mw;                            /* Stock 0x20000184. */
 static bool                     usb_pd_power_budget_cached;                               /* Stock 0x20000178. */
 static uint32_t                 power_limited_discharge_current_ma;                       /* Stock 0x200000BC. */
@@ -455,6 +456,9 @@ static void                 update_balance_discharge_duty(const volatile charger
                                                           charger_runtime_measurements_t*          runtime,
                                                           const primary_settings_record_t*         settings);
 static void                 update_charger_power_budget(void);
+static uint32_t             active_task_power_budget_mw(const charger_runtime_measurements_t* runtime);
+static uint32_t available_output_power_mw(uint32_t budget_mw, const charger_runtime_measurements_t* runtime);
+static uint32_t power_limited_output_value(uint32_t available_power_mw, uint16_t feedback_value);
 static charger_fault_code_t check_battery_task_faults(const charger_runtime_measurements_t* runtime,
                                                       const primary_settings_record_t*      settings,
                                                       bool                                  startup_check);
@@ -689,7 +693,7 @@ static bool step_internal_resistance_test(charger_runtime_measurements_t* runtim
         resistance_test.pack_voltage_sum_mv = 0;
         resistance_test.current_sum_ma      = 0;
         resistance_test.sample_count        = 0;
-        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+        enable_output_power_stage();
         resistance_test.phase              = RESISTANCE_TEST_SAMPLE_UNLOADED;
         resistance_test.phase_started_ms   = HAL_GetTick();
         resistance_test.starting_output_mv = runtime->output_voltage_mv;
@@ -981,12 +985,11 @@ uint8_t stop_charger_output_and_clear_mode(void)
 {
     uint8_t previous_output_mode = charger_runtime_state.output_mode;
 
-    clear_output_pwm_compares();
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
-    charger_runtime_state.balance_mode             = BALANCE_MODE_OFF;
     STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
-    charger_runtime_state.task_state               = BATTERY_TASK_PHASE_PREPARE;
-    charger_runtime_state.output_mode              = CHARGER_OUTPUT_IDLE;
+    disable_pb5_and_clear_output_pwm();
+    charger_runtime_state.balance_mode = BALANCE_MODE_OFF;
+    charger_runtime_state.task_state   = BATTERY_TASK_PHASE_PREPARE;
+    charger_runtime_state.output_mode  = CHARGER_OUTPUT_IDLE;
     return previous_output_mode;
 }
 
@@ -997,6 +1000,12 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
 {
     battery_task_settings_prefix_t* task = &settings->fields.task;
 
+    if (!adc_scan_is_ready())
+    {
+        *fault_code = CHARGER_FAULT_ADC_ACQUISITION;
+        request_repeating_buzzer_alert();
+        return false;
+    }
     if (is_nickel_chemistry_selected() != 0)
     {
         charger_runtime_state.nickel_cell_count_estimate = STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells;
@@ -1052,7 +1061,7 @@ void adjust_task_power_limit(charger_runtime_measurements_t* runtime)
     uint32_t derating_step_mw     = 3000;
     if (runtime->output_mode == CHARGER_OUTPUT_DISCHARGE)
     {
-        power_budget_mw      = 10000;
+        power_budget_mw      = DISCHARGE_POWER_BUDGET_MW;
         increase_headroom_mw = 3000;
         derating_step_mw     = 1000;
     }
@@ -1233,7 +1242,7 @@ void process_adc1_scan_and_update_measurements(void)
             }
         }
     }
-    configure_and_start_next_adc_sample(&scan_adc, scan, ADC_SAMPLETIME_71CYCLES_5);
+    start_next_adc1_sample();
 }
 
 static float calibrated_adc_voltage_mv(unsigned result_slot, unsigned calibration_index)
@@ -1433,7 +1442,8 @@ static void dispatch_output_feedback(void)
     const battery_task_settings_prefix_t* task    = &STOCK_PRIMARY_SETTINGS.fields.task;
     charger_runtime_measurements_t*       runtime = &charger_runtime_state;
 
-    if (task->active_mode != BATTERY_TASK_ACTIVE)
+    if (task->active_mode != BATTERY_TASK_ACTIVE ||
+        available_output_power_mw(active_task_power_budget_mw(runtime), runtime) == 0)
     {
         return;
     }
@@ -1474,44 +1484,50 @@ static void update_charger_power_budget(void)
 {
     if (usb_pd_reports_input_ready())
     {
-        uint32_t contract_microwatts =
+        const uint32_t contract_microwatts =
             (uint32_t)usb_pd_input_status.contract_voltage_mv * usb_pd_input_status.contract_current_ma;
-        usb_pd_contract_power_mw = (int32_t)contract_microwatts / 1000;
-        int32_t net_input_mw     = usb_pd_contract_power_mw - INPUT_POWER_RESERVE_MW;
-        /* The stock float-to-unsigned helper discards the sign of the scaled value. */
-        float    scaled_mw           = (float)net_input_mw * 0.8f;
-        uint32_t candidate_budget_mw = (uint32_t)(scaled_mw < 0.0f ? -scaled_mw : scaled_mw);
-        charger_power_budget_mw      = candidate_budget_mw;
-        if (charger_power_budget_mw > USB_PD_POWER_BUDGET_CEILING_MW)
-        {
-            charger_power_budget_mw = USB_PD_POWER_BUDGET_CEILING_MW;
-        }
+        usb_pd_contract_power_mw           = (int32_t)(contract_microwatts / 1000u);
+        const int32_t  net_input_mw        = usb_pd_contract_power_mw - INPUT_POWER_RESERVE_MW;
+        const uint32_t candidate_budget_mw = net_input_mw > 0 ? (uint32_t)((float)net_input_mw * 0.8f) : 0;
+        cached_usb_pd_power_budget_mw =
+            candidate_budget_mw > USB_PD_POWER_BUDGET_CEILING_MW ? USB_PD_POWER_BUDGET_CEILING_MW : candidate_budget_mw;
         usb_pd_power_budget_cached    = true;
-        cached_usb_pd_power_budget_mw = charger_power_budget_mw;
     }
-    else
-    {
-        int32_t net_input_mw =
-            ((int32_t)charger_input_state.input_voltage_mv * DC_INPUT_CURRENT_LIMIT_MA) / 1000 - INPUT_POWER_RESERVE_MW;
-        double   scaled_mw           = (double)net_input_mw * 0.98;
-        uint32_t candidate_budget_mw = (uint32_t)(scaled_mw < 0.0 ? -scaled_mw : scaled_mw);
-        uint32_t dc_limit_mw         = STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w * 1000u;
-        charger_power_budget_mw      = candidate_budget_mw;
-        if (charger_power_budget_mw > dc_limit_mw)
-        {
-            charger_power_budget_mw = dc_limit_mw;
-        }
-        if (charger_power_budget_mw > DC_POWER_BUDGET_CEILING_MW)
-        {
-            charger_power_budget_mw = DC_POWER_BUDGET_CEILING_MW;
-        }
-    }
-
     /* Stock keeps the last USB-PD budget even if the next report falls back to DC. */
     if (usb_pd_power_budget_cached)
     {
         charger_power_budget_mw = cached_usb_pd_power_budget_mw;
+        return;
     }
+    const int32_t net_input_mw =
+        ((int32_t)charger_input_state.input_voltage_mv * DC_INPUT_CURRENT_LIMIT_MA) / 1000 - INPUT_POWER_RESERVE_MW;
+    const uint32_t candidate_budget_mw = net_input_mw > 0 ? (uint32_t)((double)net_input_mw * 0.98) : 0;
+    const uint32_t dc_limit_mw         = STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w * 1000u;
+    const uint32_t limited_budget_mw   = candidate_budget_mw > dc_limit_mw ? dc_limit_mw : candidate_budget_mw;
+    charger_power_budget_mw =
+        limited_budget_mw > DC_POWER_BUDGET_CEILING_MW ? DC_POWER_BUDGET_CEILING_MW : limited_budget_mw;
+}
+
+static uint32_t active_task_power_budget_mw(const charger_runtime_measurements_t* runtime)
+{
+    if (runtime->output_mode == CHARGER_OUTPUT_DISCHARGE ||
+        (runtime->output_mode == CHARGER_OUTPUT_IDLE && is_battery_discharge_task_selected()))
+    {
+        return DISCHARGE_POWER_BUDGET_MW;
+    }
+    return charger_power_budget_mw;
+}
+
+static uint32_t available_output_power_mw(uint32_t budget_mw, const charger_runtime_measurements_t* runtime)
+{
+    const uint32_t derating_mw = runtime->temperature_power_derating_mw;
+    return budget_mw > derating_mw ? budget_mw - derating_mw : 0;
+}
+
+/* Convert mW / mV to mA, or mW / mA to mV. */
+static uint32_t power_limited_output_value(uint32_t available_power_mw, uint16_t feedback_value)
+{
+    return feedback_value != 0 ? (available_power_mw * 1000u) / feedback_value : 0;
 }
 
 /* 0x0801DE1C - Start the discharge leg of a NiMH/NiCd cycle.
@@ -1535,7 +1551,7 @@ void start_nickel_cycle_discharge(void)
     charger_runtime_state.output_mode = CHARGER_OUTPUT_DISCHARGE;
     charger_runtime_state.task_status = CHARGER_TASK_STATUS_IDLE;
     start_output_pwm_channels();
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+    enable_output_power_stage();
     battery_task_interval_ms = 10;
     return;
 }
@@ -1568,7 +1584,7 @@ void step_battery_discharge_task(void)
         {
             charger_runtime_state.task_state = BATTERY_TASK_PHASE_WAIT_FOR_OUTPUT;
             discharge_relay_enabled_ms       = HAL_GetTick();
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+            enable_output_power_stage();
         }
     }
     else if (discharge_state < BATTERY_TASK_PHASE_WAIT_FOR_OUTPUT)
@@ -1617,8 +1633,8 @@ static bool update_discharge_current_request(charger_runtime_measurements_t*  ru
     {
         runtime->balance_mode = BALANCE_MODE_OFF;
     }
-    budget_current_ma = (unsigned)((10000 - (int32_t)runtime->temperature_power_derating_mw) * 1000) /
-                        (unsigned)runtime->output_voltage_mv;
+    budget_current_ma = power_limited_output_value(available_output_power_mw(DISCHARGE_POWER_BUDGET_MW, runtime),
+                                                   runtime->output_voltage_mv);
     if (budget_current_ma < settings->fields.task_discharge_current_ma)
     {
         target_current_ma = (uint16_t)budget_current_ma;
@@ -1732,7 +1748,7 @@ static void start_battery_discharge_output(charger_runtime_measurements_t*  runt
     charger_runtime_state.output_mode = CHARGER_OUTPUT_DISCHARGE;
     charger_runtime_state.task_status = CHARGER_TASK_STATUS_IDLE;
     start_output_pwm_channels();
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+    enable_output_power_stage();
     battery_task_interval_ms = 10;
     return;
 }
@@ -2993,8 +3009,7 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
     bool     switched_to_cc;
     bool     switched_to_cv;
     unsigned power_limited_target;
-    unsigned available_power_mw;
-    float    budget_divisor;
+    const uint32_t available_power_mw = available_output_power_mw(charger_power_budget_mw, runtime);
 
     switched_to_cc = false;
     switched_to_cv = false;
@@ -3023,9 +3038,8 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
                     }
                     else
                     {
-                        budget_divisor     = runtime->charge_current_ma / 1000.0f;
-                        available_power_mw = (unsigned)charger_power_budget_mw - runtime->temperature_power_derating_mw;
-                        power_limited_target = (unsigned)((float)available_power_mw / budget_divisor);
+                        power_limited_target =
+                            power_limited_output_value(available_power_mw, runtime->charge_current_ma);
                     }
                     if (power_limited_target < settings->fields.dc_output_voltage_mv)
                     {
@@ -3057,9 +3071,8 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
                     }
                     else
                     {
-                        budget_divisor     = runtime->charge_current_ma / 1000.0f;
-                        available_power_mw = (unsigned)charger_power_budget_mw - runtime->temperature_power_derating_mw;
-                        power_limited_target = (unsigned)((float)available_power_mw / budget_divisor);
+                        power_limited_target =
+                            power_limited_output_value(available_power_mw, runtime->charge_current_ma);
                     }
                     if (power_limited_target < settings->fields.dc_output_voltage_mv)
                     {
@@ -3079,9 +3092,8 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
             }
             if (!switched_to_cv)
             {
-                budget_divisor       = settings->fields.dc_output_voltage_mv / 1000.0f;
-                available_power_mw   = (unsigned)charger_power_budget_mw - runtime->temperature_power_derating_mw;
-                power_limited_target = (unsigned)((float)available_power_mw / budget_divisor);
+                power_limited_target =
+                    power_limited_output_value(available_power_mw, settings->fields.dc_output_voltage_mv);
                 if (power_limited_target < settings->fields.saved_dc_current_target_ma)
                 {
                     charger_output_request.current_ma = (short)power_limited_target;
@@ -3107,9 +3119,8 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
                 dc_power_feedback.regulation_switch_samples = dc_power_feedback.regulation_switch_samples + 1;
                 if (1 < previous_switch_count)
                 {
-                    budget_divisor       = settings->fields.dc_output_voltage_mv / 1000.0f;
-                    available_power_mw   = (unsigned)charger_power_budget_mw - runtime->temperature_power_derating_mw;
-                    power_limited_target = (unsigned)((float)available_power_mw / budget_divisor);
+                    power_limited_target =
+                        power_limited_output_value(available_power_mw, settings->fields.dc_output_voltage_mv);
                     if (power_limited_target < settings->fields.saved_dc_current_target_ma)
                     {
                         charger_output_request.current_ma = (short)power_limited_target;
@@ -3138,9 +3149,7 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
                 }
                 else
                 {
-                    budget_divisor       = runtime->charge_current_ma / 1000.0f;
-                    available_power_mw   = (unsigned)charger_power_budget_mw - runtime->temperature_power_derating_mw;
-                    power_limited_target = (unsigned)((float)available_power_mw / budget_divisor);
+                    power_limited_target = power_limited_output_value(available_power_mw, runtime->charge_current_ma);
                 }
                 if (power_limited_target < settings->fields.dc_output_voltage_mv)
                 {
@@ -3200,7 +3209,7 @@ static void step_dc_power_output(charger_runtime_measurements_t* runtime, primar
         const int32_t relay_settling_ms = elapsed_hal_ticks(dc_output_relay_enabled_ms);
         if (relay_settling_ms >= 500)
         {
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+            enable_output_power_stage();
             runtime->task_state = DC_OUTPUT_REGULATE;
         }
     }
@@ -3250,6 +3259,10 @@ static charger_fault_code_t get_dc_power_start_fault(charger_runtime_measurement
                                                      const primary_settings_record_t* settings)
 {
     charger_fault_code_t fault_code;
+    if (!adc_scan_is_ready())
+    {
+        return CHARGER_FAULT_ADC_ACQUISITION;
+    }
 
     if (charger_input_state.fault_code == CHARGER_FAULT_NONE)
     {
@@ -3608,6 +3621,21 @@ void service_charger_systick(void)
     uint16_t adc_value;
     unsigned overvoltage_limit_mv;
 
+    /* Keep the UI and fault buzzer responsive if the power stage is inhibited. */
+    lvgl_tick_divider = lvgl_tick_divider + 1;
+    if (4 < lvgl_tick_divider)
+    {
+        lv_tick_inc(5);
+        lvgl_tick_divider = 0;
+    }
+    if (!service_adc_scan_watchdog())
+    {
+        stop_charger_output_and_clear_mode();
+        charger_control_state.fault_code = CHARGER_FAULT_ADC_ACQUISITION;
+        service_buzzer();
+        return;
+    }
+
     if ((charger_control_state.fault_code != CHARGER_FAULT_NONE) ||
         (charger_input_state.fault_code != CHARGER_FAULT_NONE))
     {
@@ -3615,15 +3643,17 @@ void service_charger_systick(void)
         clear_session_measurements_on_fault();
     }
     dispatch_charger_systick_services();
-    service_dc_power_output_5ms(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS);
-    service_battery_task_control();
-    lvgl_tick_divider = lvgl_tick_divider + 1;
-    /* Advance the LVGL clock by 5 ms every five SysTicks.
-     * LVGL task callbacks run in firmware_main_loop. */
-    if (4 < lvgl_tick_divider)
+    if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE &&
+        available_output_power_mw(active_task_power_budget_mw(&charger_runtime_state), &charger_runtime_state) == 0)
     {
-        lv_tick_inc(5);
-        lvgl_tick_divider = 0;
+        stop_charger_output_and_clear_mode();
+        set_balance_discharge_mask(0);
+        charger_control_state.fault_code = CHARGER_FAULT_NO_AVAILABLE_POWER;
+    }
+    else
+    {
+        service_dc_power_output_5ms(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS);
+        service_battery_task_control();
     }
     /* ADC2 channel 7 is the fast voltage reading used by this guard. */
     adc_value                            = HAL_ADC_GetValue(&fast_output_voltage_adc);
@@ -3792,7 +3822,7 @@ void step_lithium_charge_state_machine(void)
             charger_runtime_state.task_status = CHARGER_TASK_STATUS_IDLE;
             /* Start the current request at 200 mA and service this task every 10 ms. */
             charger_output_request.current_ma = 200;
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+            enable_output_power_stage();
             battery_task_interval_ms = 10;
         }
     }
@@ -3823,7 +3853,7 @@ void step_lithium_charge_state_machine(void)
             /* The resistance pulse has ended. Record when PB5 is reasserted. */
             charger_runtime_state.task_state = BATTERY_TASK_PHASE_WAIT_FOR_OUTPUT;
             lithium_charge_relay_enabled_ms  = HAL_GetTick();
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+            enable_output_power_stage();
         }
     }
     /* Storage can enter here to charge a low pack without an IR pulse. */
@@ -3831,7 +3861,7 @@ void step_lithium_charge_state_machine(void)
     {
         charger_runtime_state.task_state = BATTERY_TASK_PHASE_WAIT_FOR_OUTPUT;
         lithium_charge_relay_enabled_ms  = HAL_GetTick();
-        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+        enable_output_power_stage();
     }
     else if (charge_state == BATTERY_TASK_PHASE_COMPLETE)
     {
@@ -3911,8 +3941,8 @@ static bool update_lithium_charge_current_request(charger_runtime_measurements_t
         else
         {
             charge_current_limit_ma =
-                (unsigned)((charger_power_budget_mw - (int32_t)runtime->temperature_power_derating_mw) * 1000) /
-                (unsigned)runtime->output_voltage_mv;
+                power_limited_output_value(available_output_power_mw(charger_power_budget_mw, runtime),
+                                           runtime->output_voltage_mv);
         }
         if (charge_current_limit_ma < (unsigned)settings->fields.task_charge_current_ma)
         {
@@ -4047,8 +4077,8 @@ static bool update_lithium_charge_current_request(charger_runtime_measurements_t
         else if (runtime->task_state == BATTERY_TASK_PHASE_REGULATE_CHARGE)
         {
             charge_current_limit_ma =
-                (unsigned)((charger_power_budget_mw - (int32_t)runtime->temperature_power_derating_mw) * 1000) /
-                (unsigned)runtime->output_voltage_mv;
+                power_limited_output_value(available_output_power_mw(charger_power_budget_mw, runtime),
+                                           runtime->output_voltage_mv);
             if (charge_current_limit_ma < (unsigned)settings->fields.task_charge_current_ma)
             {
                 regulation_value = (uint16_t)charge_current_limit_ma;
@@ -4363,7 +4393,7 @@ static void start_lithium_storage_discharge(void)
     charger_runtime_state.output_mode                   = CHARGER_OUTPUT_DISCHARGE;
     charger_runtime_state.task_status                   = CHARGER_TASK_STATUS_IDLE;
     start_output_pwm_channels();
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+    enable_output_power_stage();
     battery_task_interval_ms = 10;
     return;
 }
@@ -4510,7 +4540,7 @@ void step_nickel_charge_and_repeak(void)
         {
             charger_runtime_state.task_state = BATTERY_TASK_PHASE_WAIT_FOR_OUTPUT;
             nickel_repeak_relay_enabled_ms   = HAL_GetTick();
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+            enable_output_power_stage();
         }
         goto service_nickel_elapsed_seconds;
     }
@@ -4541,7 +4571,7 @@ void step_nickel_charge_and_repeak(void)
                     charger_runtime_state.nickel_rest_elapsed_seconds = 0;
                     set_buzzer_tone(2700, 100, 1);
                     clear_output_pwm_compares();
-                    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+                    enable_output_power_stage();
                 }
                 else
                 {
@@ -4624,9 +4654,8 @@ static bool update_nickel_charge_current_and_detect_peak(charger_runtime_measure
     int       probe_result;
     unsigned  target_current_ma;
 
-    charge_current_limit_ma =
-        (unsigned)((charger_power_budget_mw - (int32_t)runtime->temperature_power_derating_mw) * 1000) /
-        (unsigned)runtime->output_voltage_mv;
+    charge_current_limit_ma = power_limited_output_value(available_output_power_mw(charger_power_budget_mw, runtime),
+                                                         runtime->output_voltage_mv);
     const output_feedback_phase_t feedback_phase = charge_feedback_phase;
     if (feedback_phase == OUTPUT_FEEDBACK_CURRENT_CONTROL)
     {
@@ -4777,7 +4806,7 @@ static void start_nickel_charge_output(int reset_completed_cycles)
     charger_runtime_state.task_state  = BATTERY_TASK_PHASE_REGULATE_CHARGE;
     charger_runtime_state.task_status = CHARGER_TASK_STATUS_IDLE;
     charger_output_request.current_ma = 200;
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+    enable_output_power_stage();
     charger_runtime_state.nickel_average_voltage_mv = charger_runtime_state.output_voltage_mv;
     charger_runtime_state.nickel_cell_count_estimate =
         (uint8_t)(charger_runtime_state.nickel_average_voltage_mv / 1500) + 1;
@@ -4847,7 +4876,7 @@ void step_nickel_charge_discharge_cycle(battery_condition_direction_t first_dire
             {
                 charger_runtime_state.task_state = BATTERY_TASK_PHASE_WAIT_FOR_OUTPUT;
                 nickel_cycle_relay_enabled_ms    = HAL_GetTick();
-                HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+                enable_output_power_stage();
             }
             else
             {
@@ -4883,7 +4912,7 @@ void step_nickel_charge_discharge_cycle(battery_condition_direction_t first_dire
             }
             charger_runtime_state.nickel_rest_elapsed_seconds = 0;
             set_buzzer_tone(2700, 100, 1);
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+            enable_output_power_stage();
             return;
         }
         if (task_state == NICKEL_WAIT_AFTER_CHARGE)
@@ -4936,7 +4965,7 @@ void step_nickel_charge_discharge_cycle(battery_condition_direction_t first_dire
         }
         charger_runtime_state.nickel_rest_elapsed_seconds = 0;
         set_buzzer_tone(2700, 100, 1);
-        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+        enable_output_power_stage();
         return;
     }
 check_cycle_discharge_cutoff:
@@ -4952,8 +4981,8 @@ static void service_nickel_postcharge_current(charger_runtime_measurements_t* ru
     if (nickel_regulation.postcharge_limit_seeded == 0)
     {
         charge_current_limit_ma =
-            (unsigned)((charger_power_budget_mw - (int32_t)runtime->temperature_power_derating_mw) * 1000) /
-            (unsigned)runtime->output_voltage_mv;
+            power_limited_output_value(available_output_power_mw(charger_power_budget_mw, runtime),
+                                       runtime->output_voltage_mv);
         if (charge_current_limit_ma < 200)
         {
             target_current_ma = (unsigned)(uint16_t)charge_current_limit_ma;
@@ -5035,7 +5064,7 @@ void step_lead_acid_charge_state_machine(void)
         {
             charger_runtime_state.task_state = BATTERY_TASK_PHASE_WAIT_FOR_OUTPUT;
             lead_acid_relay_enabled_ms       = HAL_GetTick(); /* Begin the post-test settling interval. */
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+            enable_output_power_stage();
         }
     }
     else if (task_state < BATTERY_TASK_PHASE_WAIT_FOR_OUTPUT)
@@ -5062,7 +5091,7 @@ void step_lead_acid_charge_state_machine(void)
             charger_runtime_state.task_state  = BATTERY_TASK_PHASE_REGULATE_CHARGE;
             charger_runtime_state.task_status = CHARGER_TASK_STATUS_IDLE;
             charger_output_request.current_ma = 200;
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+            enable_output_power_stage();
             battery_task_interval_ms = 10;
         }
     }
@@ -5111,8 +5140,8 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
         else
         {
             charge_current_limit_ma =
-                (unsigned)((charger_power_budget_mw - (int32_t)runtime->temperature_power_derating_mw) * 1000) /
-                (unsigned)runtime->output_voltage_mv;
+                power_limited_output_value(available_output_power_mw(charger_power_budget_mw, runtime),
+                                           runtime->output_voltage_mv);
         }
         if (charge_current_limit_ma < (unsigned)settings->fields.task_charge_current_ma)
         {
@@ -5238,8 +5267,8 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
             }
         }
         charge_current_limit_ma =
-            (unsigned)((charger_power_budget_mw - (int32_t)runtime->temperature_power_derating_mw) * 1000) /
-            (unsigned)runtime->output_voltage_mv;
+            power_limited_output_value(available_output_power_mw(charger_power_budget_mw, runtime),
+                                       runtime->output_voltage_mv);
         if (charge_current_limit_ma < (unsigned)settings->fields.task_charge_current_ma)
         {
             regulation_value = (uint16_t)charge_current_limit_ma;

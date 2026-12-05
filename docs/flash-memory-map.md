@@ -73,8 +73,8 @@ their pages.
   controls what gets erased. The available stock file and the host-side
   Charger Master E code cannot establish the device-side bootloader's erase
   bounds. Those bounds need verification before using that updater.
-- The copied stock write routines are present in the source for review.
-  The USB CDC bring-up entry point has no path that calls them.
+- The running application can update settings, calibration and the System
+  Upgrade record in the persistent pages.
 
 ## Record writes
 
@@ -85,11 +85,10 @@ calibration writer supplies 30 halfwords and verifies those bytes after the
 write. The factory and active records share an erase page, so they provide
 no independent recovery copy if erasing or rewriting that page is interrupted.
 
-The stock multi-page path still advances the destination by the halfword count
-as if it were a byte count. The current calibration writes fit in one page.
-The stock factory writer requests 120 bytes, beyond the 60-byte record described
-above. The System Upgrade request path still carries the stock 20-halfword
-count from a 20-byte buffer.
+The application record writer accepts aligned writes that fit inside one of
+pages 253–255. It rejects cross-page writes before unlocking flash. The System
+Upgrade path writes ten halfwords, preserves the record's two trailing bytes,
+and verifies the complete record before requesting a reset.
 
 The record addresses were checked against the corresponding literals in the
 stock update image. The application base is also written to VTOR by

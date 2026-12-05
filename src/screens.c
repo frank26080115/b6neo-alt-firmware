@@ -5900,7 +5900,7 @@ void refresh_charge_setting_row_opacity(void)
 
     if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE)
     {
-        for (row = 0; row <= CHARGE_SETTING_ROW_BACK; ++row)
+        for (row = 0; row < CHARGE_SETTING_ROW_BACK; ++row)
         {
             if (charge_setting_row_visible[row] != 0)
             {
@@ -5923,7 +5923,7 @@ void refresh_charge_setting_row_opacity(void)
             charge_setting_highlight_styles[CHARGE_SETTING_ROW_DISCHARGE_CURRENT].body.opa = LV_OPA_TRANSP;
         }
     }
-    for (row = 0; row <= CHARGE_SETTING_ROW_BACK; ++row)
+    for (row = 0; row < CHARGE_SETTING_ROW_BACK; ++row)
     {
         if (charge_setting_row_visible[row] != 0)
         {
@@ -6808,7 +6808,15 @@ static lv_obj_t* get_screen_container_by_id(b6neo_screen_id_t screen_id)
 static const char* get_charger_fault_message(charger_fault_code_t fault)
 {
     const uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
-    if (fault <= CHARGER_FAULT_NONE || fault > FAULT_MESSAGE_COUNT)
+    if (fault == CHARGER_FAULT_ADC_ACQUISITION)
+    {
+        return "ADC fault. Power cycle.";
+    }
+    if (fault == CHARGER_FAULT_NO_AVAILABLE_POWER)
+    {
+        return "No output power available.";
+    }
+    if (fault <= CHARGER_FAULT_NONE || (unsigned)fault > FAULT_MESSAGE_COUNT)
     {
         return "";
     }

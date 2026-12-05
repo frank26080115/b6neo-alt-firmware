@@ -52,6 +52,8 @@ typedef enum
     CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE       = 0x17,
     CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE       = 0x18,
     CHARGER_FAULT_INPUT_VOLTAGE_DRIFT         = 30,
+    CHARGER_FAULT_ADC_ACQUISITION             = 31,
+    CHARGER_FAULT_NO_AVAILABLE_POWER          = 32,
 } charger_fault_code_t;
 
 /* Shared numeric latch for LCD power handling and automatic monitor entry. */
