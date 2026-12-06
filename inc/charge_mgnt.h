@@ -189,6 +189,9 @@ enum
 {
     SMOKE_STOPPER_MIN_CURRENT_MA = 100,
     SMOKE_STOPPER_MAX_CURRENT_MA = 10000,
+    SMOKE_STOPPER_PASSTHRU_MV    = 0,
+    SMOKE_STOPPER_MIN_VOLTAGE_MV = 5000,
+    SMOKE_STOPPER_MAX_VOLTAGE_MV = 27000,
 };
 
 extern const uint16_t nominal_cell_voltage_mv[BATTERY_CHEMISTRY_COUNT];
@@ -198,6 +201,7 @@ extern charger_session_totals_t   charger_session_totals;
 extern dc_power_regulation_mode_t dc_power_regulation_mode;
 extern volatile dc_power_mode_t   dc_power_session_mode;
 extern uint16_t                   smoke_stopper_current_limit_ma;
+extern uint16_t                   smoke_stopper_output_voltage_mv;
 
 extern charger_runtime_measurements_t    charger_runtime_state;
 extern volatile charger_input_status_t   charger_input_state;

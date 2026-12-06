@@ -77,7 +77,8 @@ volatile int16_t adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
  * mux and ADC selection, and
  *
- *
+
+ * *
 
 
  * * * output

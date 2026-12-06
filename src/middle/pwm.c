@@ -2,10 +2,12 @@
  * Board PWM outputs on top of the STM32 HAL.
  *
  * Own timer and channel mapping, enable and disable sequencing,
- *
+
+ * *
 
  * * duty range checks, and output polarity.
- * Expose a deterministic shutdown path and confirm safe pin and timer
+ * Expose a deterministic shutdown path and confirm safe pin and
+ * timer
  *
  * states
  * during bring-up. Charge
@@ -25,7 +27,8 @@
 /* Stock v2.17 routines retained for porting review. */
 
 /* The stock RW image initializes both ARR-related fields to 1439 and both
- * compare shadows to zero. Charge feedback
+ * compare shadows to zero. Charge
+ * feedback
 
 
  * * * and calibration read the same RAM. */
@@ -144,6 +147,19 @@ void write_output_pwm_compares(output_pwm_mode_t mode, uint32_t buck_command, ui
     __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, ccr2);
     output_pwm_state.last_ccr2 = (uint16_t)ccr2;
     output_pwm_state.last_ccr1 = (uint16_t)ccr1;
+}
+
+uint16_t set_smoke_stopper_static_pwm(void)
+{
+    /* With PWM mode 2, CCR above ARR holds the main pins low and the complements high. */
+    const uint16_t compare_ticks = output_pwm_state.period_ticks + 1u;
+    SET_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
+    __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, compare_ticks);
+    __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, compare_ticks);
+    CLEAR_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
+    output_pwm_state.last_ccr2 = compare_ticks;
+    output_pwm_state.last_ccr1 = compare_ticks;
+    return compare_ticks;
 }
 
 /* 0x0803F7F8 - Zero TIM1 CCR1 and CCR2, then generate an update with TIM1_EGR.UG. */

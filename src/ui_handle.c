@@ -3,6 +3,7 @@
  * the owning modules and use
  *
  *
+ *
  * screens.c
  * to build and refresh the UI.
  */
@@ -613,7 +614,8 @@ bool stop_charging_from_console(void)
             battery_meter_test_status = BATTERY_METER_TEST_ENDED;
         }
     }
-    stop_charger_output_and_clear_mode();
+    const bool stopped_smoke_stopper = stop_charger_output_and_clear_mode() == CHARGER_OUTPUT_DC_POWER &&
+                                       dc_power_session_mode == DC_POWER_SMOKE_STOPPER;
     set_balance_discharge_mask(0);
     __set_PRIMASK(interrupt_mask);
 
@@ -624,7 +626,14 @@ bool stop_charging_from_console(void)
         STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 1;
         clear_session_measurements_on_fault();
         dashboard_rebuild_requested = 0;
-        show_idle_charger_dashboard();
+        if (stopped_smoke_stopper)
+        {
+            show_smoke_stopper_menu();
+        }
+        else
+        {
+            show_idle_charger_dashboard();
+        }
     }
     return needs_stop;
 }
@@ -753,12 +762,18 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
             }
             if (stop_output_requested)
             {
-                if (is_dc_power_mode())
+                const uint8_t stopped_mode = stop_charger_output_and_clear_mode();
+                if (stopped_mode == CHARGER_OUTPUT_DC_POWER && dc_power_session_mode == DC_POWER_SMOKE_STOPPER)
+                {
+                    show_smoke_stopper_menu();
+                    clear_session_measurements_on_fault();
+                    return 1;
+                }
+                if (stopped_mode == CHARGER_OUTPUT_DC_POWER)
                 {
                     set_dashboard_battery_widgets_hidden(false);
                     dashboard_rebuild_requested = 1;
                 }
-                stop_charger_output_and_clear_mode();
             }
             clear_session_measurements_on_fault();
         dismiss_current_overlays:
@@ -777,6 +792,7 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
 
 /* Handle the Cell Monitor keys. For normal lithium navigation, + advances the page,
  * and - returns to the
+ *
  *
  * dashboard.
 
@@ -887,7 +903,11 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
             }
             if (stop_output_requested)
             {
-                stop_charger_output_and_clear_mode();
+                if (stop_charger_output_and_clear_mode() == CHARGER_OUTPUT_DC_POWER &&
+                    dc_power_session_mode == DC_POWER_SMOKE_STOPPER)
+                {
+                    show_smoke_stopper_menu();
+                }
                 clear_session_measurements_on_fault();
             }
         }
@@ -901,11 +921,13 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
  * Forward navigation to the active list or
  *
  *
- * roller.
+
+ * * roller.
  * Wrap at the first and
  * Back rows, commit the active selection on Enter, and dismiss cutoff warnings.
 
- * *
+
+ * * *
 
  * * Hold
  * actions can move a current picker by 500 mA. */
@@ -1151,11 +1173,11 @@ void handle_dc_power_menu_input(void)
 {
     dc_power_widgets_t* const menu          = &dc_power_widgets;
     const bool                smoke_stopper = active_screen_id == B6NEO_SCREEN_SMOKE_STOPPER;
-    if (menu->list == NULL || smoke_stopper != (dc_power_rows[DC_POWER_ROW_VOLTAGE] == NULL))
+    if (menu->list == NULL)
     {
         return;
     }
-    lv_obj_t* const first_row    = dc_power_rows[smoke_stopper ? DC_POWER_ROW_CURRENT : DC_POWER_ROW_VOLTAGE];
+    lv_obj_t* const first_row    = dc_power_rows[DC_POWER_ROW_VOLTAGE];
     lv_obj_t* const selected_row = lv_list_get_btn_selected(menu->list);
     uint8_t         control_key;
 
@@ -1392,7 +1414,8 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
      * to the selected button to activate its
 
 
-     * * * row.
+
+     * * * * row.
      */
     if (event_target == system_setting_widgets.list)
     {
@@ -1733,6 +1756,17 @@ void return_to_dashboard_for_dc_power(void)
     return;
 }
 
+void show_dc_power_fault_dialog(void)
+{
+    dc_power_widgets_t* menu       = &dc_power_widgets;
+    lv_obj_t*           dialog     = build_output_validation_fault_dialog(dc_power_screen_root);
+    menu->output_validation_dialog = dialog;
+    lv_mbox_stop_auto_close(dialog);
+    menu->key_target  = dialog;
+    menu->roller_open = 1;
+    menu->editor_id   = DC_POWER_EDITOR_OUTPUT_VALIDATION;
+}
+
 /* 0x08020BA8 - Pop the screen stack through the screen manager. On success, set the active screen to 1. */
 void return_from_cell_monitor(void)
 {
@@ -1934,6 +1968,34 @@ void language_roller_event_cb(lv_obj_t* roller, lv_event_t event)
 
 void dc_power_voltage_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
+    if (active_screen_id == B6NEO_SCREEN_SMOKE_STOPPER && (event == LV_EVENT_PRESSED || event == LV_EVENT_REFRESH))
+    {
+        const uint16_t voltage_mv = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
+        const bool passthru = voltage_mv < SMOKE_STOPPER_MIN_VOLTAGE_MV || voltage_mv > SMOKE_STOPPER_MAX_VOLTAGE_MV;
+        if (event == LV_EVENT_REFRESH)
+        {
+            if (passthru)
+            {
+                lv_ta_set_text(spinbox, "Passthru");
+            }
+            return;
+        }
+
+        smoke_stopper_output_voltage_mv = passthru ? SMOKE_STOPPER_PASSTHRU_MV : voltage_mv;
+        if (passthru)
+        {
+            lv_label_set_text(dc_power_widgets.voltage_label, "Passthru");
+        }
+        else
+        {
+            lv_label_set_text_fmt(dc_power_widgets.voltage_label,
+                                  "%u.%uV",
+                                  voltage_mv / 1000u,
+                                  voltage_mv % 1000u / 100u);
+        }
+        close_dc_power_editor(spinbox);
+        return;
+    }
     if (event != LV_EVENT_PRESSED)
     {
         return;
@@ -2153,7 +2215,8 @@ void charge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 }
 
 /* Use the same preset tables for editing and charging. The spinbox shows
- * centivolts for voltage presets and signed
+ * centivolts for voltage presets and
+ * signed
 
 
  * * * millivolts for nickel delta peak. */
@@ -2453,6 +2516,7 @@ void output_validation_fault_event_cb(lv_obj_t* message_box, lv_event_t event)
 
     if (message_box == dc_power_widgets.output_validation_dialog)
     {
+        dc_power_widgets.output_validation_dialog = NULL;
         lv_mbox_start_auto_close(message_box, 0);
         close_dc_power_editor(message_box);
         if (charger_control_state.fault_code != CHARGER_FAULT_NONE)
