@@ -1,0 +1,83 @@
+# USB console and testing commands
+
+## Connect to the charger console
+
+The charger firmware uses USB CDC with development VID/PID `1209:0001`.
+On Windows, open the USB Serial Device COM port at 115200 baud. The console
+prints a `.` every three seconds until you submit a command. Use `version`
+to check the connection and display firmware and device IDs.
+
+| Command | Action |
+| --- | --- |
+| `version` | Show firmware and device IDs. |
+| `stop` | Stop charger output. |
+| `debug_draw` | Force a full LCD redraw and dump its pixel data over USB. |
+| `plus`, `minus`, `confirm` | Queue a short button press. |
+| `plus-hold`, `minus-hold`, `confirm-hold` | Queue one hold event. |
+
+Each button command queues one action. The UI processes one action per
+keypad poll when the physical buttons are idle. The normal 7.5 V keypad
+input threshold still applies. A queue acknowledgement means the action is
+waiting to be processed.
+
+Use `log_start`, `hwlog_start`, `log_stop`, and `log_columns` for CSV
+logging. [USB telemetry format](usb-telemetry.md)
+
+## Debug-only commands
+
+Build with `make B6NEO_DEBUG=1` to enable these commands. [Debug build options](other-fw-engineering-notes.md#debug-builds-and-memory-tracing)
+
+| Command | Action |
+| --- | --- |
+| `enable_sim_outputs` | Simulate actuator commands until reset. |
+| `freeze_flash` | Acknowledge valid flash writes without erasing or programming flash until reset. |
+| `sim_pd off\|none\|27\|65\|100` | Restore real PD polling or simulate no connection, 27 W, 65 W, or 100 W. |
+| `ta_cells <c1> <c2> <c3> <c4> <c5> <c6>` | Override the six cell ADC slots. |
+| `ta_io <input> <output> <current> <adc2>` | Override the input voltage, output voltage, output current, and fast output voltage ADC slots. |
+| `ta_others <aux> <thermistor> <polarity>` | Override the auxiliary analog, thermistor, and polarity sense slots. |
+| `ta_set <slot> <value>` | Override one ADC slot by raw index. |
+| `see` | Print one `millis;screen;selected-item` record. |
+| `set_selected_value <value>` | Set and confirm the currently focused setting. |
+
+ADC overrides take signed decimal raw counts. A negative count restores the
+hardware reading for that slot. The charger still uses the input voltage ADC
+reading to check the supply when PD is simulated.
+
+`enable_sim_outputs` parks the physical power stage, input-path control,
+cell discharge, fan, and buzzer immediately. USB CDC, the backlight, and the
+sensor buses stay active. Hardware CSV ADC columns reflect active ADC
+overrides. With output simulation enabled, actuator fields report simulated
+commands. A simulated PWM pin's GPIO bit is set if the waveform would be
+high during any part of the cycle.
+
+With `freeze_flash` enabled, reads still return stored data. The System Upgrade
+screen acknowledges a request without rebooting.
+
+Screen and item names reported by `see` are stable across UI languages.
+An unfocused item is reported as `none`. When scripting button input, poll
+`see` for the expected screen and selection before sending a value.
+
+`set_selected_value` opens the focused editor if necessary. Use decimals in
+the units shown on screen, such as `4.25` for volts. Choice pickers accept a
+zero-based index or the displayed option text. Use `Passthru` for the
+Smoke Stopper voltage option and `off` to disable a task limit. Invalid or
+out-of-range values return an error. Navigation and Start rows are
+unavailable for editing.
+
+## Memory trace reports
+
+With `B6NEO_MEMORY_TRACE=1`, opening a screen or dialog emits one line.
+
+```text
+<millis:tag:heap_unclaimed:stack_low_water:lvgl_free:lvgl_largest_free>
+```
+
+| Memory field | Meaning in bytes |
+| --- | --- |
+| `heap_unclaimed` | SRAM the C heap can still claim, excluding blocks managed by the C library. Keil reports zero because its runtime receives the full heap range at startup. |
+| `stack_low_water` | Reserved stack still untouched since boot. Zero means the watermark reached the bottom of the reserve. |
+| `lvgl_free` | Total free space in LVGL's separate memory pool. |
+| `lvgl_largest_free` | Largest free block in the LVGL memory pool. |
+
+Reports share the CLI transmit buffer and are dropped when a full line
+cannot fit.
