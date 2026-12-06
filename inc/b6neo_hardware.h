@@ -2,25 +2,12 @@
 #define B6NEO_HARDWARE_H
 
 /*
- * SkyRC B6neo board mappings recovered from the v2.17 image. The teardown
- * identifies the MCU as CKS32F103RET6.
-
- * *
- * See docs/reverse-engineering-notes.md.
+ * SkyRC B6neo board mappings recovered from the v2.17 image. The teardown identifies the MCU as CKS32F103RET6. See
+ * docs/reverse-engineering-notes.md.
  *
- * The GPIO ports, pin masks, ADC channels, and timers use STM32F1
- *
-
- * * CMSIS/HAL
- * names. Include the appropriate driver headers where those names are used.
- * The STM32F103xE
- *
- *
- * compatibility definitions come from the ST headers.
- * Board wiring and revision differences still need
- * confirmation
-
- * * on hardware.
+ * The GPIO ports, pin masks, ADC channels, and timers use STM32F1 CMSIS/HAL names. Include the appropriate driver
+ * headers where those names are used. The STM32F103xE compatibility definitions come from the ST headers. Board wiring
+ * and revision differences still need confirmation on hardware.
  */
 
 /* Board version displayed by the stock System Info screen. */
@@ -44,21 +31,12 @@
 #define B6NEO_BUTTON_PRESSED_STATE GPIO_PIN_RESET
 
 /*
- * Fan, buzzer, and LCD backlight. HAL_TIM_MspPostInit sets PB6/PB7 to TIM4
- * alternate function initially.
+ * Fan, buzzer, and LCD backlight. HAL_TIM_MspPostInit sets PB6/PB7 to TIM4 alternate function initially.
+ * board_init_fan_gpio (FUN_0802321c) changes PB7 back to a GPIO output held low.
  *
+ * update_temperature_and_fan_control drives the fan via DAT_08013bb8. set_buzzer_tone uses TIM2 CCR1.
  *
- * board_init_fan_gpio (FUN_0802321c) changes
- * PB7 back to a GPIO output held low.
- *
- * update_temperature_and_fan_control
-
- * * drives the fan via DAT_08013bb8.
- * set_buzzer_tone uses TIM2 CCR1.
- *
- * lcd_set_backlight_duty_percent and
- * lcd_service_backlight use TIM4 CCR1
- * via DAT_0800d110 and DAT_0801e04c.
+ * lcd_set_backlight_duty_percent and lcd_service_backlight use TIM4 CCR1 via DAT_0800d110 and DAT_0801e04c.
  */
 #define B6NEO_FAN_PORT              GPIOB
 #define B6NEO_FAN_PIN               GPIO_PIN_7
@@ -73,26 +51,12 @@
 #define B6NEO_LCD_BACKLIGHT_CHANNEL TIM_CHANNEL_1
 
 /*
- * LCD 8080-style, 8-bit parallel bus. D0 through D7 are PC6 through PC13
- * in order. lcd_set_bus_input and
+ * LCD 8080-style, 8-bit parallel bus. D0 through D7 are PC6 through PC13 in order. lcd_set_bus_input and
+ * lcd_set_bus_output use mask 0x3FC0. lcd_write_data8 and lcd_write_command set PB3 high for data and low for
+ * commands, assert PB11 low, and pulse PD2 low. lcd_read_data8 pulses PB15 low and puts PD2 high.
  *
- *
- * lcd_set_bus_output use mask 0x3FC0.
- * lcd_write_data8 and lcd_write_command set PB3 high for data and low for
- *
- *
-
- * * commands, assert PB11 low, and pulse PD2 low. lcd_read_data8 pulses PB15
- * low and puts PD2 high.
- *
- * lcd_reset_and_init
- * pulses PB12 low.
- * Old GPIO references include DAT_080194c8, gpiob_bsrr_addr_080194c4,
- *
- *
- * gpiod_brr_addr_080194cc,
- * gpiob_bsrr_addr_08019388, DAT_08019428,
- * and DAT_08019474.
+ * lcd_reset_and_init pulses PB12 low. Old GPIO references include DAT_080194c8, gpiob_bsrr_addr_080194c4,
+ * gpiod_brr_addr_080194cc, gpiob_bsrr_addr_08019388, DAT_08019428, and DAT_08019474.
  */
 #define B6NEO_LCD_DATA_PORT            GPIOC
 #define B6NEO_LCD_DATA_SHIFT           6u
@@ -111,16 +75,8 @@
 #define B6NEO_LCD_HEIGHT_PIXELS        128u
 
 /*
- * USB-PD controller bus. The teardown suggests Southchip SC2021A.
- * HAL_I2C_MspInit selects I2C1 remap and
- *
- *
- * alternate
- * function open-drain on DAT_080163c4. board_init_i2c1 and
- * reinitialize_usb_pd_i2c (FUN_08023274) set
-
-
- * * * 100 kHz.
+ * USB-PD controller bus. The teardown suggests Southchip SC2021A. HAL_I2C_MspInit selects I2C1 remap and alternate
+ * function open-drain on DAT_080163c4. board_init_i2c1 and reinitialize_usb_pd_i2c (FUN_08023274) set 100 kHz.
  * usb_pd_i2c_shifted_address_ptr_08014674 stores 0x42 for HAL.
  */
 #define B6NEO_USB_PD_I2C              I2C1
@@ -132,24 +88,11 @@
 #define B6NEO_USB_PD_I2C_ADDRESS_7BIT 0x21u
 
 /*
- * Output stage. board_init_tim1 and HAL_TIM_MspPostInit configure both
- * normal and complementary outputs.
+ * Output stage. board_init_tim1 and HAL_TIM_MspPostInit configure both normal and complementary outputs.
+ * board_configure_power_stage_pwm (FUN_08023304) reconfigures the same TIM1 handle during application startup. The
+ * stock Debug screen's Bo and Bu compare values are TIM1 CCR1 and CCR2. Rel_en drives PB5 high to enable the
  *
- *
- * board_configure_power_stage_pwm
- * (FUN_08023304) reconfigures the same TIM1 handle during application startup.
- *
-
- * *
- * The stock Debug screen's Bo and Bu compare values are TIM1 CCR1 and CCR2.
- * Rel_en drives PB5 high to enable
- * the
- *
- * output. See start_output_pwm_channels,
- * disable_pb5_and_clear_output_pwm (gpiob_brr_addr_0803f82c), and
-
- * *
- *
+ * output. See start_output_pwm_channels, disable_pb5_and_clear_output_pwm (gpiob_brr_addr_0803f82c), and
  * stop_charger_output_and_clear_mode (gpiob_brr_addr_08025a04).
  */
 #define B6NEO_POWER_STAGE_PWM_TIMER     TIM1
@@ -169,16 +112,9 @@
 #define B6NEO_OUTPUT_DISABLE_STATE      GPIO_PIN_RESET
 
 /*
- * PB4 is set when the USB-PD input is accepted and is also driven by the
- * input overvoltage path. The circuit it
-
-
- * * * controls is unverified.
- * See refresh_input_source_and_voltage_status and
- *
- *
- *
- * process_adc1_scan_and_update_measurements (DAT_08018dcc and DAT_08021508).
+ * PB4 is set when the USB-PD input is accepted and is also driven by the input overvoltage path. The circuit it
+ * controls is unverified. See refresh_input_source_and_voltage_status and process_adc1_scan_and_update_measurements
+ * (DAT_08018dcc and DAT_08021508).
  */
 #define B6NEO_INPUT_PATH_CONTROL_PORT GPIOB
 #define B6NEO_INPUT_PATH_CONTROL_PIN  GPIO_PIN_4
@@ -210,14 +146,10 @@
 #define B6NEO_BALANCE_DISCHARGE_STATE GPIO_PIN_SET
 
 /*
- * Cell voltage mux. select_cell_voltage_mux_channel writes select bit 0 to PC2 and bit 1 to PC3
- * via
+ * Cell voltage mux. select_cell_voltage_mux_channel writes select bit 0 to PC2 and bit 1 to PC3 via
  *
- * DAT_08023188.
- * The scan table at 0x0804065C (DAT_08025734) routes
- * cells 3 through 6 to ADC1 IN2 with the select
-
- * * values below.
+ * DAT_08023188. The scan table at 0x0804065C (DAT_08025734) routes cells 3 through 6 to ADC1 IN2 with the select
+ * values below.
  */
 #define B6NEO_CELL_MUX_SELECT_PORT  GPIOC
 #define B6NEO_CELL_MUX_SELECT_0_PIN GPIO_PIN_2
@@ -228,23 +160,12 @@
 #define B6NEO_CELL_6_MUX_SELECT     1u
 
 /*
- * ADC1 reprograms regular rank 1 in configure_and_start_next_adc_sample using the stock scan table
- * at
+ * ADC1 reprograms regular rank 1 in configure_and_start_next_adc_sample using the stock scan table at
  *
- * 0x0804065C.
- * The decoded slots below index DAT_080214ec. They differ
- * from the scan index because some channels
-
- * * are sampled
- * multiple times.
- * HAL_ADC_MspInit binds DMA1 channel 1 (DAT_08014cdc) to ADC1.
- *
- *
- * calibrate_adcs_and_start_adc1_dma
- * (FUN_0800cb48) starts a 36-sample DMA
- * transfer. ADC2 independently reads PA7
-
- * * for the fast overvoltage check.
+ * 0x0804065C. The decoded slots below index DAT_080214ec. They differ from the scan index because some channels are
+ * sampled multiple times. HAL_ADC_MspInit binds DMA1 channel 1 (DAT_08014cdc) to ADC1.
+ * calibrate_adcs_and_start_adc1_dma (FUN_0800cb48) starts a 36-sample DMA transfer. ADC2 independently reads PA7 for
+ * the fast overvoltage check.
  */
 #define B6NEO_SCAN_ADC                  ADC1
 #define B6NEO_SCAN_ADC_DMA_CHANNEL      DMA1_Channel1
@@ -293,20 +214,10 @@
 #define B6NEO_POLARITY_SENSE_CHANNEL ADC_CHANNEL_10
 
 /*
- * Other MCU connections. TIM3 runs the board's periodic service without a
- * pin output (board_init_tim3 and
- *
- *
- * HAL_TIM_PeriodElapsedCallback). PA11/PA12 are the MCU's USB
- * data pins. Stock board_init_gpio drives both high at
-
-
- * * * startup. The RS2228
- * observed in the teardown can switch a USB pair. Its connections to this
- * pair and the
-
- * *
- * connector, control wiring, and D+ pull-up location need tracing.
+ * Other MCU connections. TIM3 runs the board's periodic service without a pin output (board_init_tim3 and
+ * HAL_TIM_PeriodElapsedCallback). PA11/PA12 are the MCU's USB data pins. Stock board_init_gpio drives both high at
+ * startup. The RS2228 observed in the teardown can switch a USB pair. Its connections to this pair and the connector,
+ * control wiring, and D+ pull-up location need tracing.
  */
 #define B6NEO_BOARD_SERVICE_TIMER TIM3
 #define B6NEO_USB_DM_PORT         GPIOA

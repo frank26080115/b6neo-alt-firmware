@@ -35,10 +35,8 @@ int32_t elapsed_hal_ticks(uint32_t start_ms)
 {
     const uint32_t now_ms = HAL_GetTick();
 
-    /* Stock compares signed tick values and adds INT32_MAX when the current
-   * value sorts before the saved value.
-
-     * * The result remains signed. */
+    /* Stock compares signed tick values and adds INT32_MAX when the current value sorts before the saved value. The
+     * result remains signed. */
     const uint32_t elapsed_ms = now_ms - start_ms;
     if ((int32_t)now_ms < (int32_t)start_ms)
     {

@@ -1,15 +1,9 @@
 /*
  * USB-C Power Delivery input policy.
  *
- * Own the external PD controller's register protocol, capability
- *
- *
- * negotiation, and input status and fault
- * reporting. Use middle/i2c.c for bus transactions. Publish the available
-
- * *
- * input budget for charge management
- * and review behavior when the source disconnects or renegotiates.
+ * Own the external PD controller's register protocol, capability negotiation, and input status and fault reporting.
+ * Use middle/i2c.c for bus transactions. Publish the available input budget for charge management and review behavior
+ * when the source disconnects or renegotiates.
  */
 
 #include "usb_pd.h"
@@ -56,7 +50,29 @@ static uint8_t           dc_input_out_of_range_count;                           
 static volatile usb_pd_simulation_t usb_pd_simulation;
 #endif
 
-static bool pd_status_is_fresh(void);
+/*
+ * Stock v2.17 decompilation for porting review. The teardown suggests a Southchip SC2021A. The register
+ *
+ * behavior below comes from the stock image. See docs/reverse-engineering-notes.md.
+ *
+ * Read 33 bytes from register 0x00 at I2C address 0x21 (HAL address 0x42). Both writes and the read use 8-bit register
+ * addresses and a 1000 ms timeout. After the 12-byte setup write succeeds, update cached raw_status[0x20] in place and
+ * write that byte to register 0x20. Keep the three bit updates in order and retain the other bits from the cache.
+ *
+ * The foreground loop polls every 300 HAL ticks when setup has succeeded.
+ *
+ * When setup has failed it deinitializes I2C1, calls reinitialize_usb_pd_i2c to reinitialize the bus at 100 kHz, then
+ * retries setup. A poll failure is stored separately and leaves the decoded status alone. The 100-tick power and
+ * protection service updates
+ *
+ * source state using both status bytes and the measured input voltage.
+ *
+ * Both I2C routines return the HAL result in r0. The stock callers store its low byte and leave the unrelated r1 value
+ * alone.
+ */
+
+/* Exact setup payload at stock address 0x08040904. */
+static const uint8_t usb_pd_setup_bytes[12] = {0x7F, 0x3C, 0x3C, 0x3C, 0x3C, 0x3C, 0xC8, 0x32, 0x64, 0xC8, 0x32, 0x64};
 
 _Static_assert(offsetof(usb_pd_input_status_t, scaled_reg_01) == 0x02, "stock PD scaled samples offset");
 _Static_assert(offsetof(usb_pd_input_status_t, status_reg_10) == 0x1D, "stock PD status offset");
@@ -65,62 +81,15 @@ _Static_assert(offsetof(usb_pd_input_status_t, contract_current_ma) == 0x22, "st
 _Static_assert(offsetof(usb_pd_input_status_t, packed_regs_1c_1d) == 0x32, "stock PD packed status offset");
 _Static_assert(offsetof(usb_pd_input_status_t, control_reg_20) == 0x36, "stock PD control offset");
 
-void restart_dc_input_startup_window(void)
-{
-    dc_input_startup_samples_remaining = DC_INPUT_STARTUP_SAMPLE_COUNT;
-}
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
 
-/*
- * Stock v2.17 decompilation for porting review. The teardown suggests a
- * Southchip SC2021A. The register
- * behavior
+static bool pd_status_is_fresh(void);
 
- * * below comes from the stock image.
- * See docs/reverse-engineering-notes.md.
- *
- * Read 33 bytes from
- * register 0x00
- * at
- * I2C address 0x21 (HAL address 0x42).
- * Both writes and the read use 8-bit register addresses
- * and a 1000 ms
- * timeout.
-
- * * After the 12-byte setup write succeeds, update cached raw_status[0x20] in
- * place
- * and write that byte
- * to register
- * 0x20. Keep the three bit updates in
- * order and retain the other bits from the
- * cache.
- *
- * The
- * foreground loop
- * polls every 300 HAL ticks when setup has succeeded.
- * When setup has failed
- * it deinitializes
- * I2C1, calls
- * reinitialize_usb_pd_i2c to reinitialize
- * the bus at 100 kHz, then retries setup.
- * A poll failure is
- * stored
- * separately and leaves
- * the decoded status alone. The 100-tick power and protection
- * service updates
- *
- * source state
- * using both status bytes and the measured input voltage.
- *
- * Both I2C routines
- * return the HAL result
- * in r0. The
- * stock callers store its
- * low byte and leave the unrelated r1 value alone.
-
- */
-
-/* Exact setup payload at stock address 0x08040904. */
-static const uint8_t usb_pd_setup_bytes[12] = {0x7F, 0x3C, 0x3C, 0x3C, 0x3C, 0x3C, 0xC8, 0x32, 0x64, 0xC8, 0x32, 0x64};
+// -----------------------------------------------------------------------------
+// PD Controller and Input Policy
+// -----------------------------------------------------------------------------
 
 /* 0x08018ED0 - Write the USB-C input controller setup block and control byte. */
 HAL_StatusTypeDef configure_usb_pd_input_controller(void)
@@ -152,12 +121,8 @@ HAL_StatusTypeDef configure_usb_pd_input_controller(void)
     return i2c_result;
 }
 
-/* 0x080144E8 - Poll 33 bytes at register 0x00, I2C target 0x21.
- * The controller part is unresolved. The contract
- *
-
- * * voltage and current
- * are confirmed by their use in the display and output power budget. */
+/* 0x080144E8 - Poll 33 bytes at register 0x00, I2C target 0x21. The controller part is unresolved. The contract
+ * voltage and current are confirmed by their use in the display and output power budget. */
 HAL_StatusTypeDef poll_usb_pd_input_status(void)
 
 {
@@ -219,11 +184,8 @@ HAL_StatusTypeDef poll_usb_pd_input_status(void)
     return i2c_result;
 }
 
-/* 0x08018CA4 - Update the input path and debounce the DC input limits.
- * The stock holdoff only advances while the
- *
-
- * * main supply is above 8 V. */
+/* 0x08018CA4 - Update the input path and debounce the DC input limits. The stock holdoff only advances while the main
+ * supply is above 8 V. */
 void refresh_input_source_and_voltage_status(volatile charger_input_status_t* input,
                                              secondary_settings_record_t*     settings)
 {
@@ -292,6 +254,11 @@ void refresh_input_source_and_voltage_status(volatile charger_input_status_t* in
     }
 }
 
+void restart_dc_input_startup_window(void)
+{
+    dc_input_startup_samples_remaining = DC_INPUT_STARTUP_SAMPLE_COUNT;
+}
+
 bool usb_pd_reports_input_ready(void)
 {
     return pd_status_is_fresh() && charger_input_state.input_voltage_mv >= B6NEO_INPUT_ABSENT_THRESHOLD_MV &&
@@ -335,10 +302,8 @@ void usb_pd_set_simulation(usb_pd_simulation_t mode)
         return;
     }
 
-    /* Use the normal source and budget logic with a synthetic controller report.
-     * Input voltage still comes from
-
-     * * the ADC. Leaving simulation requires a new hardware report. */
+    /* Use the normal source and budget logic with a synthetic controller report. Input voltage still comes from the
+     * ADC. Leaving simulation requires a new hardware report. */
     const uint8_t  ready          = simulated_contracts[mode].current_ma != 0 ? USB_PD_INPUT_STATUS_BIT : 0;
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();

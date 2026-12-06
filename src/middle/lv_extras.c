@@ -2,6 +2,7 @@
  * B6neo-specific LVGL port setup and widget helpers.
  *
  * Register the display and keypad with LVGL. The LCD
+ *
  * module
  * owns panel
  * transfers and the screens module owns navigation and input dispatch.
@@ -29,16 +30,15 @@ static lv_group_t*   keypad_group;  /* Stock 0x20001AD4. */
 lv_style_t menu_roller_background_style;
 lv_style_t menu_roller_selected_style;
 
-static void modify_keypad_focus_style(lv_group_t* group, lv_style_t* style)
-{
-    (void)group;
-    style->body.main_color   = LV_COLOR_RED;
-    style->body.grad_color   = LV_COLOR_RED;
-    style->body.border.width = 10;
-    style->body.border.opa   = LV_OPA_50;
-    style->body.border.part  = LV_BORDER_FULL;
-    style->body.opa          = LV_OPA_50;
-}
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
+
+static void modify_keypad_focus_style(lv_group_t* group, lv_style_t* style);
+
+// -----------------------------------------------------------------------------
+// LVGL Driver Setup
+// -----------------------------------------------------------------------------
 
 void lv_port_indev_init(lv_indev_t* additional_keypad)
 {
@@ -118,4 +118,19 @@ void initialize_menu_roller_styles(const lv_font_t* font)
     menu_roller_selected_style.body.radius     = 0;
     menu_roller_selected_style.text.font       = font;
     menu_roller_selected_style.text.color      = LV_COLOR_BLACK;
+}
+
+// -----------------------------------------------------------------------------
+// Style Helpers
+// -----------------------------------------------------------------------------
+
+static void modify_keypad_focus_style(lv_group_t* group, lv_style_t* style)
+{
+    (void)group;
+    style->body.main_color   = LV_COLOR_RED;
+    style->body.grad_color   = LV_COLOR_RED;
+    style->body.border.width = 10;
+    style->body.border.opa   = LV_OPA_50;
+    style->body.border.part  = LV_BORDER_FULL;
+    style->body.opa          = LV_OPA_50;
 }

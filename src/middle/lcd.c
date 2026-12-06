@@ -1,17 +1,9 @@
 /*
  * LVGL display bridge for the charger LCD.
  *
- * Own controller setup, display geometry and orientation, pixel
- *
-
- * *
- * transfers, backlight control, and LVGL flush completion.
- * Coordinate buffer ownership across DMA transfers if
-
- * *
- * used.
- * The screens module owns widgets, formatting, and
- * navigation.
+ * Own controller setup, display geometry and orientation, pixel transfers, backlight control, and LVGL flush
+ * completion. Coordinate buffer ownership across DMA transfers if used. The screens module owns widgets, formatting,
+ * and navigation.
  */
 
 #include "middle/lcd.h"
@@ -93,129 +85,9 @@ void lcd_lvgl_flush(lv_disp_drv_t* display_driver, const lv_area_t* area, lv_col
     lv_disp_flush_ready(display_driver);
 }
 
-bool lcd_debug_redraw(void)
-{
-    lcd_debug_draw_started_ms = HAL_GetTick();
-    lcd_debug_draw_failed     = false;
-    lcd_debug_draw_enabled    = true;
-    lv_obj_invalidate(lv_scr_act());
-    lv_refr_now(NULL);
-    lcd_debug_draw_enabled = false;
-    return !lcd_debug_draw_failed;
-}
-
-static void lcd_fill_rect_color(
-    uint16_t x_start, uint16_t y_start, uint16_t x_end_exclusive, uint16_t y_end_exclusive, lv_color_t color)
-{
-    lcd_set_write_window(x_start, y_start, x_end_exclusive - 1, y_end_exclusive - 1);
-    for (uint16_t y = y_start; y < y_end_exclusive; ++y)
-    {
-        for (uint16_t x = x_start; x < x_end_exclusive; ++x)
-        {
-            lcd_write_1pixel(color);
-        }
-    }
-}
-
-static void lcd_write_rect_pixels(int x_start, int y_start, int x_end, int y_end, const lv_color_t* pixel_buffer)
-
-{
-    const uint16_t pixel_count = (uint16_t)(((x_end - x_start) + 1U) * ((y_end - y_start) + 1U));
-    WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BRR, B6NEO_LCD_CHIP_SELECT_PIN);
-    lcd_set_write_window(x_start, y_start, x_end, y_end);
-    lcd_write_pixel_buffer(pixel_buffer, pixel_count);
-    WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BSRR, B6NEO_LCD_CHIP_SELECT_PIN);
-    if (lcd_debug_draw_enabled && !lcd_debug_draw_failed)
-    {
-        lcd_debug_draw_failed = !lcd_report_rect_pixels(x_start, y_start, x_end, y_end, pixel_buffer, pixel_count);
-    }
-}
-
-static bool
-lcd_report_rect_pixels(int x_start, int y_start, int x_end, int y_end, const lv_color_t* pixels, uint16_t pixel_count)
-{
-    static const char hex_digits[] = "0123456789ABCDEF";
-    char              header[96];
-    const int         size = lv_snprintf(header,
-                                         sizeof(header),
-                                         "lcd_write_rect_pixels(%d,%d,%d,%d,0x%08lX) count=%u depth=%u\r\n[\r\n",
-                                         x_start,
-                                         y_start,
-                                         x_end,
-                                         y_end,
-                                         (unsigned long)(uintptr_t)pixels,
-                                         (unsigned)pixel_count,
-                                         (unsigned)LV_COLOR_DEPTH);
-    if (size < 0 || (size_t)size >= sizeof(header) || !lcd_debug_write(header, (size_t)size))
-    {
-        return false;
-    }
-
-    char   packet[LCD_DEBUG_PACKET_BYTES];
-    size_t used = 0;
-    for (uint16_t index = 0; index < pixel_count; ++index)
-    {
-        const uint32_t value = pixels[index].full;
-        packet[used++]       = '0';
-        packet[used++]       = 'x';
-        for (unsigned digit = LCD_DEBUG_HEX_DIGITS; digit > 0; --digit)
-        {
-            packet[used++] = hex_digits[(value >> ((digit - 1u) * 4u)) & 0xFu];
-        }
-        if (index + 1u < pixel_count)
-        {
-            packet[used++] = ',';
-        }
-        if (used + LCD_DEBUG_HEX_DIGITS + 5u > sizeof(packet) || index + 1u == pixel_count)
-        {
-            packet[used++] = '\r';
-            packet[used++] = '\n';
-            if (!lcd_debug_write(packet, used))
-            {
-                return false;
-            }
-            used = 0;
-        }
-    }
-    return lcd_debug_write("]\r\n", 3);
-}
-
-static bool lcd_debug_write(const char* text, size_t size)
-{
-    uint32_t last_progress_ms = HAL_GetTick();
-    while (size != 0)
-    {
-        const uint32_t now_ms = HAL_GetTick();
-        if (now_ms - last_progress_ms >= LCD_DEBUG_USB_STALL_MS ||
-            now_ms - lcd_debug_draw_started_ms >= LCD_DEBUG_DRAW_TIMEOUT_MS)
-        {
-            return false;
-        }
-        const size_t sent = usb_cdc_write(text, size);
-        if (sent != 0)
-        {
-            text += sent;
-            size -= sent;
-            last_progress_ms = now_ms;
-            HAL_IWDG_Refresh(&board_watchdog);
-        }
-    }
-    return true;
-}
-
-static void lcd_set_write_window(uint16_t x_start, uint16_t y_start, uint16_t x_end, uint16_t y_end)
-
-{
-    if (lcd_controller_id == LCD_CONTROLLER_ID_83)
-    {
-        lcd_set_window_panel_id_83(x_start, y_start, x_end, y_end);
-    }
-    else if (lcd_controller_id == LCD_CONTROLLER_ID_98)
-    {
-        lcd_set_window_panel_id_98(x_start, y_start, x_end, y_end);
-    }
-    return;
-}
+// -----------------------------------------------------------------------------
+// Backlight Control
+// -----------------------------------------------------------------------------
 
 /* Service LCD backlight startup and input-power transitions. */
 void lcd_service_backlight(lcd_backlight_state_t* backlight_state)
@@ -279,6 +151,51 @@ void lcd_set_backlight_duty_percent(uint32_t duty_percent)
     float    scaled_duty                = (float)lcd_backlight_pwm_timer.Init.Period * (float)duty_percent;
     uint16_t compare                    = (uint16_t)(uint32_t)(scaled_duty / 100.0f);
     __HAL_TIM_SET_COMPARE(&lcd_backlight_pwm_timer, B6NEO_LCD_BACKLIGHT_CHANNEL, compare);
+}
+
+// -----------------------------------------------------------------------------
+// Panel and Pixel Transfers
+// -----------------------------------------------------------------------------
+
+static void lcd_fill_rect_color(
+    uint16_t x_start, uint16_t y_start, uint16_t x_end_exclusive, uint16_t y_end_exclusive, lv_color_t color)
+{
+    lcd_set_write_window(x_start, y_start, x_end_exclusive - 1, y_end_exclusive - 1);
+    for (uint16_t y = y_start; y < y_end_exclusive; ++y)
+    {
+        for (uint16_t x = x_start; x < x_end_exclusive; ++x)
+        {
+            lcd_write_1pixel(color);
+        }
+    }
+}
+
+static void lcd_write_rect_pixels(int x_start, int y_start, int x_end, int y_end, const lv_color_t* pixel_buffer)
+
+{
+    const uint16_t pixel_count = (uint16_t)(((x_end - x_start) + 1U) * ((y_end - y_start) + 1U));
+    WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BRR, B6NEO_LCD_CHIP_SELECT_PIN);
+    lcd_set_write_window(x_start, y_start, x_end, y_end);
+    lcd_write_pixel_buffer(pixel_buffer, pixel_count);
+    WRITE_REG(B6NEO_LCD_CHIP_SELECT_PORT->BSRR, B6NEO_LCD_CHIP_SELECT_PIN);
+    if (lcd_debug_draw_enabled && !lcd_debug_draw_failed)
+    {
+        lcd_debug_draw_failed = !lcd_report_rect_pixels(x_start, y_start, x_end, y_end, pixel_buffer, pixel_count);
+    }
+}
+
+static void lcd_set_write_window(uint16_t x_start, uint16_t y_start, uint16_t x_end, uint16_t y_end)
+
+{
+    if (lcd_controller_id == LCD_CONTROLLER_ID_83)
+    {
+        lcd_set_window_panel_id_83(x_start, y_start, x_end, y_end);
+    }
+    else if (lcd_controller_id == LCD_CONTROLLER_ID_98)
+    {
+        lcd_set_window_panel_id_98(x_start, y_start, x_end, y_end);
+    }
+    return;
 }
 
 static void lcd_init_panel_id_83(void)
@@ -611,12 +528,9 @@ static void lcd_write_data16(uint16_t value)
     lcd_write_data8((uint8_t)value);
 }
 
-/* Keep the stock parallel-bus write sequence on the pixel path. The two ODR
- * updates touch the data lanes and
- * leave
-
-
- * * * the other GPIOC pins alone. */
+/* Keep the stock parallel-bus write sequence on the pixel path. The two ODR updates touch the data lanes and
+ *
+ * leave the other GPIOC pins alone. */
 static void lcd_write_data8(uint8_t value)
 {
     WRITE_REG(B6NEO_LCD_REGISTER_SELECT_PORT->BSRR, B6NEO_LCD_REGISTER_SELECT_PIN);
@@ -644,13 +558,97 @@ static void lcd_delay_ms(uint32_t delay_ms)
     HAL_Delay(delay_ms);
 }
 
-/* 0x0802C486 - Empty firmware hook called from lv_port_disp_init before the display buffers and driver are
- *
- * registered.
-
+/* 0x0802C486 - Empty firmware hook called from lv_port_disp_init before the display buffers and driver are registered.
  */
 void lv_port_disp_hardware_init_stub(void)
 
 {
     return;
+}
+
+// -----------------------------------------------------------------------------
+// Debug / Logging Helpers
+// -----------------------------------------------------------------------------
+
+bool lcd_debug_redraw(void)
+{
+    lcd_debug_draw_started_ms = HAL_GetTick();
+    lcd_debug_draw_failed     = false;
+    lcd_debug_draw_enabled    = true;
+    lv_obj_invalidate(lv_scr_act());
+    lv_refr_now(NULL);
+    lcd_debug_draw_enabled = false;
+    return !lcd_debug_draw_failed;
+}
+
+static bool
+lcd_report_rect_pixels(int x_start, int y_start, int x_end, int y_end, const lv_color_t* pixels, uint16_t pixel_count)
+{
+    static const char hex_digits[] = "0123456789ABCDEF";
+    char              header[96];
+    const int         size = lv_snprintf(header,
+                                         sizeof(header),
+                                         "lcd_write_rect_pixels(%d,%d,%d,%d,0x%08lX) count=%u depth=%u\r\n[\r\n",
+                                         x_start,
+                                         y_start,
+                                         x_end,
+                                         y_end,
+                                         (unsigned long)(uintptr_t)pixels,
+                                         (unsigned)pixel_count,
+                                         (unsigned)LV_COLOR_DEPTH);
+    if (size < 0 || (size_t)size >= sizeof(header) || !lcd_debug_write(header, (size_t)size))
+    {
+        return false;
+    }
+
+    char   packet[LCD_DEBUG_PACKET_BYTES];
+    size_t used = 0;
+    for (uint16_t index = 0; index < pixel_count; ++index)
+    {
+        const uint32_t value = pixels[index].full;
+        packet[used++]       = '0';
+        packet[used++]       = 'x';
+        for (unsigned digit = LCD_DEBUG_HEX_DIGITS; digit > 0; --digit)
+        {
+            packet[used++] = hex_digits[(value >> ((digit - 1u) * 4u)) & 0xFu];
+        }
+        if (index + 1u < pixel_count)
+        {
+            packet[used++] = ',';
+        }
+        if (used + LCD_DEBUG_HEX_DIGITS + 5u > sizeof(packet) || index + 1u == pixel_count)
+        {
+            packet[used++] = '\r';
+            packet[used++] = '\n';
+            if (!lcd_debug_write(packet, used))
+            {
+                return false;
+            }
+            used = 0;
+        }
+    }
+    return lcd_debug_write("]\r\n", 3);
+}
+
+static bool lcd_debug_write(const char* text, size_t size)
+{
+    uint32_t last_progress_ms = HAL_GetTick();
+    while (size != 0)
+    {
+        const uint32_t now_ms = HAL_GetTick();
+        if (now_ms - last_progress_ms >= LCD_DEBUG_USB_STALL_MS ||
+            now_ms - lcd_debug_draw_started_ms >= LCD_DEBUG_DRAW_TIMEOUT_MS)
+        {
+            return false;
+        }
+        const size_t sent = usb_cdc_write(text, size);
+        if (sent != 0)
+        {
+            text += sent;
+            size -= sent;
+            last_progress_ms = now_ms;
+            HAL_IWDG_Refresh(&board_watchdog);
+        }
+    }
+    return true;
 }

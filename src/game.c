@@ -238,17 +238,6 @@ void game_handle_key(b6neo_keypad_action_t action)
     }
 }
 
-static lv_obj_t* create_sprite(const lv_img_dsc_t* sprite)
-{
-    lv_obj_t* image = lv_img_create(game.board, NULL);
-    if (image != NULL)
-    {
-        /* LVGL retains the descriptor pointer and draws from its flash pixel array. */
-        lv_img_set_src(image, sprite);
-    }
-    return image;
-}
-
 static void restart_game(uint32_t now_ms)
 {
     game.lost          = false;
@@ -301,6 +290,17 @@ static void position_extinguisher(lv_coord_t y)
     const lv_coord_t x = lv_obj_get_width(game.board) - game_extinguisher_idle.header.w;
     lv_obj_set_pos(game.extinguisher, x, y);
     lv_obj_set_pos(game.shot, x - game_extinguisher_shot.header.w, y + 3);
+}
+
+static lv_obj_t* create_sprite(const lv_img_dsc_t* sprite)
+{
+    lv_obj_t* image = lv_img_create(game.board, NULL);
+    if (image != NULL)
+    {
+        /* LVGL retains the descriptor pointer and draws from its flash pixel array. */
+        lv_img_set_src(image, sprite);
+    }
+    return image;
 }
 
 static void refresh_telemetry(uint32_t now_ms)

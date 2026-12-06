@@ -1,21 +1,10 @@
 /*
  * Board ADC acquisition on top of the STM32 HAL.
  *
- * Own board channel selection, sampling or DMA
- * coordination,
-
-
-
- * * * *
- * and delivery of coherent raw readings with
- * status. Use b6neo_hardware.h for channel
- * mappings. Keep
+ * Own board channel selection, sampling or DMA coordination, and delivery of coherent raw readings with status. Use
+ * b6neo_hardware.h for channel mappings. Keep calibrated
  *
- *
- * calibrated
- *
- * engineering units and charger policy in
- * their application modules.
+ * engineering units and charger policy in their application modules.
  */
 
 #include "middle/adc.h"
@@ -38,7 +27,8 @@ enum
     ADC_MUX_SELECT_LOW_BIT    = 1,
     ADC_MUX_SELECT_HIGH_BIT   = 2,
     /* The conversion time of a full scan is about 12 ms at 12 MHz. */
-    ADC1_FULL_SCAN_TIMEOUT_MS = 50,
+    ADC1_FULL_SCAN_TIMEOUT_MS  = 50,
+    ADC2_CONVERSION_TIMEOUT_MS = 5,
 };
 
 _Static_assert(ADC1_RESULT_CELL_6 - ADC1_RESULT_CELL_1 + 1 == B6NEO_MAX_BALANCE_CELLS,
@@ -65,6 +55,8 @@ static volatile uint32_t adc1_scaled_results[ADC1_RESULT_COUNT];
 _Alignas(uint32_t) static uint16_t adc1_dma_samples[ADC1_DMA_TRANSFER_SAMPLES];
 static volatile uint16_t adc1_latest_scan_samples[ADC1_SCAN_ENTRY_COUNT];
 static volatile uint16_t adc2_last_output_voltage_raw_count;
+static uint32_t          adc2_last_conversion_tick_ms;
+static volatile bool     adc2_timeout_latched;
 static volatile uint32_t adc1_last_full_scan_tick_ms;
 static volatile bool     adc1_full_scan_received;
 static volatile bool     adc_fault_latched;
@@ -74,16 +66,8 @@ static volatile uint32_t adc1_startup_seed;
 volatile int16_t adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
 #endif
 
-/* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
- * mux and ADC selection, and
- *
-
- * *
-
-
- * * * output
-
- * * current is sampled three times per scan. */
+/* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same mux and ADC selection, and output
+ * current is sampled three times per scan. */
 static const adc_scan_entry_t adc1_scan_schedule[ADC1_SCAN_ENTRY_COUNT] = {
     {.mux_select = 0, .adc_channel = 3, .result_slot = ADC1_RESULT_CELL_1},
     {.mux_select = 0, .adc_channel = 1, .result_slot = ADC1_RESULT_CELL_2},
@@ -134,142 +118,14 @@ void calibrate_and_start_board_adcs(void)
         return;
     }
 
-    adc1_last_full_scan_tick_ms = HAL_GetTick();
+    adc1_last_full_scan_tick_ms  = HAL_GetTick();
+    adc2_last_conversion_tick_ms = adc1_last_full_scan_tick_ms;
     start_next_adc1_sample();
 }
 
-bool service_adc_scan_watchdog(void)
-{
-    /* Exclude the DMA callback while checking the deadline and latching a fault. */
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
-    if (!adc_fault_latched && HAL_GetTick() - adc1_last_full_scan_tick_ms >= ADC1_FULL_SCAN_TIMEOUT_MS)
-    {
-        latch_adc_acquisition_fault();
-    }
-    __set_PRIMASK(interrupt_mask);
-    return !adc_fault_latched;
-}
-
-bool adc_acquisition_fault_latched(void)
-{
-    return adc_fault_latched;
-}
-
-bool adc_scan_is_ready(void)
-{
-    return adc1_full_scan_received && !adc_fault_latched;
-}
-
-uint32_t adc1_get_scaled_result(adc1_result_slot_t slot)
-{
-#if B6NEO_DEBUG
-    const int16_t simulated = adc_simulated_readings[slot];
-    return simulated < 0 ? adc1_scaled_results[slot] : (uint32_t)simulated << 4;
-#else
-    return adc1_scaled_results[slot];
-#endif
-}
-
-uint16_t adc1_get_scan_raw_count(unsigned entry_index)
-{
-#if B6NEO_DEBUG
-    const unsigned slot      = adc1_scan_schedule[entry_index].result_slot;
-    const int16_t  simulated = adc_simulated_readings[slot];
-    return simulated < 0 ? adc1_latest_scan_samples[entry_index] : (uint16_t)simulated;
-#else
-    return adc1_latest_scan_samples[entry_index];
-#endif
-}
-
-uint16_t adc2_get_output_voltage_raw_count(void)
-{
-    const uint16_t count               = (uint16_t)HAL_ADC_GetValue(&fast_output_voltage_adc);
-    adc2_last_output_voltage_raw_count = count;
-    return adc2_get_last_output_voltage_raw_count();
-}
-
-uint16_t adc2_get_last_output_voltage_raw_count(void)
-{
-#if B6NEO_DEBUG
-    const int16_t simulated = adc_simulated_readings[ADC_SIMULATED_ADC2_OUTPUT_VOLTAGE];
-    return simulated < 0 ? adc2_last_output_voltage_raw_count : (uint16_t)simulated;
-#else
-    return adc2_last_output_voltage_raw_count;
-#endif
-}
-
-uint32_t adc_get_startup_seed(void)
-{
-    return adc1_startup_seed;
-}
-
-/* Enable the ADC clocks and analog GPIO, link the ADC1 DMA channel and configure the shared ADC IRQ. */
-void HAL_ADC_MspInit(ADC_HandleTypeDef* adc)
-{
-    GPIO_InitTypeDef analog_pins = {.Mode = GPIO_MODE_ANALOG, .Pull = GPIO_NOPULL};
-
-    if (adc->Instance == B6NEO_SCAN_ADC)
-    {
-        __HAL_RCC_ADC1_CLK_ENABLE();
-        __HAL_RCC_GPIOC_CLK_ENABLE();
-        __HAL_RCC_GPIOA_CLK_ENABLE();
-        analog_pins.Pin = B6NEO_POLARITY_SENSE_PIN | B6NEO_TEMPERATURE_SENSE_PIN;
-        HAL_GPIO_Init(B6NEO_POLARITY_SENSE_PORT, &analog_pins);
-        analog_pins.Pin = B6NEO_CELL_1_SENSE_PIN | B6NEO_CELL_2_SENSE_PIN | B6NEO_CELL_MUX_SENSE_PIN |
-                          B6NEO_OUTPUT_CURRENT_SENSE_PIN | B6NEO_INPUT_VOLTAGE_SENSE_PIN | B6NEO_AUX_ANALOG_SENSE_PIN |
-                          B6NEO_OUTPUT_VOLTAGE_SENSE_PIN;
-        HAL_GPIO_Init(B6NEO_CELL_1_SENSE_PORT, &analog_pins);
-
-        scan_adc_dma.Instance = B6NEO_SCAN_ADC_DMA_CHANNEL;
-        scan_adc_dma.Init     = (DMA_InitTypeDef){
-            .Direction           = DMA_PERIPH_TO_MEMORY,
-            .PeriphInc           = DMA_PINC_DISABLE,
-            .MemInc              = DMA_MINC_ENABLE,
-            .PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD,
-            .MemDataAlignment    = DMA_MDATAALIGN_HALFWORD,
-            .Mode                = DMA_NORMAL,
-            .Priority            = DMA_PRIORITY_HIGH,
-        };
-        if (HAL_DMA_Init(&scan_adc_dma) != HAL_OK)
-        {
-            fatal_error_handler();
-        }
-        __HAL_LINKDMA(adc, DMA_Handle, scan_adc_dma);
-    }
-    else if (adc->Instance == B6NEO_FAST_OUTPUT_VOLTAGE_ADC)
-    {
-        __HAL_RCC_ADC2_CLK_ENABLE();
-        __HAL_RCC_GPIOA_CLK_ENABLE();
-        analog_pins.Pin = B6NEO_AUX_ANALOG_SENSE_PIN | B6NEO_OUTPUT_VOLTAGE_SENSE_PIN;
-        HAL_GPIO_Init(B6NEO_OUTPUT_VOLTAGE_SENSE_PORT, &analog_pins);
-    }
-    else
-    {
-        return;
-    }
-    HAL_NVIC_SetPriority(ADC1_2_IRQn, ADC_SHARED_IRQ_PRIORITY, ADC_SHARED_IRQ_PRIORITY);
-    HAL_NVIC_EnableIRQ(ADC1_2_IRQn);
-}
-
-static uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count)
-{
-    if (sample_count < 2)
-    {
-        return 0;
-    }
-    uint32_t middle_samples_sum = 0;
-    uint16_t first_middle_index = sample_count / 4u;
-    uint16_t past_middle_index  = sample_count * 3u / 4u;
-
-    /* Sort in place so the first and last quartiles can be discarded. */
-    sort_u16_descending(samples, sample_count);
-    for (uint16_t sample_index = first_middle_index; sample_index < past_middle_index; ++sample_index)
-    {
-        middle_samples_sum += samples[sample_index];
-    }
-    return (uint16_t)(middle_samples_sum / (sample_count / 2u));
-}
+// -----------------------------------------------------------------------------
+// ADC1 Scan and DMA Handling
+// -----------------------------------------------------------------------------
 
 void adc1_finish_current_batch(bool publish_result)
 {
@@ -337,19 +193,181 @@ void start_next_adc1_sample(void)
         .SamplingTime =
             scan->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY ? ADC_SAMPLETIME_239CYCLES_5 : ADC_SAMPLETIME_71CYCLES_5,
     };
-    /* ADC must still be enabled after calibration. Waiting for it inside the DMA
-     * IRQ would block SysTick.
-     * The
-
-
-
-     * * * * HAL also discards the DMA start status. */
+    /* ADC must still be enabled after calibration. Waiting for it inside the DMA IRQ would block SysTick. The HAL also
+     * discards the DMA start status. */
     if (ADC_IS_ENABLE(&scan_adc) == RESET || HAL_ADC_ConfigChannel(&scan_adc, &channel_config) != HAL_OK ||
         HAL_DMA_GetState(&scan_adc_dma) != HAL_DMA_STATE_READY ||
         HAL_ADC_Start_DMA(&scan_adc, (uint32_t*)(void*)adc1_dma_samples, ADC1_DMA_TRANSFER_SAMPLES) != HAL_OK)
     {
         latch_adc_acquisition_fault();
     }
+}
+
+// -----------------------------------------------------------------------------
+// Sample Readback and Watchdogs
+// -----------------------------------------------------------------------------
+
+bool service_adc_scan_watchdog(void)
+{
+    /* Exclude the DMA callback while checking the deadline and latching a fault. */
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    if (!adc_fault_latched && HAL_GetTick() - adc1_last_full_scan_tick_ms >= ADC1_FULL_SCAN_TIMEOUT_MS)
+    {
+        latch_adc_acquisition_fault();
+    }
+    __set_PRIMASK(interrupt_mask);
+    return !adc_fault_latched;
+}
+
+bool adc_acquisition_fault_latched(void)
+{
+    return adc_fault_latched;
+}
+
+bool adc_scan_is_ready(void)
+{
+    return adc1_full_scan_received && !adc_fault_latched;
+}
+
+uint32_t adc1_get_scaled_result(adc1_result_slot_t slot)
+{
+#if B6NEO_DEBUG
+    const int16_t simulated = adc_simulated_readings[slot];
+    return simulated < 0 ? adc1_scaled_results[slot] : (uint32_t)simulated << 4;
+#else
+    return adc1_scaled_results[slot];
+#endif
+}
+
+uint16_t adc1_get_scan_raw_count(unsigned entry_index)
+{
+#if B6NEO_DEBUG
+    const unsigned slot      = adc1_scan_schedule[entry_index].result_slot;
+    const int16_t  simulated = adc_simulated_readings[slot];
+    return simulated < 0 ? adc1_latest_scan_samples[entry_index] : (uint16_t)simulated;
+#else
+    return adc1_latest_scan_samples[entry_index];
+#endif
+}
+
+uint16_t adc2_get_output_voltage_raw_count(void)
+{
+    if (__HAL_ADC_GET_FLAG(&fast_output_voltage_adc, ADC_FLAG_EOC))
+    {
+        /* Reading ADC_DR clears EOC. A separate clear could discard the next conversion. */
+        adc2_last_output_voltage_raw_count = (uint16_t)HAL_ADC_GetValue(&fast_output_voltage_adc);
+        adc2_last_conversion_tick_ms       = HAL_GetTick();
+    }
+    return adc2_get_last_output_voltage_raw_count();
+}
+
+bool service_adc2_watchdog(void)
+{
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    if (!adc_fault_latched && HAL_GetTick() - adc2_last_conversion_tick_ms >= ADC2_CONVERSION_TIMEOUT_MS)
+    {
+        adc2_timeout_latched = true;
+        latch_adc_acquisition_fault();
+    }
+    __set_PRIMASK(interrupt_mask);
+    return !adc2_timeout_latched;
+}
+
+bool adc2_timeout_is_latched(void)
+{
+    return adc2_timeout_latched;
+}
+
+uint16_t adc2_get_last_output_voltage_raw_count(void)
+{
+#if B6NEO_DEBUG
+    const int16_t simulated = adc_simulated_readings[ADC_SIMULATED_ADC2_OUTPUT_VOLTAGE];
+    return simulated < 0 ? adc2_last_output_voltage_raw_count : (uint16_t)simulated;
+#else
+    return adc2_last_output_voltage_raw_count;
+#endif
+}
+
+uint32_t adc_get_startup_seed(void)
+{
+    return adc1_startup_seed;
+}
+
+// -----------------------------------------------------------------------------
+// Peripheral Setup
+// -----------------------------------------------------------------------------
+
+/* Enable the ADC clocks and analog GPIO, link the ADC1 DMA channel and configure the shared ADC IRQ. */
+void HAL_ADC_MspInit(ADC_HandleTypeDef* adc)
+{
+    GPIO_InitTypeDef analog_pins = {.Mode = GPIO_MODE_ANALOG, .Pull = GPIO_NOPULL};
+
+    if (adc->Instance == B6NEO_SCAN_ADC)
+    {
+        __HAL_RCC_ADC1_CLK_ENABLE();
+        __HAL_RCC_GPIOC_CLK_ENABLE();
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+        analog_pins.Pin = B6NEO_POLARITY_SENSE_PIN | B6NEO_TEMPERATURE_SENSE_PIN;
+        HAL_GPIO_Init(B6NEO_POLARITY_SENSE_PORT, &analog_pins);
+        analog_pins.Pin = B6NEO_CELL_1_SENSE_PIN | B6NEO_CELL_2_SENSE_PIN | B6NEO_CELL_MUX_SENSE_PIN |
+                          B6NEO_OUTPUT_CURRENT_SENSE_PIN | B6NEO_INPUT_VOLTAGE_SENSE_PIN | B6NEO_AUX_ANALOG_SENSE_PIN |
+                          B6NEO_OUTPUT_VOLTAGE_SENSE_PIN;
+        HAL_GPIO_Init(B6NEO_CELL_1_SENSE_PORT, &analog_pins);
+
+        scan_adc_dma.Instance = B6NEO_SCAN_ADC_DMA_CHANNEL;
+        scan_adc_dma.Init     = (DMA_InitTypeDef){
+            .Direction           = DMA_PERIPH_TO_MEMORY,
+            .PeriphInc           = DMA_PINC_DISABLE,
+            .MemInc              = DMA_MINC_ENABLE,
+            .PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD,
+            .MemDataAlignment    = DMA_MDATAALIGN_HALFWORD,
+            .Mode                = DMA_NORMAL,
+            .Priority            = DMA_PRIORITY_HIGH,
+        };
+        if (HAL_DMA_Init(&scan_adc_dma) != HAL_OK)
+        {
+            fatal_error_handler();
+        }
+        __HAL_LINKDMA(adc, DMA_Handle, scan_adc_dma);
+    }
+    else if (adc->Instance == B6NEO_FAST_OUTPUT_VOLTAGE_ADC)
+    {
+        __HAL_RCC_ADC2_CLK_ENABLE();
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+        analog_pins.Pin = B6NEO_AUX_ANALOG_SENSE_PIN | B6NEO_OUTPUT_VOLTAGE_SENSE_PIN;
+        HAL_GPIO_Init(B6NEO_OUTPUT_VOLTAGE_SENSE_PORT, &analog_pins);
+    }
+    else
+    {
+        return;
+    }
+    HAL_NVIC_SetPriority(ADC1_2_IRQn, ADC_SHARED_IRQ_PRIORITY, ADC_SHARED_IRQ_PRIORITY);
+    HAL_NVIC_EnableIRQ(ADC1_2_IRQn);
+}
+
+// -----------------------------------------------------------------------------
+// Supporting Functions
+// -----------------------------------------------------------------------------
+
+static uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sample_count)
+{
+    if (sample_count < 2)
+    {
+        return 0;
+    }
+    uint32_t middle_samples_sum = 0;
+    uint16_t first_middle_index = sample_count / 4u;
+    uint16_t past_middle_index  = sample_count * 3u / 4u;
+
+    /* Sort in place so the first and last quartiles can be discarded. */
+    sort_u16_descending(samples, sample_count);
+    for (uint16_t sample_index = first_middle_index; sample_index < past_middle_index; ++sample_index)
+    {
+        middle_samples_sum += samples[sample_index];
+    }
+    return (uint16_t)(middle_samples_sum / (sample_count / 2u));
 }
 
 static void latch_adc_acquisition_fault(void)

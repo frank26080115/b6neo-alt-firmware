@@ -1,19 +1,12 @@
 /*
  * Board PWM outputs on top of the STM32 HAL.
  *
- * Own timer and channel mapping, enable and disable sequencing,
-
- *
- * *
-
- * * duty range checks, and output polarity.
- * Expose a deterministic shutdown path and confirm safe pin and
+ * Own timer and channel mapping, enable and disable sequencing, duty range checks, and output polarity. Expose a
+ * deterministic shutdown path and confirm safe pin and
  *
  * timer
  *
- * states
- * during bring-up. Charge
- * management owns control decisions and protection policy.
+ * states during bring-up. Charge management owns control decisions and protection policy.
  */
 
 #include "middle/pwm.h"
@@ -27,15 +20,16 @@
 #include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
 
+enum
+{
+    OUTPUT_PWM_TIMER_CLOCK_HZ         = 72000000,
+    OUTPUT_PWM_COMPARE_HEADROOM_TICKS = 30,
+};
+
 /* Stock v2.17 routines retained for porting review. */
 
-/* The stock RW image initializes both ARR-related fields to 1439 and both
- * compare shadows to zero. Charge
- *
- * feedback
-
-
- * * * and calibration read the same RAM. */
+/* The stock RW image initializes both ARR-related fields to 1439 and both compare shadows to zero. Charge feedback and
+ * calibration read the same RAM. */
 output_pwm_state_t output_pwm_state = {
     .period_ticks        = 1439,
     .compare_limit_ticks = 1439,
@@ -43,12 +37,6 @@ output_pwm_state_t output_pwm_state = {
 
 /* TIM1's stock handle is shared with the board initializer. */
 TIM_HandleTypeDef output_pwm_timer; /* Stock 0x20002ED4. */
-
-enum
-{
-    OUTPUT_PWM_TIMER_CLOCK_HZ         = 72000000,
-    OUTPUT_PWM_COMPARE_HEADROOM_TICKS = 30,
-};
 
 /* 0x0803F830 - Start TIM1 channels 1 and 2 and their complementary outputs. */
 void start_output_pwm_channels(void)
@@ -88,6 +76,60 @@ void disable_pb5_and_clear_output_pwm(void)
     clear_output_pwm_compares();
     return;
 }
+
+/* 0x080119E4 - Seed PWM from the requested output and live input voltage. */
+uint8_t seed_output_pwm_from_voltage_ratio(uint32_t             requested_output_mv,
+                                           uint16_t*            initial_compare,
+                                           output_pwm_profile_t profile)
+{
+    enum
+    {
+        BUCK_BOOST_MARGIN_MV   = 50,
+        BOOST_START_OFFSET_MV  = 100,
+        MIN_BUCK_COMPARE_TICKS = 30
+    };
+    set_output_pwm_period_profile(profile);
+    const uint16_t period_ticks          = output_pwm_state.period_ticks;
+    const uint16_t compare_limit_ticks   = output_pwm_state.compare_limit_ticks;
+    const uint16_t input_voltage_mv      = charger_input_state.input_voltage_mv;
+    const uint16_t transition_voltage_mv = (uint16_t)((float)compare_limit_ticks / period_ticks * input_voltage_mv);
+
+    if ((int32_t)requested_output_mv < transition_voltage_mv)
+    {
+        const float usable_fraction = 1.0f - (float)(period_ticks - compare_limit_ticks) / period_ticks;
+        /* Stock truncates the scaled millivolts before converting to timer ticks. */
+        const uint16_t scaled_request_mv = (uint16_t)(uint32_t)(usable_fraction * requested_output_mv);
+        const uint16_t live_input_mv     = charger_input_state.input_voltage_mv;
+        uint16_t       buck_compare_ticks =
+            live_input_mv == 0 ? 0 : (uint16_t)((float)scaled_request_mv / live_input_mv * period_ticks);
+        if (buck_compare_ticks < MIN_BUCK_COMPARE_TICKS)
+        {
+            buck_compare_ticks = MIN_BUCK_COMPARE_TICKS;
+        }
+        else if (buck_compare_ticks > compare_limit_ticks)
+        {
+            buck_compare_ticks = compare_limit_ticks;
+        }
+        *initial_compare = buck_compare_ticks;
+        write_output_pwm_compares(OUTPUT_PWM_BUCK, buck_compare_ticks, 0);
+        return OUTPUT_PWM_BUCK;
+    }
+
+    if ((int32_t)requested_output_mv <= transition_voltage_mv + BUCK_BOOST_MARGIN_MV)
+    {
+        requested_output_mv = (uint16_t)(transition_voltage_mv + BOOST_START_OFFSET_MV);
+    }
+    const float    input_to_output_ratio = (float)transition_voltage_mv / (float)requested_output_mv;
+    const uint16_t boost_compare_ticks   = (uint16_t)((1.0f - input_to_output_ratio) * period_ticks);
+    *initial_compare                     = boost_compare_ticks;
+    /* Stock sends the unclamped boost seed to the caller. The PWM writer applies its limit. */
+    write_output_pwm_compares(OUTPUT_PWM_BOOST, 0, boost_compare_ticks);
+    return OUTPUT_PWM_BOOST;
+}
+
+// -----------------------------------------------------------------------------
+// Timer Configuration and Compare Writes
+// -----------------------------------------------------------------------------
 
 /* 0x0803FE88 - Set TIM1 ARR and its software compare limits. Profiles 0, 1 and 2 select 50, 10 and 200 kHz. */
 void set_output_pwm_period_profile(output_pwm_profile_t profile)
@@ -201,54 +243,4 @@ void stop_output_pwm_channels(void)
     HAL_TIM_PWM_Stop(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
     HAL_TIMEx_PWMN_Stop(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
     return;
-}
-
-/* 0x080119E4 - Seed PWM from the requested output and live input voltage. */
-uint8_t seed_output_pwm_from_voltage_ratio(uint32_t             requested_output_mv,
-                                           uint16_t*            initial_compare,
-                                           output_pwm_profile_t profile)
-{
-    enum
-    {
-        BUCK_BOOST_MARGIN_MV   = 50,
-        BOOST_START_OFFSET_MV  = 100,
-        MIN_BUCK_COMPARE_TICKS = 30
-    };
-    set_output_pwm_period_profile(profile);
-    const uint16_t period_ticks          = output_pwm_state.period_ticks;
-    const uint16_t compare_limit_ticks   = output_pwm_state.compare_limit_ticks;
-    const uint16_t input_voltage_mv      = charger_input_state.input_voltage_mv;
-    const uint16_t transition_voltage_mv = (uint16_t)((float)compare_limit_ticks / period_ticks * input_voltage_mv);
-
-    if ((int32_t)requested_output_mv < transition_voltage_mv)
-    {
-        const float usable_fraction = 1.0f - (float)(period_ticks - compare_limit_ticks) / period_ticks;
-        /* Stock truncates the scaled millivolts before converting to timer ticks. */
-        const uint16_t scaled_request_mv = (uint16_t)(uint32_t)(usable_fraction * requested_output_mv);
-        const uint16_t live_input_mv     = charger_input_state.input_voltage_mv;
-        uint16_t       buck_compare_ticks =
-            live_input_mv == 0 ? 0 : (uint16_t)((float)scaled_request_mv / live_input_mv * period_ticks);
-        if (buck_compare_ticks < MIN_BUCK_COMPARE_TICKS)
-        {
-            buck_compare_ticks = MIN_BUCK_COMPARE_TICKS;
-        }
-        else if (buck_compare_ticks > compare_limit_ticks)
-        {
-            buck_compare_ticks = compare_limit_ticks;
-        }
-        *initial_compare = buck_compare_ticks;
-        write_output_pwm_compares(OUTPUT_PWM_BUCK, buck_compare_ticks, 0);
-        return OUTPUT_PWM_BUCK;
-    }
-
-    if ((int32_t)requested_output_mv <= transition_voltage_mv + BUCK_BOOST_MARGIN_MV)
-    {
-        requested_output_mv = (uint16_t)(transition_voltage_mv + BOOST_START_OFFSET_MV);
-    }
-    const float    input_to_output_ratio = (float)transition_voltage_mv / (float)requested_output_mv;
-    const uint16_t boost_compare_ticks   = (uint16_t)((1.0f - input_to_output_ratio) * period_ticks);
-    *initial_compare                     = boost_compare_ticks;
-    /* Stock sends the unclamped boost seed to the caller. The PWM writer applies its limit. */
-    write_output_pwm_compares(OUTPUT_PWM_BOOST, 0, boost_compare_ticks);
-    return OUTPUT_PWM_BOOST;
 }

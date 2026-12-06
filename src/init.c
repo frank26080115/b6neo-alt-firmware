@@ -1,34 +1,10 @@
 /*
  * Board and application initialization.
  *
- * Coordinate bring-up after the C runtime and core clock are ready.
-
- *
- * *
-
-
- * * * Establish the output-disabled state
- * first, then sequence board peripherals, settings and calibration
- *
- * loading,
-
- * * and
-
- * * application services. Use
- * board mappings from b6neo_hardware.h and keep peripheral setup
-
- * * with its
- *
- * owning
- * module.
-
- * *
- * Review hardware revision detection and how startup should report
- * failures
- * before charging
-
- * * can be
- * enabled.
+ * Coordinate bring-up after the C runtime and core clock are ready. Establish the output-disabled state first, then
+ * sequence board peripherals, settings and calibration loading, and application services. Use board mappings from
+ * b6neo_hardware.h and keep peripheral setup with its owning module. Review hardware revision detection and how
+ * startup should report failures before charging can be enabled.
  */
 
 #include "init.h"
@@ -102,28 +78,12 @@ void initialize_application(void)
     return;
 }
 
-/* Initialize LVGL, then register the display and keypad port drivers. */
-static void initialize_lvgl_and_drivers(void)
-
-{
-    lv_init();
-    lv_port_disp_init();
-    lv_port_indev_init(NULL);
-    return;
-}
-
 void TIM3_IRQHandler(void)
 {
     HAL_TIM_IRQHandler(&board_service_timer);
 }
 
-/* Establish the stock GPIO startup levels. See the button, LCD, balance
- * discharge, mux and auxiliary output
- *
- *
-
- * *
- * mappings
+/* Establish the stock GPIO startup levels. See the button, LCD, balance discharge, mux and auxiliary output mappings
  * in b6neo_hardware.h. */
 void board_init_gpio(void)
 {
@@ -363,14 +323,8 @@ void board_init_tim4(void)
     HAL_TIM_MspPostInit(&lcd_backlight_pwm_timer);
 }
 
-/* Initial setup of B6NEO_USB_PD_I2C. The recovery path in middle/i2c.c
- * restores this configuration after the
- *
-
- * *
-
-
- * * * foreground loop deinitializes it. */
+/* Initial setup of B6NEO_USB_PD_I2C. The recovery path in middle/i2c.c restores this configuration after the
+ * foreground loop deinitializes it. */
 void board_init_i2c1(void)
 {
     reinitialize_usb_pd_i2c();
@@ -418,13 +372,7 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* timer_handle)
     }
 }
 
-/* Board-specific PWM pin setup. Configure the TIM1 power stage, TIM2 buzzer
- * and TIM4 backlight/fan pins described
-
-
-
- * * * *
- * in
+/* Board-specific PWM pin setup. Configure the TIM1 power stage, TIM2 buzzer and TIM4 backlight/fan pins described in
  * b6neo_hardware.h. */
 void HAL_TIM_MspPostInit(TIM_HandleTypeDef* timer_handle)
 {
@@ -457,22 +405,10 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef* timer_handle)
     }
 }
 
-/* Reconfigure the TIM1 handle already initialized by board_init_tim1.
- * The stock app uses PWM mode 2 on buck CH2
+/* Reconfigure the TIM1 handle already initialized by board_init_tim1. The stock app uses PWM mode 2 on buck CH2 and
+ * boost CH1, in that order, with a dead-time setting of 5. Startup clears the compares
  *
-
-
- * * * and
-
- * * boost CH1, in that
- * order, with a dead-time setting of 5. Startup clears the compares
- * before
- *
-
- * *
-
- * *
- * start_output_pwm_channels enables the outputs. */
+ * before start_output_pwm_channels enables the outputs. */
 static void board_configure_power_stage_pwm(void)
 {
     TIM_OC_InitTypeDef pwm_channel = {
@@ -536,14 +472,9 @@ static void initialize_power_stage_pwm_timer(void)
     }
 }
 
-/* Enable LSI, start the independent watchdog with /256 and reload 512,
- * then refresh it once. The stock
- * foreground
-
-
-
- * * * *
- * loop refreshes it later. */
+/* Enable LSI, start the independent watchdog with /256 and reload 512, then refresh it once. The stock
+ *
+ * foreground loop refreshes it later. */
 
 static void board_init_iwdg(void)
 {
@@ -585,13 +516,7 @@ static void board_init_fan_gpio(void)
     return;
 }
 
-/* Write the six active-high discharge outputs in cell order.
- * DAT_08023214 and gpiob_bsrr_addr_08023218 are GPIOC
-
- *
- * *
-
- * * and
+/* Write the six active-high discharge outputs in cell order. DAT_08023214 and gpiob_bsrr_addr_08023218 are GPIOC and
  * GPIOB aliases. */
 void set_balance_discharge_mask(uint32_t cell_mask)
 {
@@ -631,6 +556,20 @@ void fatal_error_handler(void)
     {
         // WARNING: Do nothing block with infinite loop
     } while (true);
+}
+
+// -----------------------------------------------------------------------------
+// Peripheral Setup Helpers
+// -----------------------------------------------------------------------------
+
+/* Initialize LVGL, then register the display and keypad port drivers. */
+static void initialize_lvgl_and_drivers(void)
+
+{
+    lv_init();
+    lv_port_disp_init();
+    lv_port_indev_init(NULL);
+    return;
 }
 
 /* The stock ADCs start in continuous mode with one software-triggered rank. */

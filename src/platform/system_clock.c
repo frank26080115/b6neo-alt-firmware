@@ -1,15 +1,8 @@
 /*
  * STM32F103xE core and clock startup.
  *
- * Establish the application vector table and an 8 MHz HSI clock baseline
-
-
- * * * after
- * the bootloader hands off. Once HAL timekeeping is running, use the clock
- * tree inferred from the
- * stock
-
- * * SystemClock_Config.
+ * Establish the application vector table and an 8 MHz HSI clock baseline after the bootloader hands off. Once HAL
+ * timekeeping is running, use the clock tree inferred from the stock SystemClock_Config.
  */
 
 #include "platform/system_clock.h"
@@ -19,13 +12,21 @@
 #include "stm32f1xx_hal.h"
 #include "usb_cli.h"
 
-extern const uint32_t __vector_table[];
-
 uint32_t SystemCoreClock;
 
 /* Prescaler shifts used by the HAL clock-frequency helpers. */
 const uint8_t AHBPrescTable[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 7, 8, 9};
 const uint8_t APBPrescTable[8]  = {0, 0, 0, 0, 1, 2, 3, 4};
+
+// -----------------------------------------------------------------------------
+// External Declarations
+// -----------------------------------------------------------------------------
+
+extern const uint32_t __vector_table[];
+
+// -----------------------------------------------------------------------------
+// Clock Startup
+// -----------------------------------------------------------------------------
 
 void SystemInit(void)
 {
@@ -66,6 +67,14 @@ void SystemInit(void)
     SystemCoreClock = HSI_VALUE;
 }
 
+/* The application and CDC bring-up use the same 72 MHz clock tree. */
+void SystemClock_Config(void)
+{
+    if (!system_clock_configure_usb())
+    {
+        fatal_error_handler();
+    }
+}
 bool system_clock_configure_usb(void)
 {
     RCC_OscInitTypeDef oscillator = {
@@ -94,13 +103,4 @@ bool system_clock_configure_usb(void)
 
     return HAL_RCC_OscConfig(&oscillator) == HAL_OK && HAL_RCC_ClockConfig(&clocks, FLASH_LATENCY_2) == HAL_OK &&
            HAL_RCCEx_PeriphCLKConfig(&peripherals) == HAL_OK;
-}
-
-/* The application and CDC bring-up use the same 72 MHz clock tree. */
-void SystemClock_Config(void)
-{
-    if (!system_clock_configure_usb())
-    {
-        fatal_error_handler();
-    }
 }

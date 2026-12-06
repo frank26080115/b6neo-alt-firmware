@@ -1,21 +1,13 @@
 /*
  * Internal flash access on top of the STM32 HAL.
  *
- * Own bounds and alignment checks, erase-page handling,
+ * Own bounds and alignment checks, erase-page handling, halfword programming, and operation status. Coordinate
+ * partial-page updates with the caller because settings and calibration records may share erase pages. The settings,
+ * calibration, and upgrade modules define
  *
- *
-
- * * halfword programming, and operation status.
- * Coordinate partial-page updates with the caller because settings
- * and
-
-
- * * * calibration records may share erase
- * pages. The settings, calibration, and upgrade modules define
  * record
  *
  * formats.
-
  */
 
 #include "middle/flash_nvm.h"
@@ -128,6 +120,11 @@ write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, u
     return status == HAL_OK ? lock_status : status;
 }
 
+bool internal_flash_write_in_progress(void)
+{
+    return flash_write_in_progress;
+}
+
 /* 0x08023814 - Program a sequence of 16-bit values through HAL_FLASH_Program. */
 static HAL_StatusTypeDef
 program_flash_halfwords(uint32_t flash_address, const uint16_t* source, uint32_t halfword_count)
@@ -156,23 +153,6 @@ void copy_flash_halfwords(uint16_t* destination, const uint16_t* source, int byt
     {
         *destination = *source;
     }
-}
-
-#if B6NEO_DEBUG
-void freeze_internal_flash(void)
-{
-    flash_frozen = true;
-}
-
-bool internal_flash_is_frozen(void)
-{
-    return flash_frozen;
-}
-#endif
-
-bool internal_flash_write_in_progress(void)
-{
-    return flash_write_in_progress;
 }
 
 static bool begin_flash_write(bool* pwm_was_enabled)
@@ -208,3 +188,19 @@ static void end_flash_write(bool pwm_was_enabled)
     flash_write_in_progress = false;
     __set_PRIMASK(interrupt_mask);
 }
+
+// -----------------------------------------------------------------------------
+// Debug Flash Freeze
+// -----------------------------------------------------------------------------
+
+#if B6NEO_DEBUG
+void freeze_internal_flash(void)
+{
+    flash_frozen = true;
+}
+
+bool internal_flash_is_frozen(void)
+{
+    return flash_frozen;
+}
+#endif

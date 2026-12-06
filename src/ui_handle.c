@@ -1,12 +1,6 @@
 /*
- * Handle user interactions with settings and task menus. Apply edits through
- * the owning modules and use
- *
- *
- *
-
- * * screens.c
- * to build and refresh the UI.
+ * Handle user interactions with settings and task menus. Apply edits through the owning modules and use screens.c to
+ * build and refresh the UI.
  */
 
 #include "ui_handle.h"
@@ -172,6 +166,166 @@ static void    confirm_dc_input_profile(void);
 static void    close_dc_input_editor(lv_obj_t* roller);
 
 /* Stock v2.17 routines retained for porting review. */
+
+// -----------------------------------------------------------------------------
+// Main Charger Input
+// -----------------------------------------------------------------------------
+
+uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
+
+{
+    if (startup_splash_is_active())
+    {
+        return 0;
+    }
+
+    battery_task_settings_prefix_t* const task      = &STOCK_PRIMARY_SETTINGS.fields.task;
+    charger_runtime_measurements_t* const runtime   = &charger_runtime_state;
+    const battery_chemistry_t             chemistry = task->chemistry;
+    const bool nickel_selected = chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD;
+    if ((nickel_selected && task->task_mode != NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE &&
+         task->task_mode != NICKEL_TASK_CYCLE_DISCHARGE_THEN_CHARGE) ||
+        chemistry <= BATTERY_CHEMISTRY_LIHV || chemistry == BATTERY_CHEMISTRY_LEAD_ACID)
+    {
+        dashboard_show_cycle_count = 0;
+    }
+    if (dashboard_rebuild_requested != 0)
+    {
+        dashboard_rebuild_requested = 0;
+        clear_main_charger_screen();
+        initialize_main_charger_screen();
+    }
+    if ((active_screen_id == B6NEO_SCREEN_MAIN_CHARGER) && (key_action != B6NEO_KEY_NONE))
+    {
+        if (startup_warning_active != 0 || main_fault_overlay.active != 0)
+        {
+            if (main_fault_overlay.active != 0 &&
+                charger_input_state.input_voltage_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv &&
+                key_action == B6NEO_KEY_PC15_HOLD)
+            {
+                dismiss_dashboard_overlays_on_key();
+                active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+                push_screen_and_request_transition(active_screen_id);
+                return 0;
+            }
+            goto dismiss_current_overlays;
+        }
+        if (is_stop_confirmation_open() && (key_action == B6NEO_KEY_PA10_TAP || key_action == B6NEO_KEY_PC15_HOLD ||
+                                            key_action == B6NEO_KEY_ALL_THREE_HOLD))
+        {
+            return 0;
+        }
+        else
+        {
+            bool stop_output_requested = false;
+            switch (key_action)
+            {
+            case B6NEO_KEY_PC14_TAP: /* Minus. Idle lithium stays on the dashboard. */
+                if (!is_stop_confirmation_open())
+                {
+                    if (is_nickel_cycle_task_selected())
+                    {
+                        dashboard_show_cycle_count = dashboard_show_cycle_count == 0;
+                    }
+                }
+                else
+                {
+                    dismiss_stop_confirmation_dialog();
+                }
+                break;
+            case B6NEO_KEY_PA10_TAP: /* Plus opens Cell Monitor (normally at Cell Voltage). */
+                if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED)
+                {
+                    cell_monitor_error_exit_latched = 1;
+                }
+                active_screen_id = B6NEO_SCREEN_CELL_MONITOR;
+                push_screen_and_request_transition(active_screen_id);
+                break;
+            case B6NEO_KEY_PC15_TAP: /* Enter */
+                if (task->active_mode == BATTERY_TASK_INACTIVE)
+                {
+                    STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = STOCK_DASHBOARD_CONFIRM_PRESS_COUNT + 1;
+                }
+                if (!is_stop_confirmation_open())
+                {
+                    if (runtime->task_status == CHARGER_TASK_STATUS_COMPLETE)
+                    {
+                        runtime->task_status  = CHARGER_TASK_STATUS_IDLE;
+                        task->active_mode     = BATTERY_TASK_INACTIVE;
+                        stop_output_requested = true;
+                    }
+                    else if (task->active_mode == BATTERY_TASK_ACTIVE)
+                    {
+                        update_stop_confirm_dialog(main_charger_screen_root);
+                    }
+                    else if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED)
+                    {
+                        runtime->task_status  = CHARGER_TASK_STATUS_IDLE;
+                        task->active_mode     = BATTERY_TASK_INACTIVE;
+                        stop_output_requested = true;
+                    }
+                    else if ((task->active_mode == BATTERY_TASK_INACTIVE) && (1 < STOCK_DASHBOARD_CONFIRM_PRESS_COUNT))
+                    {
+                        active_screen_id = B6NEO_SCREEN_CHARGE_SETTING;
+                        push_screen_and_request_transition(active_screen_id);
+                    }
+                }
+                else
+                {
+                    STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 1;
+                    dismiss_stop_confirmation_dialog();
+                    runtime->task_status  = CHARGER_TASK_STATUS_IDLE;
+                    task->active_mode     = BATTERY_TASK_INACTIVE;
+                    stop_output_requested = true;
+                }
+                silence_completion_buzzer_sequence();
+                break;
+            case B6NEO_KEY_PC15_HOLD:
+                active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+                push_screen_and_request_transition(active_screen_id);
+                break;
+            case B6NEO_KEY_ALL_THREE_HOLD:
+                active_screen_id = B6NEO_SCREEN_CALIBRATE;
+                push_screen_and_request_transition(B6NEO_SCREEN_CALIBRATE);
+                task->active_mode     = BATTERY_TASK_INACTIVE;
+                stop_output_requested = true;
+                break;
+            default:
+                break;
+            }
+            if (stop_output_requested)
+            {
+                const uint8_t stopped_mode = stop_charger_output_and_clear_mode();
+                if (stopped_mode == CHARGER_OUTPUT_DC_POWER && dc_power_session_mode == DC_POWER_SMOKE_STOPPER)
+                {
+                    show_smoke_stopper_menu();
+                    clear_session_measurements_on_fault();
+                    return 1;
+                }
+                if (stopped_mode == CHARGER_OUTPUT_DC_POWER)
+                {
+                    set_dashboard_battery_widgets_hidden(false);
+                    dashboard_rebuild_requested = 1;
+                }
+            }
+            clear_session_measurements_on_fault();
+        dismiss_current_overlays:
+            if (dismiss_dashboard_overlays_on_key())
+            {
+                STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
+                clear_main_charger_screen();
+                initialize_main_charger_screen();
+                refresh_main_charger_readouts();
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Menu and Screen Input
+// -----------------------------------------------------------------------------
 
 /* 0x08026C68 - Navigate the task limits or step the active editor. */
 void handle_task_parameters_input(void)
@@ -618,166 +772,8 @@ bool stop_charging_from_console(void)
     return needs_stop;
 }
 
-uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
-
-{
-    if (startup_splash_is_active())
-    {
-        return 0;
-    }
-
-    battery_task_settings_prefix_t* const task      = &STOCK_PRIMARY_SETTINGS.fields.task;
-    charger_runtime_measurements_t* const runtime   = &charger_runtime_state;
-    const battery_chemistry_t             chemistry = task->chemistry;
-    const bool nickel_selected = chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD;
-    if ((nickel_selected && task->task_mode != NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE &&
-         task->task_mode != NICKEL_TASK_CYCLE_DISCHARGE_THEN_CHARGE) ||
-        chemistry <= BATTERY_CHEMISTRY_LIHV || chemistry == BATTERY_CHEMISTRY_LEAD_ACID)
-    {
-        dashboard_show_cycle_count = 0;
-    }
-    if (dashboard_rebuild_requested != 0)
-    {
-        dashboard_rebuild_requested = 0;
-        clear_main_charger_screen();
-        initialize_main_charger_screen();
-    }
-    if ((active_screen_id == B6NEO_SCREEN_MAIN_CHARGER) && (key_action != B6NEO_KEY_NONE))
-    {
-        if (startup_warning_active != 0 || main_fault_overlay.active != 0)
-        {
-            if (main_fault_overlay.active != 0 &&
-                charger_input_state.input_voltage_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv &&
-                key_action == B6NEO_KEY_PC15_HOLD)
-            {
-                dismiss_dashboard_overlays_on_key();
-                active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
-                push_screen_and_request_transition(active_screen_id);
-                return 0;
-            }
-            goto dismiss_current_overlays;
-        }
-        if (is_stop_confirmation_open() && (key_action == B6NEO_KEY_PA10_TAP || key_action == B6NEO_KEY_PC15_HOLD ||
-                                            key_action == B6NEO_KEY_ALL_THREE_HOLD))
-        {
-            return 0;
-        }
-        else
-        {
-            bool stop_output_requested = false;
-            switch (key_action)
-            {
-            case B6NEO_KEY_PC14_TAP: /* Minus. Idle lithium stays on the dashboard. */
-                if (!is_stop_confirmation_open())
-                {
-                    if (is_nickel_cycle_task_selected())
-                    {
-                        dashboard_show_cycle_count = dashboard_show_cycle_count == 0;
-                    }
-                }
-                else
-                {
-                    dismiss_stop_confirmation_dialog();
-                }
-                break;
-            case B6NEO_KEY_PA10_TAP: /* Plus opens Cell Monitor (normally at Cell Voltage). */
-                if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED)
-                {
-                    cell_monitor_error_exit_latched = 1;
-                }
-                active_screen_id = B6NEO_SCREEN_CELL_MONITOR;
-                push_screen_and_request_transition(active_screen_id);
-                break;
-            case B6NEO_KEY_PC15_TAP: /* Enter */
-                if (task->active_mode == BATTERY_TASK_INACTIVE)
-                {
-                    STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = STOCK_DASHBOARD_CONFIRM_PRESS_COUNT + 1;
-                }
-                if (!is_stop_confirmation_open())
-                {
-                    if (runtime->task_status == CHARGER_TASK_STATUS_COMPLETE)
-                    {
-                        runtime->task_status  = CHARGER_TASK_STATUS_IDLE;
-                        task->active_mode     = BATTERY_TASK_INACTIVE;
-                        stop_output_requested = true;
-                    }
-                    else if (task->active_mode == BATTERY_TASK_ACTIVE)
-                    {
-                        update_stop_confirm_dialog(main_charger_screen_root);
-                    }
-                    else if (runtime->task_status == CHARGER_TASK_STATUS_STOPPED)
-                    {
-                        runtime->task_status  = CHARGER_TASK_STATUS_IDLE;
-                        task->active_mode     = BATTERY_TASK_INACTIVE;
-                        stop_output_requested = true;
-                    }
-                    else if ((task->active_mode == BATTERY_TASK_INACTIVE) && (1 < STOCK_DASHBOARD_CONFIRM_PRESS_COUNT))
-                    {
-                        active_screen_id = B6NEO_SCREEN_CHARGE_SETTING;
-                        push_screen_and_request_transition(active_screen_id);
-                    }
-                }
-                else
-                {
-                    STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 1;
-                    dismiss_stop_confirmation_dialog();
-                    runtime->task_status  = CHARGER_TASK_STATUS_IDLE;
-                    task->active_mode     = BATTERY_TASK_INACTIVE;
-                    stop_output_requested = true;
-                }
-                silence_completion_buzzer_sequence();
-                break;
-            case B6NEO_KEY_PC15_HOLD:
-                active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
-                push_screen_and_request_transition(active_screen_id);
-                break;
-            case B6NEO_KEY_ALL_THREE_HOLD:
-                active_screen_id = B6NEO_SCREEN_CALIBRATE;
-                push_screen_and_request_transition(B6NEO_SCREEN_CALIBRATE);
-                task->active_mode     = BATTERY_TASK_INACTIVE;
-                stop_output_requested = true;
-                break;
-            default:
-                break;
-            }
-            if (stop_output_requested)
-            {
-                const uint8_t stopped_mode = stop_charger_output_and_clear_mode();
-                if (stopped_mode == CHARGER_OUTPUT_DC_POWER && dc_power_session_mode == DC_POWER_SMOKE_STOPPER)
-                {
-                    show_smoke_stopper_menu();
-                    clear_session_measurements_on_fault();
-                    return 1;
-                }
-                if (stopped_mode == CHARGER_OUTPUT_DC_POWER)
-                {
-                    set_dashboard_battery_widgets_hidden(false);
-                    dashboard_rebuild_requested = 1;
-                }
-            }
-            clear_session_measurements_on_fault();
-        dismiss_current_overlays:
-            if (dismiss_dashboard_overlays_on_key())
-            {
-                STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
-                clear_main_charger_screen();
-                initialize_main_charger_screen();
-                refresh_main_charger_readouts();
-            }
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Handle the Cell Monitor keys. For normal lithium navigation, + advances the page,
- * and - returns to the
- *
- *
- *
- * dashboard.
-
- * * The last + also returns to the dashboard. */
+/* Handle the Cell Monitor keys. For normal lithium navigation, + advances the page, and - returns to the dashboard.
+ * The last + also returns to the dashboard. */
 uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
 
 {
@@ -898,22 +894,10 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
     return 0;
 }
 
-/* 0x0800D1B4 - Dispatch physical keys on Charge Setting (screen 3).
- * Forward navigation to the active list or
+/* 0x0800D1B4 - Dispatch physical keys on Charge Setting (screen 3). Forward navigation to the active list or roller.
+ * Wrap at the first and Back rows, commit the active selection on Enter, and dismiss cutoff
  *
- *
-
-
- * * * roller.
- * Wrap at the first and
- * Back rows, commit the active selection on Enter, and dismiss cutoff
- * warnings.
-
-
- * * *
-
- * * Hold
- * actions can move a current picker by 500 mA. */
+ * warnings. Hold actions can move a current picker by 500 mA. */
 void handle_charge_setting_keypad(void)
 {
     charge_setting_widgets_t* const focus        = &charge_setting_widgets;
@@ -1393,14 +1377,7 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
 {
     lv_obj_t* selected_row;
 
-    /* The keypad sends event 0 to the list. Forward LV_EVENT_REFRESH
-     * to the selected button to activate its
-
-
-
-
-     * * * * * row.
-     */
+    /* The keypad sends event 0 to the list. Forward LV_EVENT_REFRESH to the selected button to activate its row. */
     if (event_target == system_setting_widgets.list)
     {
         selected_row = lv_list_get_btn_selected(system_setting_widgets.list);
@@ -2198,13 +2175,8 @@ void charge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
     }
 }
 
-/* Use the same preset tables for editing and charging. The spinbox shows
- * centivolts for voltage presets and
- *
- * signed
-
-
- * * * millivolts for nickel delta peak. */
+/* Use the same preset tables for editing and charging. The spinbox shows centivolts for voltage presets and signed
+ * millivolts for nickel delta peak. */
 battery_condition_editor_t get_battery_condition_editor(void)
 {
     const primary_settings_record_t*    settings  = &STOCK_PRIMARY_SETTINGS;

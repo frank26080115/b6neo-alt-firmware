@@ -56,6 +56,8 @@ typedef enum
     CHARGER_FAULT_NO_AVAILABLE_POWER             = 32,
     CHARGER_FAULT_SMOKE_STOPPER_TRIPPED          = 33,
     CHARGER_FAULT_SMOKE_STOPPER_BACKFEED_VOLTAGE = 34,
+    CHARGER_FAULT_TEMPERATURE_SENSOR             = 35,
+    CHARGER_FAULT_ADC2_TIMEOUT                   = 36,
 } charger_fault_code_t;
 
 /* Shared numeric latch for LCD power handling and automatic monitor entry. */
@@ -237,25 +239,26 @@ extern uint32_t dc_power_output_current_limit_ma;
 #define STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV dc_power_output_voltage_limit_mv
 #define STOCK_DC_OUTPUT_CURRENT_LIMIT_MA dc_power_output_current_limit_ma
 
-void    service_charger_systick(void);
-void    process_adc1_scan_and_update_measurements(void);
-bool    is_battery_discharge_task_selected(void);
-bool    is_dc_power_mode(void);
-bool    is_nickel_chemistry_selected(void);
-bool    is_nickel_cycle_task_selected(void);
-bool    is_nickel_repeak_task_selected(void);
-uint8_t stop_charger_output_and_clear_mode(void);
-bool    charger_fault_is_active(void);
-bool    charger_outputs_are_idle(void);
-void    clear_session_measurements_on_fault(void);
-void    adjust_task_power_limit(charger_runtime_measurements_t* runtime);
-bool    try_start_battery_task(volatile uint8_t*               fault_code,
-                               charger_runtime_measurements_t* runtime,
-                               primary_settings_record_t*      settings);
-void    try_start_battery_meter_resistance_test(int show_fault_dialog);
-void    reset_battery_task_cycle_history(void);
-void    clamp_dc_power_settings_to_input_budget(void);
-bool    request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode);
+void                 service_charger_systick(void);
+void                 process_adc1_scan_and_update_measurements(void);
+bool                 is_battery_discharge_task_selected(void);
+bool                 is_dc_power_mode(void);
+bool                 is_nickel_chemistry_selected(void);
+bool                 is_nickel_cycle_task_selected(void);
+bool                 is_nickel_repeak_task_selected(void);
+uint8_t              stop_charger_output_and_clear_mode(void);
+bool                 charger_fault_is_active(void);
+charger_fault_code_t charger_fatal_fault(void);
+bool                 charger_outputs_are_idle(void);
+void                 clear_session_measurements_on_fault(void);
+void                 adjust_task_power_limit(charger_runtime_measurements_t* runtime);
+bool                 try_start_battery_task(volatile uint8_t*               fault_code,
+                                            charger_runtime_measurements_t* runtime,
+                                            primary_settings_record_t*      settings);
+void                 try_start_battery_meter_resistance_test(int show_fault_dialog);
+void                 reset_battery_task_cycle_history(void);
+void                 clamp_dc_power_settings_to_input_budget(void);
+bool                 request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode);
 
 void estimate_lithium_charge_percentage(charger_runtime_measurements_t*  runtime,
                                         const primary_settings_record_t* settings);

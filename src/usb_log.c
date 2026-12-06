@@ -141,32 +141,6 @@ static void     send_row_packet(void);
 static size_t   format_column(char* field, size_t size, unsigned column);
 static uint16_t gpio_output_mask(const gpio_snapshot_t* port);
 
-void usb_log_set_mode(usb_log_mode_t mode)
-{
-    log_mode             = mode;
-    start_header_pending = mode != USB_LOG_OFF;
-    last_sample_ms       = HAL_GetTick();
-    if (!row_started)
-    {
-        row_mode = USB_LOG_OFF;
-    }
-}
-
-void usb_log_request_columns(void)
-{
-    ++columns_pending;
-}
-
-bool usb_log_is_streaming(void)
-{
-    return log_mode != USB_LOG_OFF;
-}
-
-bool usb_log_line_in_progress(void)
-{
-    return header_remaining != 0 || row_started;
-}
-
 void usb_log_service(void)
 {
     if (header_remaining != 0 || (!row_started && (start_header_pending || columns_pending)))
@@ -196,6 +170,32 @@ void usb_log_service(void)
     }
 
     send_row_packet();
+}
+
+void usb_log_set_mode(usb_log_mode_t mode)
+{
+    log_mode             = mode;
+    start_header_pending = mode != USB_LOG_OFF;
+    last_sample_ms       = HAL_GetTick();
+    if (!row_started)
+    {
+        row_mode = USB_LOG_OFF;
+    }
+}
+
+void usb_log_request_columns(void)
+{
+    ++columns_pending;
+}
+
+bool usb_log_is_streaming(void)
+{
+    return log_mode != USB_LOG_OFF;
+}
+
+bool usb_log_line_in_progress(void)
+{
+    return header_remaining != 0 || row_started;
 }
 
 static void capture_snapshot(bool hardware)

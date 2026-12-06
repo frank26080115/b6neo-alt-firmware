@@ -1,12 +1,7 @@
 /*
  * Firmware entry point and top-level application loop.
  *
- * Bring up the board, then run charger, display and
- *
- * USB
-
-
- * * * console services.
+ * Bring up the board, then run charger, display and USB console services.
  */
 
 #include "main.h"
@@ -79,6 +74,50 @@ int main(void)
     return 0;
 }
 
+static void firmware_main_loop(void)
+{
+    for (;;)
+    {
+        const int32_t poll_elapsed_ms = elapsed_hal_ticks(last_usb_pd_poll_tick_ms);
+        if (poll_elapsed_ms >= USB_PD_POLL_INTERVAL_MS)
+        {
+            bool poll_ready = usb_pd_setup_result == HAL_OK;
+#if B6NEO_DEBUG
+            poll_ready = poll_ready || usb_pd_simulation_is_active();
+#endif
+            if (poll_ready)
+            {
+                usb_pd_poll_result = (uint8_t)poll_usb_pd_input_status();
+            }
+            else
+            {
+                HAL_I2C_DeInit(&usb_pd_i2c_handle);
+                reinitialize_usb_pd_i2c();
+                usb_pd_setup_result = (uint8_t)configure_usb_pd_input_controller();
+            }
+            last_usb_pd_poll_tick_ms = HAL_GetTick();
+        }
+
+        service_pending_calibration_save();
+        service_pending_settings();
+        lcd_service_backlight(&lcd_backlight_state);
+        HAL_IWDG_Refresh(&board_watchdog);
+        /* Run due LVGL callbacks in the foreground. Their clock is fed by SysTick. */
+        lv_task_handler();
+        service_screen_manager();
+        const charger_fault_code_t fatal_fault = charger_fatal_fault();
+        if (fatal_fault != CHARGER_FAULT_NONE)
+        {
+            show_fatal_fault_dialog(fatal_fault);
+        }
+        usb_cli_service();
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Interrupts and UI Callbacks
+// -----------------------------------------------------------------------------
+
 void SysTick_Handler(void)
 {
     HAL_IncTick();
@@ -95,6 +134,10 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
 {
     (void)driver;
     (void)key_data;
+    if (charger_fatal_fault() != CHARGER_FAULT_NONE)
+    {
+        return false;
+    }
     const b6neo_keypad_action_t action = poll_keypad_action_and_beep();
 #if B6NEO_GAME
     if (game_check_entry_gesture(action, active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active()))
@@ -169,7 +212,7 @@ void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
 {
     const lv_color_t fault_accent = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565); /* Stock 0x080586B8. */
 
-    if (HAL_GetTick() <= 2000)
+    if (HAL_GetTick() <= 2000 || charger_fatal_fault() != CHARGER_FAULT_NONE)
     {
         return;
     }
@@ -199,12 +242,8 @@ void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
     main_fault_overlay.was_active = main_fault_overlay.active;
 }
 
-/* 0x08027670 - Every 1001 SysTicks, update temperature and fan control, set the second flag and increment the
- *
- * seconds
-
-
- * * * field. */
+/* 0x08027670 - Every 1001 SysTicks, update temperature and fan control, set the second flag and increment the seconds
+ * field. */
 void service_one_second_housekeeping(void)
 
 {
@@ -212,13 +251,8 @@ void service_one_second_housekeeping(void)
     if (1000 < housekeeping_systick_count)
     {
         update_temperature_and_fan_control();
-        /* State machines consume this shared flag at 0x20000088.
-     * It is a single pending flag, so events can
-
-
-
-
-         * * * * * coalesce. */
+        /* State machines consume this shared flag at 0x20000088. It is a single pending flag, so events can coalesce.
+         */
         charger_second_pending = 1;
         charger_runtime_state.housekeeping_seconds += 1;
         housekeeping_systick_count = 0;
@@ -227,11 +261,7 @@ void service_one_second_housekeeping(void)
 }
 
 /* 0x08022FCC - Every 1000 active SysTicks, update power and session totals. Check input voltage drift every 20 such
-
- *
- * *
-
- * * updates. */
+ * updates. */
 void service_active_task_one_second_checks(void)
 
 {
@@ -243,13 +273,8 @@ void service_active_task_one_second_checks(void)
             adjust_task_power_limit(&charger_runtime_state);
             accumulate_session_time_and_capacity(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS);
             input_drift_second_count += 1;
-            /* Check input drift every 20 active one-second passes.
-       * The comparisons below use the stored
-
- * *
-             * input
-
-             * * voltage baseline. */
+            /* Check input drift every 20 active one-second passes. The comparisons below use the stored input voltage
+             * baseline. */
             if (input_drift_second_count >= 20)
             {
                 const uint16_t input_voltage_mv = charger_input_state.input_voltage_mv;
@@ -269,39 +294,4 @@ void service_active_task_one_second_checks(void)
         }
     }
     return;
-}
-
-static void firmware_main_loop(void)
-{
-    for (;;)
-    {
-        const int32_t poll_elapsed_ms = elapsed_hal_ticks(last_usb_pd_poll_tick_ms);
-        if (poll_elapsed_ms >= USB_PD_POLL_INTERVAL_MS)
-        {
-            bool poll_ready = usb_pd_setup_result == HAL_OK;
-#if B6NEO_DEBUG
-            poll_ready = poll_ready || usb_pd_simulation_is_active();
-#endif
-            if (poll_ready)
-            {
-                usb_pd_poll_result = (uint8_t)poll_usb_pd_input_status();
-            }
-            else
-            {
-                HAL_I2C_DeInit(&usb_pd_i2c_handle);
-                reinitialize_usb_pd_i2c();
-                usb_pd_setup_result = (uint8_t)configure_usb_pd_input_controller();
-            }
-            last_usb_pd_poll_tick_ms = HAL_GetTick();
-        }
-
-        service_pending_calibration_save();
-        service_pending_settings();
-        lcd_service_backlight(&lcd_backlight_state);
-        HAL_IWDG_Refresh(&board_watchdog);
-        /* Run due LVGL callbacks in the foreground. Their clock is fed by SysTick. */
-        lv_task_handler();
-        service_screen_manager();
-        usb_cli_service();
-    }
 }

@@ -24,15 +24,21 @@ static uint16_t        port_c_latch;
 static simulated_pwm_t power_pwm;
 static simulated_pwm_t buzzer_pwm;
 
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
+
 static void             hold_pwm_pins_low(GPIO_TypeDef* port, uint16_t pins);
 static simulated_pwm_t* pwm_shadow(const TIM_HandleTypeDef* timer);
 
+// -----------------------------------------------------------------------------
+// Simulation and Output Routing
+// -----------------------------------------------------------------------------
+
 void enable_simulated_outputs(void)
 {
-    /* This command runs in the foreground after board initialization. Keep ISR
-     * output writers out until the
-
-     * * physical pins are parked and the latch is set. */
+    /* This command runs in the foreground after board initialization. Keep ISR output writers out until the physical
+     * pins are parked and the latch is set. */
     const uint32_t irq_mask = __get_PRIMASK();
     __disable_irq();
     if (!simulation_enabled)
@@ -121,10 +127,8 @@ uint16_t board_read_output_levels(const GPIO_TypeDef* port, uint16_t levels)
 {
     if (simulation_enabled && port == GPIOA)
     {
-        /* A simulated PWM pin is set if the command drives it high during any
-         * part of a cycle. The power
-
-         * * stage uses active-high PWM2. */
+        /* A simulated PWM pin is set if the command drives it high during any part of a cycle. The power stage uses
+         * active-high PWM2. */
         return (levels & (uint16_t)~(B6NEO_BUCK_PWM_PIN | B6NEO_BOOST_PWM_PIN | B6NEO_BUZZER_PIN)) |
                (power_pwm.enabled && power_pwm.ccr2 <= power_pwm.arr ? B6NEO_BUCK_PWM_PIN : 0u) |
                (power_pwm.enabled && power_pwm.ccr1 <= power_pwm.arr ? B6NEO_BOOST_PWM_PIN : 0u) |

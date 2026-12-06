@@ -67,6 +67,9 @@ uint32_t adc1_get_scaled_result(adc1_result_slot_t slot);
 uint16_t adc1_get_scan_raw_count(unsigned entry_index);
 /* Latest ADC2 conversion from the fast output-voltage input. */
 uint16_t adc2_get_output_voltage_raw_count(void);
+/* Check the ADC2 deadline after polling for a conversion. */
+bool service_adc2_watchdog(void);
+bool adc2_timeout_is_latched(void);
 /* Most recent ADC2 count read by the protection service. */
 uint16_t adc2_get_last_output_voltage_raw_count(void);
 

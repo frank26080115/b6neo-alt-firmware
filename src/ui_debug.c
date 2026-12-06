@@ -118,6 +118,10 @@ static const debug_menu_t menus[B6NEO_SCREEN_COUNT] = {
 
 static const char invalid_value[] = "value is invalid or out of range";
 
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
+
 static const debug_menu_t* menu_for_screen(b6neo_screen_id_t screen);
 static unsigned            selected_row(const debug_menu_t* menu);
 static bool                menu_is_obscured(b6neo_screen_id_t screen);
@@ -129,10 +133,14 @@ static bool parse_decimal(const char* text, unsigned decimal_places, int32_t* re
 static bool select_roller_value(lv_obj_t* roller, const char* text);
 static bool select_dc_profile(const char* text);
 
+// -----------------------------------------------------------------------------
+// UI Inspection and Editing
+// -----------------------------------------------------------------------------
+
 const char* debug_selected_ui_item(b6neo_screen_id_t screen)
 {
     const debug_menu_t* const menu = menu_for_screen(screen);
-    if (menu_is_obscured(screen))
+    if (charger_fatal_fault() != CHARGER_FAULT_NONE || menu_is_obscured(screen))
     {
         return "none";
     }
@@ -157,7 +165,8 @@ const char* debug_selected_ui_item(b6neo_screen_id_t screen)
 const char* debug_set_selected_ui_value(const char* argument)
 {
     const b6neo_screen_id_t screen = debug_displayed_screen();
-    if (screen != active_screen_id || screen != get_requested_screen_id() || menu_is_obscured(screen))
+    if (charger_fatal_fault() != CHARGER_FAULT_NONE || screen != active_screen_id ||
+        screen != get_requested_screen_id() || menu_is_obscured(screen))
     {
         return "another screen or dialog has focus";
     }

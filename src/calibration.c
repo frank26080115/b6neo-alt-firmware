@@ -1,27 +1,13 @@
 /*
  * Calibration data and workflows.
  *
- * Load and validate the factory and active records, collect reference
+ * Load and validate the factory and active records, collect reference measurements, and publish calibration status for
+ * the display. The ADC processing code applies the
  *
+ * resulting coefficients. The flash layer handles erase and programming. The factory and active
  *
-
- * *
- * measurements,
- * and publish calibration status for the display. The ADC processing code applies
- * the
- * resulting
-
- * *
-
- * * coefficients. The flash layer handles erase and programming.
+ * records share an erase page. See docs/flash-memory-map.md for their stock layout and the fallback
  *
- * The factory and active
- * records share an
- * erase
-
- * *
- * page. See docs/flash-memory-map.md for their stock layout
- * and the fallback
  * behavior.
  */
 
@@ -202,6 +188,199 @@ void service_calibration_5ms(void)
     }
     last_calibration_service_ms = HAL_GetTick();
 }
+
+// -----------------------------------------------------------------------------
+// Calibration and Output Debug Input
+// -----------------------------------------------------------------------------
+
+/* 0x08025A0C - Edit a cell or pack reference, or select Play or Back. */
+bool handle_voltage_calibration_keys(void)
+{
+    const b6neo_keypad_action_t action = keypad_action;
+    if (active_screen_id != B6NEO_SCREEN_VOLTAGE_CALIBRATION || action == B6NEO_KEY_NONE)
+    {
+        return false;
+    }
+
+    const uint8_t mode = charger_runtime_state.voltage_calibration_mode;
+    if (mode != VOLTAGE_CALIBRATION_CELLS && mode != VOLTAGE_CALIBRATION_PACK)
+    {
+        return true;
+    }
+
+    voltage_calibration_editor_t* editor       = &voltage_calibration_editor;
+    const bool                    pack         = mode == VOLTAGE_CALIBRATION_PACK;
+    const uint8_t                 selected_row = editor->selected_item;
+    const uint8_t back_row = pack ? VOLTAGE_CALIBRATION_PACK_BACK_ROW : VOLTAGE_CALIBRATION_CELLS_BACK_ROW;
+    const uint8_t play_row = pack ? VOLTAGE_CALIBRATION_PACK_PLAY_ROW : VOLTAGE_CALIBRATION_CELLS_PLAY_ROW;
+    const bool    reference_selected =
+        pack ? selected_row == VOLTAGE_CALIBRATION_PACK_REFERENCE_ROW : selected_row < B6NEO_MAX_BALANCE_CELLS;
+    const uint16_t maximum_reference_mv = pack ? PACK_REFERENCE_MAX_MV : CELL_REFERENCE_MAX_MV;
+    uint16_t*      reference_mv =
+        reference_selected ? &editor->reference_mv[pack ? VOLTAGE_CALIBRATION_PACK_INDEX : selected_row] : NULL;
+
+    switch (action)
+    {
+    case B6NEO_KEY_PC14_TAP:
+    case B6NEO_KEY_PC14_HOLD:
+        if (editor->editing_value && reference_selected)
+        {
+            const bool     held    = action == B6NEO_KEY_PC14_HOLD;
+            const uint16_t step_mv = pack && held ? 2 : 1;
+            *reference_mv          = *reference_mv == 0 ? maximum_reference_mv : (uint16_t)(*reference_mv - step_mv);
+            if (held)
+            {
+                keypad_hold_rearm_request = 1;
+            }
+        }
+        break;
+    case B6NEO_KEY_PA10_TAP:
+    case B6NEO_KEY_PA10_HOLD:
+        if (editor->editing_value && reference_selected)
+        {
+            const bool     held    = action == B6NEO_KEY_PA10_HOLD;
+            const uint16_t step_mv = pack && held ? 2 : 1;
+            *reference_mv += step_mv;
+            if (*reference_mv > maximum_reference_mv)
+            {
+                *reference_mv = 0;
+            }
+            if (held)
+            {
+                keypad_hold_rearm_request = 1;
+            }
+        }
+        else if (!editor->editing_value && action == B6NEO_KEY_PA10_TAP)
+        {
+            ++editor->selected_item;
+            if (editor->selected_item > back_row)
+            {
+                editor->selected_item = 0;
+            }
+        }
+        break;
+    case B6NEO_KEY_PC15_TAP:
+        if (reference_selected)
+        {
+            editor->editing_value = !editor->editing_value;
+        }
+        else if (selected_row == back_row)
+        {
+            pop_screen_and_request_transition();
+            active_screen_id = B6NEO_SCREEN_CELL_MONITOR;
+            if (get_requested_screen_id() != B6NEO_SCREEN_CELL_MONITOR)
+            {
+                set_requested_screen_id(B6NEO_SCREEN_CELL_MONITOR);
+            }
+            reset_calibration_state_and_stop_output();
+        }
+        break;
+    case B6NEO_KEY_PC15_HOLD:
+        if (selected_row == play_row)
+        {
+            editor->editing_value       = !editor->editing_value;
+            calibration_workflow.status = CALIBRATION_STATUS_PENDING;
+            calibration_workflow.step   = CALIBRATION_STEP_QUALIFY_INPUTS;
+            calibration_workflow.mode   = CALIBRATION_MODE_VOLTAGE;
+            stop_charger_output_and_clear_mode();
+        }
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
+#if B6NEO_DEBUG
+bool debug_set_voltage_calibration_reference(int32_t millivolts)
+{
+    const uint8_t  mode = charger_runtime_state.voltage_calibration_mode;
+    const unsigned row  = voltage_calibration_editor.selected_item;
+    const bool     pack = mode == VOLTAGE_CALIBRATION_PACK;
+    if ((pack && row != VOLTAGE_CALIBRATION_PACK_REFERENCE_ROW) ||
+        (!pack && (mode != VOLTAGE_CALIBRATION_CELLS || row >= B6NEO_MAX_BALANCE_CELLS)) ||
+        calibration_workflow.mode != CALIBRATION_MODE_IDLE || millivolts < 0 ||
+        millivolts > (pack ? PACK_REFERENCE_MAX_MV : CELL_REFERENCE_MAX_MV))
+    {
+        return false;
+    }
+    voltage_calibration_editor.reference_mv[pack ? VOLTAGE_CALIBRATION_PACK_INDEX : row] = (uint16_t)millivolts;
+    voltage_calibration_editor.editing_value                                             = false;
+    return true;
+}
+#endif
+
+/* 0x0800E948 - Dispatch Calibrate keys. The two-key chord selects manual Debug. */
+void handle_calibration_and_output_debug_input(void)
+{
+    if (active_screen_id != B6NEO_SCREEN_CALIBRATE)
+    {
+        return;
+    }
+
+    switch (keypad_action)
+    {
+    case B6NEO_KEY_PC14_TAP:
+    case B6NEO_KEY_PC14_HOLD:
+        if (output_debug.active)
+        {
+            change_output_debug_setting(false);
+        }
+        break;
+    case B6NEO_KEY_PA10_TAP:
+    case B6NEO_KEY_PA10_HOLD:
+        if (output_debug.active)
+        {
+            change_output_debug_setting(true);
+        }
+        break;
+    case B6NEO_KEY_PC15_TAP:
+        if (!output_debug.active)
+        {
+            calibration_workflow.status = CALIBRATION_STATUS_PENDING;
+            calibration_workflow.step   = CALIBRATION_STEP_QUALIFY_INPUTS;
+            calibration_workflow.mode   = CALIBRATION_MODE_FACTORY;
+            stop_charger_output_and_clear_mode();
+        }
+        else if (charger_input_state.fault_code == CHARGER_FAULT_NONE &&
+                 charger_control_state.fault_code == CHARGER_FAULT_NONE)
+        {
+            output_debug.selected_control = (output_debug.selected_control + 1) % OUTPUT_DEBUG_CONTROL_COUNT;
+        }
+        else
+        {
+            charger_input_state.fault_code   = CHARGER_FAULT_NONE;
+            charger_control_state.fault_code = CHARGER_FAULT_NONE;
+        }
+        break;
+    case B6NEO_KEY_PC15_HOLD:
+        pop_screen_and_request_transition();
+        active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
+        if (get_requested_screen_id() != B6NEO_SCREEN_MAIN_CHARGER)
+        {
+            set_requested_screen_id(B6NEO_SCREEN_MAIN_CHARGER);
+        }
+        reset_calibration_state_and_stop_output();
+        break;
+    case B6NEO_KEY_PC15_PC14_HOLD:
+        output_debug.active = !output_debug.active;
+        if (output_debug.active)
+        {
+            set_output_pwm_period_profile(OUTPUT_PWM_PROFILE_50_KHZ);
+            stop_charger_output_and_clear_mode();
+            output_debug.pwm_enabled   = false;
+            output_debug.relay_enabled = false;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* 0x080132FC / 0x080133CC - Apply the selected manual PWM or output enable command. */
+// -----------------------------------------------------------------------------
+// Calibration Capture
+// -----------------------------------------------------------------------------
 
 /* 0x0800EA6C - Capture the factory fixture voltages, then the output current. */
 static void step_factory_calibration(void)
@@ -553,13 +732,8 @@ void write_active_calibration_record(void)
     write_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, &record);
 }
 
-/* The foreground settings service shares the flash page scratch buffer.
- * Sample capture ends before publishing
- *
- * this
-
-
- * * * step from SysTick. */
+/* The foreground settings service shares the flash page scratch buffer. Sample capture ends before publishing this
+ * step from SysTick. */
 void service_pending_calibration_save(void)
 {
     const calibration_mode_t mode = calibration_workflow.mode;
@@ -725,191 +899,6 @@ static void set_candidate_coefficient(unsigned index, float coefficient)
     memcpy(&calibration_candidate.coefficient_bits[index], &coefficient, sizeof(coefficient));
 }
 
-/* 0x08025A0C - Edit a cell or pack reference, or select Play or Back. */
-bool handle_voltage_calibration_keys(void)
-{
-    const b6neo_keypad_action_t action = keypad_action;
-    if (active_screen_id != B6NEO_SCREEN_VOLTAGE_CALIBRATION || action == B6NEO_KEY_NONE)
-    {
-        return false;
-    }
-
-    const uint8_t mode = charger_runtime_state.voltage_calibration_mode;
-    if (mode != VOLTAGE_CALIBRATION_CELLS && mode != VOLTAGE_CALIBRATION_PACK)
-    {
-        return true;
-    }
-
-    voltage_calibration_editor_t* editor       = &voltage_calibration_editor;
-    const bool                    pack         = mode == VOLTAGE_CALIBRATION_PACK;
-    const uint8_t                 selected_row = editor->selected_item;
-    const uint8_t back_row = pack ? VOLTAGE_CALIBRATION_PACK_BACK_ROW : VOLTAGE_CALIBRATION_CELLS_BACK_ROW;
-    const uint8_t play_row = pack ? VOLTAGE_CALIBRATION_PACK_PLAY_ROW : VOLTAGE_CALIBRATION_CELLS_PLAY_ROW;
-    const bool    reference_selected =
-        pack ? selected_row == VOLTAGE_CALIBRATION_PACK_REFERENCE_ROW : selected_row < B6NEO_MAX_BALANCE_CELLS;
-    const uint16_t maximum_reference_mv = pack ? PACK_REFERENCE_MAX_MV : CELL_REFERENCE_MAX_MV;
-    uint16_t*      reference_mv =
-        reference_selected ? &editor->reference_mv[pack ? VOLTAGE_CALIBRATION_PACK_INDEX : selected_row] : NULL;
-
-    switch (action)
-    {
-    case B6NEO_KEY_PC14_TAP:
-    case B6NEO_KEY_PC14_HOLD:
-        if (editor->editing_value && reference_selected)
-        {
-            const bool     held    = action == B6NEO_KEY_PC14_HOLD;
-            const uint16_t step_mv = pack && held ? 2 : 1;
-            *reference_mv          = *reference_mv == 0 ? maximum_reference_mv : (uint16_t)(*reference_mv - step_mv);
-            if (held)
-            {
-                keypad_hold_rearm_request = 1;
-            }
-        }
-        break;
-    case B6NEO_KEY_PA10_TAP:
-    case B6NEO_KEY_PA10_HOLD:
-        if (editor->editing_value && reference_selected)
-        {
-            const bool     held    = action == B6NEO_KEY_PA10_HOLD;
-            const uint16_t step_mv = pack && held ? 2 : 1;
-            *reference_mv += step_mv;
-            if (*reference_mv > maximum_reference_mv)
-            {
-                *reference_mv = 0;
-            }
-            if (held)
-            {
-                keypad_hold_rearm_request = 1;
-            }
-        }
-        else if (!editor->editing_value && action == B6NEO_KEY_PA10_TAP)
-        {
-            ++editor->selected_item;
-            if (editor->selected_item > back_row)
-            {
-                editor->selected_item = 0;
-            }
-        }
-        break;
-    case B6NEO_KEY_PC15_TAP:
-        if (reference_selected)
-        {
-            editor->editing_value = !editor->editing_value;
-        }
-        else if (selected_row == back_row)
-        {
-            pop_screen_and_request_transition();
-            active_screen_id = B6NEO_SCREEN_CELL_MONITOR;
-            if (get_requested_screen_id() != B6NEO_SCREEN_CELL_MONITOR)
-            {
-                set_requested_screen_id(B6NEO_SCREEN_CELL_MONITOR);
-            }
-            reset_calibration_state_and_stop_output();
-        }
-        break;
-    case B6NEO_KEY_PC15_HOLD:
-        if (selected_row == play_row)
-        {
-            editor->editing_value       = !editor->editing_value;
-            calibration_workflow.status = CALIBRATION_STATUS_PENDING;
-            calibration_workflow.step   = CALIBRATION_STEP_QUALIFY_INPUTS;
-            calibration_workflow.mode   = CALIBRATION_MODE_VOLTAGE;
-            stop_charger_output_and_clear_mode();
-        }
-        break;
-    default:
-        break;
-    }
-    return true;
-}
-
-#if B6NEO_DEBUG
-bool debug_set_voltage_calibration_reference(int32_t millivolts)
-{
-    const uint8_t  mode = charger_runtime_state.voltage_calibration_mode;
-    const unsigned row  = voltage_calibration_editor.selected_item;
-    const bool     pack = mode == VOLTAGE_CALIBRATION_PACK;
-    if ((pack && row != VOLTAGE_CALIBRATION_PACK_REFERENCE_ROW) ||
-        (!pack && (mode != VOLTAGE_CALIBRATION_CELLS || row >= B6NEO_MAX_BALANCE_CELLS)) ||
-        calibration_workflow.mode != CALIBRATION_MODE_IDLE || millivolts < 0 ||
-        millivolts > (pack ? PACK_REFERENCE_MAX_MV : CELL_REFERENCE_MAX_MV))
-    {
-        return false;
-    }
-    voltage_calibration_editor.reference_mv[pack ? VOLTAGE_CALIBRATION_PACK_INDEX : row] = (uint16_t)millivolts;
-    voltage_calibration_editor.editing_value                                             = false;
-    return true;
-}
-#endif
-
-/* 0x0800E948 - Dispatch Calibrate keys. The two-key chord selects manual Debug. */
-void handle_calibration_and_output_debug_input(void)
-{
-    if (active_screen_id != B6NEO_SCREEN_CALIBRATE)
-    {
-        return;
-    }
-
-    switch (keypad_action)
-    {
-    case B6NEO_KEY_PC14_TAP:
-    case B6NEO_KEY_PC14_HOLD:
-        if (output_debug.active)
-        {
-            change_output_debug_setting(false);
-        }
-        break;
-    case B6NEO_KEY_PA10_TAP:
-    case B6NEO_KEY_PA10_HOLD:
-        if (output_debug.active)
-        {
-            change_output_debug_setting(true);
-        }
-        break;
-    case B6NEO_KEY_PC15_TAP:
-        if (!output_debug.active)
-        {
-            calibration_workflow.status = CALIBRATION_STATUS_PENDING;
-            calibration_workflow.step   = CALIBRATION_STEP_QUALIFY_INPUTS;
-            calibration_workflow.mode   = CALIBRATION_MODE_FACTORY;
-            stop_charger_output_and_clear_mode();
-        }
-        else if (charger_input_state.fault_code == CHARGER_FAULT_NONE &&
-                 charger_control_state.fault_code == CHARGER_FAULT_NONE)
-        {
-            output_debug.selected_control = (output_debug.selected_control + 1) % OUTPUT_DEBUG_CONTROL_COUNT;
-        }
-        else
-        {
-            charger_input_state.fault_code   = CHARGER_FAULT_NONE;
-            charger_control_state.fault_code = CHARGER_FAULT_NONE;
-        }
-        break;
-    case B6NEO_KEY_PC15_HOLD:
-        pop_screen_and_request_transition();
-        active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
-        if (get_requested_screen_id() != B6NEO_SCREEN_MAIN_CHARGER)
-        {
-            set_requested_screen_id(B6NEO_SCREEN_MAIN_CHARGER);
-        }
-        reset_calibration_state_and_stop_output();
-        break;
-    case B6NEO_KEY_PC15_PC14_HOLD:
-        output_debug.active = !output_debug.active;
-        if (output_debug.active)
-        {
-            set_output_pwm_period_profile(OUTPUT_PWM_PROFILE_50_KHZ);
-            stop_charger_output_and_clear_mode();
-            output_debug.pwm_enabled   = false;
-            output_debug.relay_enabled = false;
-        }
-        break;
-    default:
-        break;
-    }
-}
-
-/* 0x080132FC / 0x080133CC - Apply the selected manual PWM or output enable command. */
 static void change_output_debug_setting(bool increase)
 {
     switch (output_debug.selected_control)

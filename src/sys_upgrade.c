@@ -1,20 +1,10 @@
 /*
  * Application handoff to the System Upgrade bootloader.
  *
- * Own the upgrade confirmation flow and the bootloader
-
-
- * * * identity record.
- * The stock confirmation callback writes the upgrade marker and requests
- * a reset. The
+ * Own the upgrade confirmation flow and the bootloader identity record. The stock confirmation callback writes the
+ * upgrade marker and requests a reset. The bootloader's interpretation of the record needs verification.
  *
- *
- * bootloader's interpretation of the record needs verification.
- *
- * Keep PC-side discovery, transfer, and
- *
- *
- * confirmation in tools/flash.py.
+ * Keep PC-side discovery, transfer, and confirmation in tools/flash.py.
  */
 
 #include "sys_upgrade.h"
@@ -70,22 +60,6 @@ const uint8_t b6neo_model_identity[B6NEO_MODEL_IDENTITY_BYTES] = {
 settings_prompt_t system_upgrade_prompt = {0};
 
 static bool write_system_upgrade_request_record(void);
-
-/* Match the stock display by replacing the last byte with the additive checksum. */
-void format_b6neo_product_identity(char text[B6NEO_PRODUCT_ID_HEX_LENGTH + 1])
-{
-    static const char hex_digits[] = "0123456789abcdef";
-    uint8_t           checksum     = 0;
-
-    for (unsigned index = 0; index < B6NEO_MODEL_IDENTITY_BYTES; ++index)
-    {
-        const uint8_t byte = index == B6NEO_MODEL_IDENTITY_BYTES - 1 ? (uint8_t)-checksum : b6neo_model_identity[index];
-        text[index * 2]    = hex_digits[byte >> 4];
-        text[index * 2 + 1] = hex_digits[byte & 0x0Fu];
-        checksum += byte;
-    }
-    text[B6NEO_PRODUCT_ID_HEX_LENGTH] = '\0';
-}
 
 /* 0x08029578 - Dispatch keypad actions for the System Upgrade confirmation. */
 void handle_system_upgrade_input(void)
@@ -203,35 +177,9 @@ void system_upgrade_confirmation_event_cb(lv_obj_t* message_box, lv_event_t even
     return;
 }
 
-/* 0x080239B4 - Write the upgrade marker and model identity to the same flash record used by startup. */
-static bool write_system_upgrade_request_record(void)
-{
-    const uint16_t*          flash_record = (const uint16_t*)(uintptr_t)STOCK_IDENTITY_FLASH_ADDRESS;
-    system_identity_record_t upgrade_record;
-
-    copy_flash_halfwords(upgrade_record.halfwords, flash_record, sizeof(upgrade_record));
-    upgrade_record.fields.marker[0] = 0x55;
-    upgrade_record.fields.marker[1] = 0xAA;
-    memcpy(upgrade_record.fields.model_identity, b6neo_model_identity, sizeof(upgrade_record.fields.model_identity));
-    flash_write_status =
-        write_internal_flash_halfwords(upgrade_record.halfwords,
-                                       STOCK_IDENTITY_FLASH_ADDRESS,
-                                       sizeof(upgrade_record.halfwords) / sizeof(upgrade_record.halfwords[0]));
-#if B6NEO_DEBUG
-    if (internal_flash_is_frozen())
-    {
-        return flash_write_status == HAL_OK;
-    }
-#endif
-    if (flash_write_status == HAL_OK && memcmp(flash_record, upgrade_record.halfwords, sizeof(upgrade_record)) != 0)
-    {
-        flash_write_status = HAL_ERROR;
-    }
-    return flash_write_status == HAL_OK;
-}
-
 /* Application startup restores the ordinary FF FF header at the
  * identity address also used by
+ *
  *
  *
  * write_system_upgrade_request_record. */
@@ -272,4 +220,46 @@ void initialize_flash_identity_record(void)
                                                             sizeof(current_record) / sizeof(uint16_t));
     }
     return;
+}
+/* 0x080239B4 - Write the upgrade marker and model identity to the same flash record used by startup. */
+static bool write_system_upgrade_request_record(void)
+{
+    const uint16_t*          flash_record = (const uint16_t*)(uintptr_t)STOCK_IDENTITY_FLASH_ADDRESS;
+    system_identity_record_t upgrade_record;
+
+    copy_flash_halfwords(upgrade_record.halfwords, flash_record, sizeof(upgrade_record));
+    upgrade_record.fields.marker[0] = 0x55;
+    upgrade_record.fields.marker[1] = 0xAA;
+    memcpy(upgrade_record.fields.model_identity, b6neo_model_identity, sizeof(upgrade_record.fields.model_identity));
+    flash_write_status =
+        write_internal_flash_halfwords(upgrade_record.halfwords,
+                                       STOCK_IDENTITY_FLASH_ADDRESS,
+                                       sizeof(upgrade_record.halfwords) / sizeof(upgrade_record.halfwords[0]));
+#if B6NEO_DEBUG
+    if (internal_flash_is_frozen())
+    {
+        return flash_write_status == HAL_OK;
+    }
+#endif
+    if (flash_write_status == HAL_OK && memcmp(flash_record, upgrade_record.halfwords, sizeof(upgrade_record)) != 0)
+    {
+        flash_write_status = HAL_ERROR;
+    }
+    return flash_write_status == HAL_OK;
+}
+
+/* Match the stock display by replacing the last byte with the additive checksum. */
+void format_b6neo_product_identity(char text[B6NEO_PRODUCT_ID_HEX_LENGTH + 1])
+{
+    static const char hex_digits[] = "0123456789abcdef";
+    uint8_t           checksum     = 0;
+
+    for (unsigned index = 0; index < B6NEO_MODEL_IDENTITY_BYTES; ++index)
+    {
+        const uint8_t byte = index == B6NEO_MODEL_IDENTITY_BYTES - 1 ? (uint8_t)-checksum : b6neo_model_identity[index];
+        text[index * 2]    = hex_digits[byte >> 4];
+        text[index * 2 + 1] = hex_digits[byte & 0x0Fu];
+        checksum += byte;
+    }
+    text[B6NEO_PRODUCT_ID_HEX_LENGTH] = '\0';
 }

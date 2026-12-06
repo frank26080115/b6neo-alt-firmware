@@ -90,6 +90,10 @@ static bool         printing_response;
 static bool         debug_draw_pending;
 static char         invitation[] = "> ";
 
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
+
 static void queue_output_char(EmbeddedCli* cli, char character);
 static void stop_heartbeat(EmbeddedCli* cli);
 static void print_version(EmbeddedCli* cli, char* args, void* context);
@@ -109,6 +113,10 @@ static void report_ui_selection(EmbeddedCli* cli, char* args, void* context);
 static void set_selected_value(EmbeddedCli* cli, char* args, void* context);
 #endif
 static void request_debug_draw(EmbeddedCli* cli, char* args, void* context);
+
+// -----------------------------------------------------------------------------
+// Console Setup and Service
+// -----------------------------------------------------------------------------
 
 void usb_cli_init(void)
 {
@@ -220,13 +228,8 @@ void usb_cli_service(void)
         return;
     }
 
-    /* Keep a CSV line together. Silent log commands can still be received
-     * while a line is waiting for USB to
-
-
-
-
-     * * * * * accept the remaining bytes. */
+    /* Keep a CSV line together. Silent log commands can still be received while a line is waiting for USB to accept
+     * the remaining bytes. */
     if (usb_log_line_in_progress())
     {
         usb_log_service();
@@ -344,6 +347,10 @@ static bool read_input(void)
     quiet_input = false;
     return true;
 }
+
+// -----------------------------------------------------------------------------
+// Command Handlers
+// -----------------------------------------------------------------------------
 
 static void set_log_mode(EmbeddedCli* cli, char* args, void* context)
 {

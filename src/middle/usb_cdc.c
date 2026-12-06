@@ -1,11 +1,8 @@
 /*
  * USB CDC virtual serial transport.
  *
- * Provide a byte stream through the ST CDC class and STM32F103 full-speed
-
-
- * * *
- * USB peripheral. Future CLI and telemetry clients can use the same stream.
+ * Provide a byte stream through the ST CDC class and STM32F103 full-speed USB peripheral. Future CLI and telemetry
+ * clients can use the same stream.
  */
 
 #include "middle/usb_cdc.h"
@@ -59,31 +56,22 @@ static const uint8_t device_descriptor[USB_LEN_DEV_DESC] = {
     0x01, /* One configuration */
 };
 
-static uint8_t* get_device_descriptor(USBD_SpeedTypeDef speed, uint16_t* length)
-{
-    (void)speed;
-    *length = sizeof(device_descriptor);
-    return (uint8_t*)device_descriptor;
-}
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
 
-static uint8_t* get_language_descriptor(USBD_SpeedTypeDef speed, uint16_t* length)
-{
-    static uint8_t descriptor[] = {4U, USB_DESC_TYPE_STRING, 0x09, 0x04};
+static uint8_t*           get_device_descriptor(USBD_SpeedTypeDef speed, uint16_t* length);
+static uint8_t*           get_language_descriptor(USBD_SpeedTypeDef speed, uint16_t* length);
+static uint8_t*           get_product_descriptor(USBD_SpeedTypeDef speed, uint16_t* length);
+static int8_t             cdc_init(void);
+static int8_t             cdc_deinit(void);
+static int8_t             cdc_control(uint8_t request, uint8_t* buffer, uint16_t length);
+static int8_t             cdc_receive(uint8_t* buffer, uint32_t* length);
+static USBD_StatusTypeDef usb_status(HAL_StatusTypeDef status);
 
-    (void)speed;
-    *length = sizeof(descriptor);
-    return descriptor;
-}
-
-static uint8_t* get_product_descriptor(USBD_SpeedTypeDef speed, uint16_t* length)
-{
-    static uint8_t product_name[] = "B6neo CDC";
-    static uint8_t descriptor[2U * sizeof(product_name)];
-
-    (void)speed;
-    USBD_GetString(product_name, descriptor, length);
-    return descriptor;
-}
+// -----------------------------------------------------------------------------
+// Middleware Callback Tables
+// -----------------------------------------------------------------------------
 
 static USBD_DescriptorsTypeDef descriptors = {
     .GetDeviceDescriptor     = get_device_descriptor,
@@ -91,53 +79,16 @@ static USBD_DescriptorsTypeDef descriptors = {
     .GetProductStrDescriptor = get_product_descriptor,
 };
 
-static int8_t cdc_init(void)
-{
-    rx_count  = 0U;
-    rx_offset = 0U;
-    return (int8_t)USBD_CDC_SetRxBuffer(&usb_device, rx_packet);
-}
-
-static int8_t cdc_deinit(void)
-{
-    rx_count  = 0U;
-    rx_offset = 0U;
-    return USBD_OK;
-}
-
-static int8_t cdc_control(uint8_t request, uint8_t* buffer, uint16_t length)
-{
-    if (request == CDC_SET_LINE_CODING && length == sizeof(line_coding))
-    {
-        memcpy(line_coding, buffer, sizeof(line_coding));
-    }
-    else if (request == CDC_GET_LINE_CODING)
-    {
-        size_t count = length < sizeof(line_coding) ? length : sizeof(line_coding);
-        memcpy(buffer, line_coding, count);
-    }
-    return USBD_OK;
-}
-
-static int8_t cdc_receive(uint8_t* buffer, uint32_t* length)
-{
-    (void)buffer;
-    rx_offset = 0U;
-    rx_count  = *length;
-
-    if (rx_count == 0U)
-    {
-        return (int8_t)USBD_CDC_ReceivePacket(&usb_device);
-    }
-    return USBD_OK;
-}
-
 static USBD_CDC_ItfTypeDef cdc_interface = {
     .Init    = cdc_init,
     .DeInit  = cdc_deinit,
     .Control = cdc_control,
     .Receive = cdc_receive,
 };
+
+// -----------------------------------------------------------------------------
+// USB CDC Transport
+// -----------------------------------------------------------------------------
 
 bool usb_cdc_init(void)
 {
@@ -220,19 +171,9 @@ void usb_device_release(void* memory)
     }
 }
 
-/* STM32F103 USB FS adapter for the middleware. */
-static USBD_StatusTypeDef usb_status(HAL_StatusTypeDef status)
-{
-    switch (status)
-    {
-    case HAL_OK:
-        return USBD_OK;
-    case HAL_BUSY:
-        return USBD_BUSY;
-    default:
-        return USBD_FAIL;
-    }
-}
+// -----------------------------------------------------------------------------
+// USB Peripheral Adapter
+// -----------------------------------------------------------------------------
 
 USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef* device)
 {
@@ -458,4 +399,89 @@ void HAL_PCD_SuspendCallback(PCD_HandleTypeDef* pcd)
 void HAL_PCD_ResumeCallback(PCD_HandleTypeDef* pcd)
 {
     (void)USBD_LL_Resume(pcd->pData);
+}
+
+// -----------------------------------------------------------------------------
+// Descriptors and CDC Callbacks
+// -----------------------------------------------------------------------------
+
+static uint8_t* get_device_descriptor(USBD_SpeedTypeDef speed, uint16_t* length)
+{
+    (void)speed;
+    *length = sizeof(device_descriptor);
+    return (uint8_t*)device_descriptor;
+}
+
+static uint8_t* get_language_descriptor(USBD_SpeedTypeDef speed, uint16_t* length)
+{
+    static uint8_t descriptor[] = {4U, USB_DESC_TYPE_STRING, 0x09, 0x04};
+
+    (void)speed;
+    *length = sizeof(descriptor);
+    return descriptor;
+}
+
+static uint8_t* get_product_descriptor(USBD_SpeedTypeDef speed, uint16_t* length)
+{
+    static uint8_t product_name[] = "B6neo CDC";
+    static uint8_t descriptor[2U * sizeof(product_name)];
+
+    (void)speed;
+    USBD_GetString(product_name, descriptor, length);
+    return descriptor;
+}
+
+static int8_t cdc_init(void)
+{
+    rx_count  = 0U;
+    rx_offset = 0U;
+    return (int8_t)USBD_CDC_SetRxBuffer(&usb_device, rx_packet);
+}
+
+static int8_t cdc_deinit(void)
+{
+    rx_count  = 0U;
+    rx_offset = 0U;
+    return USBD_OK;
+}
+
+static int8_t cdc_control(uint8_t request, uint8_t* buffer, uint16_t length)
+{
+    if (request == CDC_SET_LINE_CODING && length == sizeof(line_coding))
+    {
+        memcpy(line_coding, buffer, sizeof(line_coding));
+    }
+    else if (request == CDC_GET_LINE_CODING)
+    {
+        size_t count = length < sizeof(line_coding) ? length : sizeof(line_coding);
+        memcpy(buffer, line_coding, count);
+    }
+    return USBD_OK;
+}
+
+static int8_t cdc_receive(uint8_t* buffer, uint32_t* length)
+{
+    (void)buffer;
+    rx_offset = 0U;
+    rx_count  = *length;
+
+    if (rx_count == 0U)
+    {
+        return (int8_t)USBD_CDC_ReceivePacket(&usb_device);
+    }
+    return USBD_OK;
+}
+
+/* STM32F103 USB FS adapter for the middleware. */
+static USBD_StatusTypeDef usb_status(HAL_StatusTypeDef status)
+{
+    switch (status)
+    {
+    case HAL_OK:
+        return USBD_OK;
+    case HAL_BUSY:
+        return USBD_BUSY;
+    default:
+        return USBD_FAIL;
+    }
 }
