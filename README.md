@@ -1,5 +1,16 @@
 # b6neo-alt-firmware
-Modified firmware for the SkyRC B6neo
+
+Modified firmware for the SkyRC B6neo (not the B6neo+ or B6neo 2)
+
+Added New Features:
+
+ * Smoke Stopper Mode
+ * Way better number selection that actually makes sense
+ * USB command line interface
+ * Data logging over USB
+ * Mini game
+
+Fixes a lot of bugs
 
 ## Build
 
@@ -17,6 +28,10 @@ The build writes the raw application to `build/b6neo.bin` and produces an ELF
 and map for inspection in the same directory.
 The default build and `make memory` print flash and SRAM usage using Python 3
 on PATH. Set `PYTHON` in Make to use a different executable.
+
+For the separate Anarch game firmware, use `build-sfg.bat`. See the
+[B6neo Anarch port notes](docs/sfg-b6neo.md) for its controls, build options,
+and hardware verification status.
 
 ### Keil MDK 6
 

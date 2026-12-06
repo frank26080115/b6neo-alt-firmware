@@ -28,6 +28,16 @@ Reset_Handler:
     ldr r0, =APP_STACK_TOP
     msr msp, r0
 
+#ifdef B6NEO_STANDALONE_GAME
+    /* Hold the charger outputs inactive before touching C runtime storage. */
+    ldr r0, =0xE000ED08 /* SCB VTOR */
+    ldr r1, =__vector_table
+    str r1, [r0]
+    dsb
+    isb
+    bl b6neo_early_safe_outputs
+#endif
+
 #ifdef __ARMCC_VERSION
     /* Arm's C runtime initializes the scatter-loaded data and enters main. */
     b __main
@@ -84,7 +94,11 @@ __user_setup_stackheap:
 .type Default_Handler, %function
 .thumb_func
 Default_Handler:
+#ifdef B6NEO_STANDALONE_GAME
+    b b6neo_fatal_halt
+#else
     b .
+#endif
 .size Default_Handler, . - Default_Handler
 
 /* A strong handler with the same name overrides the default vector. */

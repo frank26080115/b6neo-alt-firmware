@@ -11,7 +11,8 @@ MEMORY
 }
 
 __stack_top = ORIGIN(RAM) + LENGTH(RAM);
-__stack_limit = __stack_top - 3K;
+PROVIDE(__app_stack_reserve = 3K);
+__stack_limit = __stack_top - __app_stack_reserve;
 
 SECTIONS
 {
@@ -66,4 +67,4 @@ ASSERT((LENGTH(FLASH) & 0x7FF) == 0, "Application flash must end on an erase-pag
 ASSERT((ADDR(.isr_vector) & 0x1FF) == 0, "Vector table must be 512-byte aligned")
 ASSERT(SIZEOF(.isr_vector) == 76 * 4, "Expected 16 core vectors and 60 STM32F103xE IRQ vectors")
 ASSERT((__stack_top & 7) == 0, "Initial stack must be 8-byte aligned")
-ASSERT(__heap_start <= __stack_limit, "Static data overlaps the 3 KiB stack reserve")
+ASSERT(__heap_start <= __stack_limit, "Static data overlaps the application stack reserve")
