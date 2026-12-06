@@ -4,10 +4,12 @@
  * Own the temperature-based fan policy, audible feedback, and
  *
  *
- * keypad
+
+ * * keypad
 
  * * debounce and hold handling. Board GPIO and timer setup stay in the
  * hardware layer. The LVGL
+ *
  * callback
 
  * * routes
@@ -22,6 +24,7 @@
 #include "charge_mgnt.h"
 #include "init.h"
 #include "middle/adc.h"
+#include "middle/board_outputs.h"
 #include "misc_utils.h"
 #include "nvm_config.h"
 #include "screens.h"
@@ -29,7 +32,8 @@
 
 /* Stock 0x20003614: track one press from the first active sample to
  * release or hold detection. Timing values are
- *
+
+ * *
 
  * * set
  * during application startup. */
@@ -98,12 +102,12 @@ void service_buzzer(void)
 
     if (charger_input_state.tone_ticks_remaining == 0)
     {
-        HAL_TIM_PWM_Stop(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL);
+        board_set_aux_pwm_enabled(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL, false);
     }
     else
     {
         --charger_input_state.tone_ticks_remaining;
-        HAL_TIM_PWM_Start(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL);
+        board_set_aux_pwm_enabled(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL, true);
     }
     const int32_t sequence_elapsed_ms = elapsed_hal_ticks(last_buzzer_sequence_tick_ms);
     /* Tone durations count SysTicks. Sequence decisions use HAL_GetTick. */
@@ -149,15 +153,15 @@ void update_temperature_and_fan_control(void)
         now_ms = HAL_GetTick();
         if (now_ms < 3000)
         {
-            HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, B6NEO_FAN_ON_STATE);
+            board_write_output_pin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, B6NEO_FAN_ON_STATE);
         }
         else if (charger_control_state.board_temperature_tenths_c > (uint16_t)(idle_threshold_offset + 410U))
         {
-            HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, B6NEO_FAN_ON_STATE);
+            board_write_output_pin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, B6NEO_FAN_ON_STATE);
         }
         else if (charger_control_state.board_temperature_tenths_c < (uint16_t)(idle_threshold_offset + 370U))
         {
-            HAL_GPIO_WritePin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, GPIO_PIN_RESET);
+            board_write_output_pin(B6NEO_FAN_PORT, B6NEO_FAN_PIN, GPIO_PIN_RESET);
         }
     }
     return;
@@ -165,7 +169,8 @@ void update_temperature_and_fan_control(void)
 
 /* 0x08019208 - Sample the keypad if input is at least 7.5 V.
  * Publish the action, request a 2700 Hz key tone and
- *
+
+ * *
 
 
  * * * timestamp the event. */
@@ -252,7 +257,7 @@ void set_buzzer_tone(int frequency_hz, int duration_ticks, int enabled)
     }
     else
     {
-        __HAL_TIM_SET_AUTORELOAD(&buzzer_pwm_timer, timer_period);
+        board_write_pwm_period(&buzzer_pwm_timer, timer_period);
         if (enabled == 0)
         {
             charger_input_state.tone_compare = 0;
@@ -261,7 +266,7 @@ void set_buzzer_tone(int frequency_hz, int duration_ticks, int enabled)
         {
             charger_input_state.tone_compare = (uint16_t)((timer_period * buzzer_duty_percent) / 100);
         }
-        __HAL_TIM_SET_COMPARE(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL, charger_input_state.tone_compare);
+        board_write_pwm_compare(&buzzer_pwm_timer, B6NEO_BUZZER_TIMER_CHANNEL, charger_input_state.tone_compare);
     }
     return;
 }
@@ -270,7 +275,8 @@ void set_buzzer_tone(int frequency_hz, int duration_ticks, int enabled)
  * after 5 ms. Recognize holds and PC15 key
  *
 
- * *
+
+ * * *
  * combinations at the hold threshold.
  * Menus generally use PC14 for down, PA10 for up and PC15 for confirm. */
 static b6neo_keypad_action_t scan_debounced_keypad_action(int rearm_hold)

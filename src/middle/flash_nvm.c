@@ -4,12 +4,15 @@
  * Own bounds and alignment checks, erase-page handling,
  *
  *
- * halfword programming, and operation status.
- * Coordinate partial-page updates with the caller because settings and
+
+ * * halfword programming, and operation status.
+ * Coordinate partial-page updates with the caller because settings
+ * and
 
 
  * * * calibration records may share erase
- * pages. The settings, calibration, and upgrade modules define record
+ * pages. The settings, calibration, and upgrade modules define
+ * record
  *
  * formats.
 
@@ -22,6 +25,7 @@
 #include "charge_mgnt.h"
 #include "init.h"
 #include "middle/adc.h"
+#include "middle/board_outputs.h"
 #include "middle/pwm.h"
 #include "stm32f1xx_hal.h"
 
@@ -38,6 +42,9 @@ uint8_t flash_write_status; /* Recovered startup value 0 at 0x200001F9. */
 
 static uint16_t      flash_page_scratch[STOCK_FLASH_PAGE_HALFWORDS];
 static volatile bool flash_write_in_progress;
+#if B6NEO_DEBUG
+static bool flash_frozen;
+#endif
 
 static HAL_StatusTypeDef
 program_flash_halfwords(uint32_t flash_address, const uint16_t* source, uint32_t halfword_count);
@@ -59,6 +66,13 @@ write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, u
     {
         return HAL_ERROR;
     }
+
+#if B6NEO_DEBUG
+    if (internal_flash_is_frozen())
+    {
+        return HAL_OK;
+    }
+#endif
 
     const uint16_t* destination = (const uint16_t*)(uintptr_t)flash_address;
     const size_t    byte_count  = halfword_count * sizeof(uint16_t);
@@ -144,6 +158,18 @@ void copy_flash_halfwords(uint16_t* destination, const uint16_t* source, int byt
     }
 }
 
+#if B6NEO_DEBUG
+void freeze_internal_flash(void)
+{
+    flash_frozen = true;
+}
+
+bool internal_flash_is_frozen(void)
+{
+    return flash_frozen;
+}
+#endif
+
 bool internal_flash_write_in_progress(void)
 {
     return flash_write_in_progress;
@@ -173,7 +199,8 @@ static void end_flash_write(bool pwm_was_enabled)
 {
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
-    if (pwm_was_enabled && !adc_acquisition_fault_latched() && !charger_fault_is_active() && charger_outputs_are_idle())
+    if (pwm_was_enabled && !board_outputs_are_simulated() && !adc_acquisition_fault_latched() &&
+        !charger_fault_is_active() && charger_outputs_are_idle())
     {
         /* Restore the pre-write timer state at zero duty. PB5 stays off. */
         __HAL_TIM_MOE_ENABLE(&output_pwm_timer);

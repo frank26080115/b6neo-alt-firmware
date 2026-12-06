@@ -4,24 +4,32 @@
  * Load and validate the factory and active records, collect reference
  *
  *
- *
+
+ * *
  * measurements,
  * and publish calibration status for the display. The ADC processing code applies
- * the resulting
+ * the
+ * resulting
 
  * *
 
  * * coefficients. The flash layer handles erase and programming.
  *
- * The factory and active records share an
+ * The factory and active
+ * records share an
  * erase
 
  * *
  * page. See docs/flash-memory-map.md for their stock layout
- * and the fallback behavior.
+ * and the fallback
+ * behavior.
  */
 
 #include "calibration.h"
+
+#if B6NEO_DEBUG
+#include "ui_debug.h"
+#endif
 
 #include <string.h>
 
@@ -30,6 +38,7 @@
 #include "middle/adc.h"
 #include "middle/flash_nvm.h"
 #include "middle/pwm.h"
+#include "middle/board_outputs.h"
 #include "misc_io.h"
 #include "misc_utils.h"
 #include "screens.h"
@@ -322,7 +331,7 @@ static void start_factory_voltage_point(factory_voltage_point_id_t point)
     start_output_pwm_channels();
     if (point == FACTORY_VOLTAGE_POINT_8V)
     {
-        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+        board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
     }
     calibration_capture.started_ms            = HAL_GetTick();
     calibration_capture.output_voltage_sum_mv = 0;
@@ -426,7 +435,7 @@ static void finish_calibration(void)
 
 static void prepare_calibration_capture(calibration_mode_t mode)
 {
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+    board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
     const bool ready = qualify_calibration_voltage_inputs(mode);
     if (ready)
     {
@@ -441,7 +450,7 @@ static void prepare_calibration_capture(calibration_mode_t mode)
 
 static bool collect_baseline_samples(void)
 {
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+    board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
     for (unsigned slot = ADC1_RESULT_CELL_1; slot <= ADC1_RESULT_OUTPUT_CURRENT; ++slot)
     {
         calibration_capture.adc_sums[slot] += adc1_get_scaled_result(slot);
@@ -546,6 +555,7 @@ void write_active_calibration_record(void)
 
 /* The foreground settings service shares the flash page scratch buffer.
  * Sample capture ends before publishing
+ *
  * this
 
 
@@ -688,6 +698,12 @@ static bool write_calibration_record(uint32_t flash_address, adc_calibration_rec
     }
 
     adc_calibration_record_t readback;
+#if B6NEO_DEBUG
+    if (internal_flash_is_frozen())
+    {
+        return true;
+    }
+#endif
     read_calibration_record(flash_address, &readback);
     if (memcmp(record, &readback, sizeof(readback)) != 0)
     {
@@ -807,6 +823,25 @@ bool handle_voltage_calibration_keys(void)
     return true;
 }
 
+#if B6NEO_DEBUG
+bool debug_set_voltage_calibration_reference(int32_t millivolts)
+{
+    const uint8_t  mode = charger_runtime_state.voltage_calibration_mode;
+    const unsigned row  = voltage_calibration_editor.selected_item;
+    const bool     pack = mode == VOLTAGE_CALIBRATION_PACK;
+    if ((pack && row != VOLTAGE_CALIBRATION_PACK_REFERENCE_ROW) ||
+        (!pack && (mode != VOLTAGE_CALIBRATION_CELLS || row >= B6NEO_MAX_BALANCE_CELLS)) ||
+        calibration_workflow.mode != CALIBRATION_MODE_IDLE || millivolts < 0 ||
+        millivolts > (pack ? PACK_REFERENCE_MAX_MV : CELL_REFERENCE_MAX_MV))
+    {
+        return false;
+    }
+    voltage_calibration_editor.reference_mv[pack ? VOLTAGE_CALIBRATION_PACK_INDEX : row] = (uint16_t)millivolts;
+    voltage_calibration_editor.editing_value                                             = false;
+    return true;
+}
+#endif
+
 /* 0x0800E948 - Dispatch Calibrate keys. The two-key chord selects manual Debug. */
 void handle_calibration_and_output_debug_input(void)
 {
@@ -888,7 +923,7 @@ static void change_output_debug_setting(bool increase)
         {
             --output_debug.buck_compare_ticks;
         }
-        __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, output_debug.buck_compare_ticks);
+        board_write_pwm_compare(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, output_debug.buck_compare_ticks);
         break;
     case OUTPUT_DEBUG_BOOST_COMPARE:
         if (increase && output_debug.boost_compare_ticks < output_pwm_state.period_ticks)
@@ -899,7 +934,7 @@ static void change_output_debug_setting(bool increase)
         {
             --output_debug.boost_compare_ticks;
         }
-        __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, output_debug.boost_compare_ticks);
+        board_write_pwm_compare(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, output_debug.boost_compare_ticks);
         break;
     case OUTPUT_DEBUG_VOLTAGE_SETPOINT:
         if (increase && output_debug.voltage_setpoint_mv < OUTPUT_DEBUG_MAX_SETPOINT_MV &&
@@ -932,7 +967,7 @@ static void change_output_debug_setting(bool increase)
         output_debug.relay_enabled = increase && enable_output_power_stage();
         if (!increase)
         {
-            HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+            board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
         }
         break;
     case OUTPUT_DEBUG_CONTROL_COUNT:

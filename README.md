@@ -70,8 +70,41 @@ Build firmware with the USB ADC override commands enabled for bench testing.
 make B6NEO_DEBUG=1
 ```
 
-The debug binary is written to `build/debug/b6neo.bin`. The normal build uses hardware ADC readings only.
+The debug binary is written to `build/debug/b6neo.bin`. Debug builds always
+exclude the startup splash images and game, including their sprite data.
+The startup warning still works. In a normal build, both features default to
+enabled. Pass `B6NEO_SPLASH=0` or `B6NEO_GAME=0` to make to disable either one.
+Nondefault release configurations use a separate output directory, such as
+`build/splash-0-game-1/`.
 
+In a debug build, `sim_pd off` restores hardware USB-PD polling and `sim_pd none`
+simulates an unplugged USB-C source. Use `sim_pd 27`, `sim_pd 65`, or `sim_pd 100`
+to simulate a 27 W, 65 W, or 100 W contract. This changes the simulated PD report.
+Input-voltage checks still use the ADC reading, which can be overridden separately with `ta_io`.
+
+Run `enable_sim_outputs` in a debug build to simulate the power stage, input-path
+control, cell discharge, fan, and buzzer until reset. The physical actuators are
+parked immediately. USB CDC, the display and its backlight, and sensor buses
+remain live. Hardware CSV ADC columns use the ADC getters and reflect any active
+ADC overrides. PWM columns report
+commanded compare and period values, and a simulated PWM pin's GPIO bit is set
+when its waveform would be high during any part of the cycle.
+
+
+Run `freeze_flash` in a debug build to acknowledge valid flash writes without
+erasing or programming flash until reset. Flash reads still return stored data.
+A System Upgrade request is acknowledged in the UI without rebooting.
+
+In a debug build, `see` prints one `millis;screen;selected-item` record.
+Screen and item names are stable across UI languages. An unfocused item is
+reported as `none`.
+
+`set_selected_value <value>` opens the focused setting if necessary and
+confirms it through the normal editor. Use decimals in the units shown on
+screen, such as `4.25` for volts. Choice pickers accept a zero-based index or
+the displayed option text. Use `Passthru` for the Smoke Stopper voltage option
+and `off` for a disabled task limit. Invalid, unavailable, and out-of-range
+values return an error. Navigation and Start rows cannot be edited.
 
 When a screen or dialog opens, CDC emits one line in this format.
 

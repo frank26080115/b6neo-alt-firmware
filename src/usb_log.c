@@ -7,6 +7,7 @@
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
 #include "middle/adc.h"
+#include "middle/board_outputs.h"
 #include "middle/pwm.h"
 #include "middle/usb_cdc.h"
 #include "src/lv_misc/lv_printf.h"
@@ -48,7 +49,7 @@
     X(cell5_ir_mohm, measuring_ir ? runtime->cell_resistance_mohm[4] : 0)                                              \
     X(cell6_ir_mohm, measuring_ir ? runtime->cell_resistance_mohm[5] : 0)                                              \
     X(temperature_tenths_c, charger_control_state.board_temperature_tenths_c)                                          \
-    X(fan_on, (B6NEO_FAN_PORT->ODR & B6NEO_FAN_PIN) != 0u)
+    X(fan_on, board_output_pin_is_high(B6NEO_FAN_PORT, B6NEO_FAN_PIN))
 
 #define ADC1_COLUMNS(X)                                                                                                \
     X(adc1_cell_1_x16, ADC1_RESULT_CELL_1)                                                                             \
@@ -212,32 +213,34 @@ static void capture_snapshot(bool hardware)
     const bool output_active = task->active_mode == BATTERY_TASK_ACTIVE && runtime->output_mode != CHARGER_OUTPUT_IDLE;
     const bool measuring_ir  = output_active && runtime->output_mode != CHARGER_OUTPUT_DC_POWER &&
                                runtime->task_state == BATTERY_TASK_PHASE_MEASURE_RESISTANCE;
-    const uint8_t balance_pins = (((B6NEO_BALANCE_CELL_1_PORT->ODR & B6NEO_BALANCE_CELL_1_PIN) != 0u) << 0) |
-                                 (((B6NEO_BALANCE_CELL_2_PORT->ODR & B6NEO_BALANCE_CELL_2_PIN) != 0u) << 1) |
-                                 (((B6NEO_BALANCE_CELL_3_PORT->ODR & B6NEO_BALANCE_CELL_3_PIN) != 0u) << 2) |
-                                 (((B6NEO_BALANCE_CELL_4_PORT->ODR & B6NEO_BALANCE_CELL_4_PIN) != 0u) << 3) |
-                                 (((B6NEO_BALANCE_CELL_5_PORT->ODR & B6NEO_BALANCE_CELL_5_PIN) != 0u) << 4) |
-                                 (((B6NEO_BALANCE_CELL_6_PORT->ODR & B6NEO_BALANCE_CELL_6_PIN) != 0u) << 5);
+    const uint8_t balance_pins = (board_output_pin_is_high(B6NEO_BALANCE_CELL_1_PORT, B6NEO_BALANCE_CELL_1_PIN) << 0) |
+                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_2_PORT, B6NEO_BALANCE_CELL_2_PIN) << 1) |
+                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_3_PORT, B6NEO_BALANCE_CELL_3_PIN) << 2) |
+                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_4_PORT, B6NEO_BALANCE_CELL_4_PIN) << 3) |
+                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_5_PORT, B6NEO_BALANCE_CELL_5_PIN) << 4) |
+                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_6_PORT, B6NEO_BALANCE_CELL_6_PIN) << 5);
 #define COPY_COLUMN(name, value) snapshot.values[LOG_COLUMN_##name - LOG_FIRST_VALUE] = (uint32_t)(value);
     NORMAL_COLUMNS(COPY_COLUMN)
 #undef COPY_COLUMN
 
     if (hardware)
     {
+        /* Both ADC getters include any active debug overrides. */
 #define COPY_ADC1(name, slot) snapshot.adc1[LOG_COLUMN_##name - LOG_ADC_FIRST] = adc1_get_scaled_result(slot);
         ADC1_COLUMNS(COPY_ADC1)
 #undef COPY_ADC1
         snapshot.adc2                  = adc2_get_last_output_voltage_raw_count();
         const TIM_TypeDef* const timer = B6NEO_POWER_STAGE_PWM_TIMER;
-        snapshot.buck_ccr              = __HAL_TIM_GET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
-        snapshot.boost_ccr             = __HAL_TIM_GET_COMPARE(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
-        snapshot.arr                   = timer->ARR;
+        snapshot.buck_ccr              = board_read_pwm_compare(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
+        snapshot.boost_ccr             = board_read_pwm_compare(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
+        snapshot.arr                   = board_read_pwm_period(&output_pwm_timer);
         prescaler                      = timer->PSC;
         for (unsigned port = 0; port < LOG_GPIO_PORTS; ++port)
         {
-            gpio[port].crl = ports[port]->CRL;
-            gpio[port].crh = ports[port]->CRH;
-            gpio[port].idr = ports[port]->IDR;
+            gpio[port].crl             = ports[port]->CRL;
+            gpio[port].crh             = ports[port]->CRH;
+            gpio[port].idr             = ports[port]->IDR;
+            snapshot.gpio_output[port] = board_read_output_levels(ports[port], gpio[port].idr);
         }
     }
     __set_PRIMASK(irq_mask);
@@ -252,9 +255,9 @@ static void capture_snapshot(bool hardware)
         snapshot.pwm_hz = timer_hz / (prescaler + 1u) / (snapshot.arr + 1u);
         for (unsigned port = 0; port < LOG_GPIO_PORTS; ++port)
         {
-            const uint16_t outputs     = gpio_output_mask(&gpio[port]);
-            snapshot.gpio_input[port]  = gpio[port].idr & (uint16_t)~outputs;
-            snapshot.gpio_output[port] = gpio[port].idr & outputs;
+            const uint16_t outputs    = gpio_output_mask(&gpio[port]);
+            snapshot.gpio_input[port] = gpio[port].idr & (uint16_t)~outputs;
+            snapshot.gpio_output[port] &= outputs;
         }
     }
 }

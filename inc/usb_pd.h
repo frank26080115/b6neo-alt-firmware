@@ -18,6 +18,20 @@ extern uint8_t               usb_pd_setup_result;
 extern uint8_t               usb_pd_poll_result;
 extern uint8_t               usb_pd_source_active;
 
+#if B6NEO_DEBUG
+typedef enum
+{
+    USB_PD_SIMULATION_OFF,
+    USB_PD_SIMULATION_DISCONNECTED,
+    USB_PD_SIMULATION_27W,
+    USB_PD_SIMULATION_65W,
+    USB_PD_SIMULATION_100W,
+} usb_pd_simulation_t;
+
+void usb_pd_set_simulation(usb_pd_simulation_t mode);
+bool usb_pd_simulation_is_active(void);
+#endif
+
 HAL_StatusTypeDef configure_usb_pd_input_controller(void);
 HAL_StatusTypeDef poll_usb_pd_input_status(void);
 bool              usb_pd_reports_input_ready(void);

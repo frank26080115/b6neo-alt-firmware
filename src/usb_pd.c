@@ -3,9 +3,11 @@
  *
  * Own the external PD controller's register protocol, capability
  *
+ *
  * negotiation, and input status and fault
  * reporting. Use middle/i2c.c for bus transactions. Publish the available
- *
+
+ * *
  * input budget for charge management
  * and review behavior when the source disconnects or renegotiates.
  */
@@ -15,6 +17,7 @@
 #include <stddef.h>
 
 #include "b6neo_hardware.h"
+#include "middle/board_outputs.h"
 #include "middle/i2c.h"
 #include "stm32f1xx_hal.h"
 
@@ -49,6 +52,10 @@ static volatile uint32_t last_pd_status_ms;
 static uint8_t           dc_input_startup_samples_remaining = DC_INPUT_STARTUP_SAMPLE_COUNT; /* 0x20000170 */
 static uint8_t           dc_input_out_of_range_count;                                        /* 0x20000183 */
 
+#if B6NEO_DEBUG
+static volatile usb_pd_simulation_t usb_pd_simulation;
+#endif
+
 static bool pd_status_is_fresh(void);
 
 _Static_assert(offsetof(usb_pd_input_status_t, scaled_reg_01) == 0x02, "stock PD scaled samples offset");
@@ -65,41 +72,51 @@ void restart_dc_input_startup_window(void)
 
 /*
  * Stock v2.17 decompilation for porting review. The teardown suggests a
- * Southchip SC2021A. The register behavior
+ * Southchip SC2021A. The register
+ * behavior
 
  * * below comes from the stock image.
  * See docs/reverse-engineering-notes.md.
  *
- * Read 33 bytes from register 0x00
+ * Read 33 bytes from
+ * register 0x00
  * at
  * I2C address 0x21 (HAL address 0x42).
- * Both writes and the read use 8-bit register addresses and a 1000 ms
+ * Both writes and the read use 8-bit register addresses
+ * and a 1000 ms
  * timeout.
 
  * * After the 12-byte setup write succeeds, update cached raw_status[0x20] in
- * place and write that byte
+ * place
+ * and write that byte
  * to register
  * 0x20. Keep the three bit updates in
- * order and retain the other bits from the cache.
+ * order and retain the other bits from the
+ * cache.
  *
  * The
  * foreground loop
  * polls every 300 HAL ticks when setup has succeeded.
- * When setup has failed it deinitializes
+ * When setup has failed
+ * it deinitializes
  * I2C1, calls
  * reinitialize_usb_pd_i2c to reinitialize
- * the bus at 100 kHz, then retries setup. A poll failure is
+ * the bus at 100 kHz, then retries setup.
+ * A poll failure is
  * stored
  * separately and leaves
- * the decoded status alone. The 100-tick power and protection service updates
+ * the decoded status alone. The 100-tick power and protection
+ * service updates
  *
  * source state
  * using both status bytes and the measured input voltage.
  *
- * Both I2C routines return the HAL result
+ * Both I2C routines
+ * return the HAL result
  * in r0. The
  * stock callers store its
  * low byte and leave the unrelated r1 value alone.
+
  */
 
 /* Exact setup payload at stock address 0x08040904. */
@@ -138,11 +155,18 @@ HAL_StatusTypeDef configure_usb_pd_input_controller(void)
 /* 0x080144E8 - Poll 33 bytes at register 0x00, I2C target 0x21.
  * The controller part is unresolved. The contract
  *
- * voltage and current
+
+ * * voltage and current
  * are confirmed by their use in the display and output power budget. */
 HAL_StatusTypeDef poll_usb_pd_input_status(void)
 
 {
+#if B6NEO_DEBUG
+    if (usb_pd_simulation_is_active())
+    {
+        return HAL_OK;
+    }
+#endif
     uint8_t*               raw_status = pd_register_cache;
     usb_pd_input_status_t* status     = &usb_pd_input_status;
     HAL_StatusTypeDef      i2c_result = HAL_I2C_Mem_Read(&usb_pd_i2c_handle,
@@ -198,7 +222,8 @@ HAL_StatusTypeDef poll_usb_pd_input_status(void)
 /* 0x08018CA4 - Update the input path and debounce the DC input limits.
  * The stock holdoff only advances while the
  *
- * main supply is above 8 V. */
+
+ * * main supply is above 8 V. */
 void refresh_input_source_and_voltage_status(volatile charger_input_status_t* input,
                                              secondary_settings_record_t*     settings)
 {
@@ -207,7 +232,7 @@ void refresh_input_source_and_voltage_status(volatile charger_input_status_t* in
         usb_pd_source_active                          = 1;
         STOCK_PRIMARY_SETTINGS.fields.pd_input_active = 1;
         settings->fields.input_source_status          = INPUT_SOURCE_USB_PD;
-        HAL_GPIO_WritePin(B6NEO_INPUT_PATH_CONTROL_PORT, B6NEO_INPUT_PATH_CONTROL_PIN, GPIO_PIN_SET);
+        board_write_output_pin(B6NEO_INPUT_PATH_CONTROL_PORT, B6NEO_INPUT_PATH_CONTROL_PIN, GPIO_PIN_SET);
     }
     else
     {
@@ -284,5 +309,52 @@ bool usb_pd_reports_dc_input(void)
 
 static bool pd_status_is_fresh(void)
 {
+#if B6NEO_DEBUG
+    if (usb_pd_simulation_is_active())
+    {
+        return true;
+    }
+#endif
     return pd_status_received && (uint32_t)(HAL_GetTick() - last_pd_status_ms) < USB_PD_STATUS_MAX_AGE_MS;
 }
+
+#if B6NEO_DEBUG
+void usb_pd_set_simulation(usb_pd_simulation_t mode)
+{
+    static const struct
+    {
+        uint16_t voltage_mv;
+        uint16_t current_ma;
+    } simulated_contracts[] = {
+        [USB_PD_SIMULATION_27W]  = {9000, 3000},
+        [USB_PD_SIMULATION_65W]  = {20000, 3250},
+        [USB_PD_SIMULATION_100W] = {20000, 5000},
+    };
+    if ((unsigned)mode >= sizeof(simulated_contracts) / sizeof(simulated_contracts[0]) || mode == usb_pd_simulation)
+    {
+        return;
+    }
+
+    /* Use the normal source and budget logic with a synthetic controller report.
+     * Input voltage still comes from
+
+     * * the ADC. Leaving simulation requires a new hardware report. */
+    const uint8_t  ready          = simulated_contracts[mode].current_ma != 0 ? USB_PD_INPUT_STATUS_BIT : 0;
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    usb_pd_input_status = (usb_pd_input_status_t){
+        .status_reg_10       = ready,
+        .status_reg_11       = ready,
+        .contract_voltage_mv = simulated_contracts[mode].voltage_mv,
+        .contract_current_ma = simulated_contracts[mode].current_ma,
+    };
+    usb_pd_simulation  = mode;
+    pd_status_received = false;
+    __set_PRIMASK(interrupt_mask);
+}
+
+bool usb_pd_simulation_is_active(void)
+{
+    return usb_pd_simulation != USB_PD_SIMULATION_OFF;
+}
+#endif

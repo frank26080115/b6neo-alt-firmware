@@ -15,6 +15,11 @@ extern uint8_t flash_write_status;
 
 void copy_flash_halfwords(uint16_t* destination, const uint16_t* source, int byte_count);
 bool internal_flash_write_in_progress(void);
+
+#if B6NEO_DEBUG
+void freeze_internal_flash(void);
+bool internal_flash_is_frozen(void);
+#endif
 /* Write within one persistent-data page, preserving halfwords outside the requested range. */
 HAL_StatusTypeDef
 write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, uint32_t halfword_count);

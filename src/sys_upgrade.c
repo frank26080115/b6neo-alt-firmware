@@ -3,13 +3,16 @@
  *
  * Own the upgrade confirmation flow and the bootloader
 
- * * identity record.
+
+ * * * identity record.
  * The stock confirmation callback writes the upgrade marker and requests
  * a reset. The
+ *
  *
  * bootloader's interpretation of the record needs verification.
  *
  * Keep PC-side discovery, transfer, and
+ *
  *
  * confirmation in tools/flash.py.
  */
@@ -173,6 +176,14 @@ void system_upgrade_confirmation_event_cb(lv_obj_t* message_box, lv_event_t even
             {
                 if (write_system_upgrade_request_record())
                 {
+#if B6NEO_DEBUG
+                    if (internal_flash_is_frozen())
+                    {
+                        lv_mbox_set_text(message_box, "Upgrade simulated. Flash is frozen.");
+                        lv_mbox_start_auto_close(message_box, 1500);
+                        return;
+                    }
+#endif
                     NVIC_SystemReset();
                 }
                 lv_mbox_set_text(message_box, "Upgrade write failed. Retry?");
@@ -206,6 +217,12 @@ static bool write_system_upgrade_request_record(void)
         write_internal_flash_halfwords(upgrade_record.halfwords,
                                        STOCK_IDENTITY_FLASH_ADDRESS,
                                        sizeof(upgrade_record.halfwords) / sizeof(upgrade_record.halfwords[0]));
+#if B6NEO_DEBUG
+    if (internal_flash_is_frozen())
+    {
+        return flash_write_status == HAL_OK;
+    }
+#endif
     if (flash_write_status == HAL_OK && memcmp(flash_record, upgrade_record.halfwords, sizeof(upgrade_record)) != 0)
     {
         flash_write_status = HAL_ERROR;
@@ -215,6 +232,7 @@ static bool write_system_upgrade_request_record(void)
 
 /* Application startup restores the ordinary FF FF header at the
  * identity address also used by
+ *
  *
  * write_system_upgrade_request_record. */
 void initialize_flash_identity_record(void)

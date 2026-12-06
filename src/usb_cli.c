@@ -18,6 +18,15 @@
 #include "usb_log.h"
 #include "version.h"
 
+#if B6NEO_DEBUG
+#include <string.h>
+
+#include "middle/board_outputs.h"
+#include "middle/flash_nvm.h"
+#include "ui_debug.h"
+#include "usb_pd.h"
+#endif
+
 #if B6NEO_MEMORY_TRACE
 #include <stddef.h>
 
@@ -35,7 +44,7 @@ extern void* _sbrk(ptrdiff_t increment);
 enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
-    CLI_STORAGE_BYTES     = 736,
+    CLI_STORAGE_BYTES     = 736 + (B6NEO_DEBUG ? 4 * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
     CLI_OUTPUT_BYTES      = 688,
 };
 
@@ -93,6 +102,11 @@ static void print_log_columns(EmbeddedCli* cli, char* args, void* context);
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context);
 static void set_adc_slot(EmbeddedCli* cli, char* args, void* context);
 static bool parse_adc_args(const char* args, int16_t* values, unsigned count);
+static void set_usb_pd_simulation(EmbeddedCli* cli, char* args, void* context);
+static void enable_output_simulation(EmbeddedCli* cli, char* args, void* context);
+static void freeze_flash(EmbeddedCli* cli, char* args, void* context);
+static void report_ui_selection(EmbeddedCli* cli, char* args, void* context);
+static void set_selected_value(EmbeddedCli* cli, char* args, void* context);
 #endif
 static void request_debug_draw(EmbeddedCli* cli, char* args, void* context);
 
@@ -129,6 +143,20 @@ void usb_cli_init(void)
          .context      = (void*)&adc_others,
          .binding      = set_adc_group},
         {.name = "ta_set", .help = "Set one ADC slot by index.", .tokenizeArgs = true, .binding = set_adc_slot},
+        {.name         = "sim_pd",
+         .help         = "Simulate USB PD: off, none, 27, 65, 100.",
+         .tokenizeArgs = true,
+         .binding      = set_usb_pd_simulation},
+        {.name         = "enable_sim_outputs",
+         .help         = "Simulate actuators until reset.",
+         .tokenizeArgs = true,
+         .binding      = enable_output_simulation},
+        {.name         = "freeze_flash",
+         .help         = "Simulate flash writes until reset.",
+         .tokenizeArgs = true,
+         .binding      = freeze_flash},
+        {.name = "see", .help = "Print millis;screen;selected-item.", .binding = report_ui_selection},
+        {.name = "set_selected_value", .help = "Set the focused setting.", .binding = set_selected_value},
 #endif
         {.name    = "plus",
          .help    = "Tap Plus.",
@@ -197,7 +225,8 @@ void usb_cli_service(void)
 
 
 
-     * * * * accept the remaining bytes. */
+
+     * * * * * accept the remaining bytes. */
     if (usb_log_line_in_progress())
     {
         usb_log_service();
@@ -416,6 +445,105 @@ static void set_adc_slot(EmbeddedCli* cli, char* args, void* context)
 
     adc_simulated_readings[values[0]] = values[1];
     embeddedCliPrint(cli, "OK");
+}
+
+static void set_usb_pd_simulation(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    static const struct
+    {
+        const char*         name;
+        usb_pd_simulation_t mode;
+    } modes[] = {
+        {"off", USB_PD_SIMULATION_OFF},
+        {"none", USB_PD_SIMULATION_DISCONNECTED},
+        {"27", USB_PD_SIMULATION_27W},
+        {"65", USB_PD_SIMULATION_65W},
+        {"100", USB_PD_SIMULATION_100W},
+    };
+    if (embeddedCliGetTokenCount(args) == 1)
+    {
+        const char* token = embeddedCliGetToken(args, 1);
+        for (unsigned index = 0; index < sizeof(modes) / sizeof(modes[0]); ++index)
+        {
+            if (strcmp(token, modes[index].name) == 0)
+            {
+                usb_pd_set_simulation(modes[index].mode);
+                embeddedCliPrint(cli, "OK");
+                return;
+            }
+        }
+    }
+    embeddedCliPrint(cli, "Usage: sim_pd off|none|27|65|100");
+}
+
+static void enable_output_simulation(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (embeddedCliGetTokenCount(args) != 0)
+    {
+        embeddedCliPrint(cli, "Usage: enable_sim_outputs");
+        return;
+    }
+    enable_simulated_outputs();
+    embeddedCliPrint(cli, "OK: outputs simulated until reset");
+}
+
+static void freeze_flash(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (embeddedCliGetTokenCount(args) != 0)
+    {
+        embeddedCliPrint(cli, "Usage: freeze_flash");
+        return;
+    }
+    freeze_internal_flash();
+    embeddedCliPrint(cli, "OK: flash writes simulated until reset");
+}
+
+static void report_ui_selection(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "Usage: see");
+        return;
+    }
+    char                    line[96];
+    const b6neo_screen_id_t screen = debug_displayed_screen();
+    lv_snprintf(line,
+                sizeof(line),
+                "%lu;%s;%s",
+                (unsigned long)HAL_GetTick(),
+                debug_screen_name(screen),
+                debug_selected_ui_item(screen));
+    embeddedCliPrint(cli, line);
+}
+
+static void set_selected_value(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (args == NULL || *args == '\0')
+    {
+        embeddedCliPrint(cli, "ERR: expected a value");
+        return;
+    }
+    size_t length = strlen(args);
+    while (length != 0 && args[length - 1] == ' ')
+    {
+        args[--length] = '\0';
+    }
+    const char* error = debug_set_selected_ui_value(args);
+    if (error != NULL)
+    {
+        char line[96];
+        lv_snprintf(line, sizeof(line), "ERR: %s", error);
+        embeddedCliPrint(cli, line);
+    }
+    else
+    {
+        embeddedCliPrint(cli, "OK");
+    }
 }
 
 static bool parse_adc_args(const char* args, int16_t* values, unsigned count)

@@ -2,6 +2,7 @@
  * Firmware entry point and top-level application loop.
  *
  * Bring up the board, then run charger, display and
+ *
  * USB
 
 
@@ -95,11 +96,13 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     (void)driver;
     (void)key_data;
     const b6neo_keypad_action_t action = poll_keypad_action_and_beep();
+#if B6NEO_GAME
     if (game_check_entry_gesture(action, active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active()))
     {
         show_game_screen();
         return false;
     }
+#endif
     switch (active_screen_id)
     {
     case B6NEO_SCREEN_MAIN_CHARGER:
@@ -150,9 +153,11 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     case B6NEO_SCREEN_DC_INPUT_SOURCE:
         handle_dc_input_source_menu_input();
         break;
+#if B6NEO_GAME
     case B6NEO_SCREEN_GAME:
         game_handle_key(action);
         break;
+#endif
     default:
         break;
     }
@@ -195,6 +200,7 @@ void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
 }
 
 /* 0x08027670 - Every 1001 SysTicks, update temperature and fan control, set the second flag and increment the
+ *
  * seconds
 
 
@@ -211,7 +217,8 @@ void service_one_second_housekeeping(void)
 
 
 
-         * * * * coalesce. */
+
+         * * * * * coalesce. */
         charger_second_pending = 1;
         charger_runtime_state.housekeeping_seconds += 1;
         housekeeping_systick_count = 0;
@@ -221,6 +228,7 @@ void service_one_second_housekeeping(void)
 
 /* 0x08022FCC - Every 1000 active SysTicks, update power and session totals. Check input voltage drift every 20 such
 
+ *
  * *
 
  * * updates. */
@@ -238,7 +246,8 @@ void service_active_task_one_second_checks(void)
             /* Check input drift every 20 active one-second passes.
        * The comparisons below use the stored
 
-             * * input
+ * *
+             * input
 
              * * voltage baseline. */
             if (input_drift_second_count >= 20)
@@ -269,7 +278,11 @@ static void firmware_main_loop(void)
         const int32_t poll_elapsed_ms = elapsed_hal_ticks(last_usb_pd_poll_tick_ms);
         if (poll_elapsed_ms >= USB_PD_POLL_INTERVAL_MS)
         {
-            if (usb_pd_setup_result == HAL_OK)
+            bool poll_ready = usb_pd_setup_result == HAL_OK;
+#if B6NEO_DEBUG
+            poll_ready = poll_ready || usb_pd_simulation_is_active();
+#endif
+            if (poll_ready)
             {
                 usb_pd_poll_result = (uint8_t)poll_usb_pd_input_status();
             }

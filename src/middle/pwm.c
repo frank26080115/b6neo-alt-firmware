@@ -3,10 +3,12 @@
  *
  * Own timer and channel mapping, enable and disable sequencing,
 
+ *
  * *
 
  * * duty range checks, and output polarity.
  * Expose a deterministic shutdown path and confirm safe pin and
+ *
  * timer
  *
  * states
@@ -22,12 +24,14 @@
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
 #include "middle/adc.h"
+#include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
 
 /* Stock v2.17 routines retained for porting review. */
 
 /* The stock RW image initializes both ARR-related fields to 1439 and both
  * compare shadows to zero. Charge
+ *
  * feedback
 
 
@@ -52,7 +56,8 @@ void start_output_pwm_channels(void)
     /* Serialize hardware enables with fault shutdown and flash writes. */
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
-    if (!adc_acquisition_fault_latched() && !charger_fault_is_active() && !internal_flash_write_in_progress())
+    if (!adc_acquisition_fault_latched() && !charger_fault_is_active() && !internal_flash_write_in_progress() &&
+        !simulate_power_pwm_enable(true))
     {
         HAL_TIMEx_PWMN_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
         HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
@@ -69,7 +74,7 @@ bool enable_output_power_stage(void)
     const bool can_enable = adc_scan_is_ready() && !charger_fault_is_active() && !internal_flash_write_in_progress();
     if (can_enable)
     {
-        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+        board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
     }
     __set_PRIMASK(interrupt_mask);
     return can_enable;
@@ -79,7 +84,7 @@ bool enable_output_power_stage(void)
 void disable_pb5_and_clear_output_pwm(void)
 
 {
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+    board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
     clear_output_pwm_compares();
     return;
 }
@@ -106,7 +111,7 @@ void set_output_pwm_period_profile(output_pwm_profile_t profile)
     {
         return;
     }
-    __HAL_TIM_SET_AUTORELOAD(&output_pwm_timer, auto_reload);
+    board_write_pwm_period(&output_pwm_timer, auto_reload);
     output_pwm_state.compare_limit_ticks = (uint16_t)(auto_reload - OUTPUT_PWM_COMPARE_HEADROOM_TICKS);
     output_pwm_state.period_ticks        = (uint16_t)auto_reload;
 }
@@ -143,8 +148,8 @@ void write_output_pwm_compares(output_pwm_mode_t mode, uint32_t buck_command, ui
         ccr1 = boost_or_direct_command;
     }
 
-    __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, ccr1);
-    __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, ccr2);
+    board_write_pwm_compare(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, ccr1);
+    board_write_pwm_compare(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, ccr2);
     output_pwm_state.last_ccr2 = (uint16_t)ccr2;
     output_pwm_state.last_ccr1 = (uint16_t)ccr1;
 }
@@ -153,10 +158,17 @@ uint16_t set_smoke_stopper_static_pwm(void)
 {
     /* With PWM mode 2, CCR above ARR holds the main pins low and the complements high. */
     const uint16_t compare_ticks = output_pwm_state.period_ticks + 1u;
-    SET_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
-    __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, compare_ticks);
-    __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, compare_ticks);
-    CLEAR_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
+    const bool     hardware      = !board_outputs_are_simulated();
+    if (hardware)
+    {
+        SET_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
+    }
+    board_write_pwm_compare(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, compare_ticks);
+    board_write_pwm_compare(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, compare_ticks);
+    if (hardware)
+    {
+        CLEAR_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
+    }
     output_pwm_state.last_ccr2 = compare_ticks;
     output_pwm_state.last_ccr1 = compare_ticks;
     return compare_ticks;
@@ -166,9 +178,12 @@ uint16_t set_smoke_stopper_static_pwm(void)
 void clear_output_pwm_compares(void)
 
 {
-    __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, 0);
-    __HAL_TIM_SET_COMPARE(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, 0);
-    SET_BIT(output_pwm_timer.Instance->EGR, TIM_EGR_UG);
+    board_write_pwm_compare(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, 0);
+    board_write_pwm_compare(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, 0);
+    if (!board_outputs_are_simulated())
+    {
+        SET_BIT(output_pwm_timer.Instance->EGR, TIM_EGR_UG);
+    }
     return;
 }
 
@@ -176,6 +191,10 @@ void clear_output_pwm_compares(void)
 void stop_output_pwm_channels(void)
 
 {
+    if (simulate_power_pwm_enable(false))
+    {
+        return;
+    }
     __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(&output_pwm_timer);
     HAL_TIM_PWM_Stop(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
     HAL_TIMEx_PWMN_Stop(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);

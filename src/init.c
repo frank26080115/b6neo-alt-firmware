@@ -3,24 +3,28 @@
  *
  * Coordinate bring-up after the C runtime and core clock are ready.
 
+ *
  * *
 
 
  * * * Establish the output-disabled state
  * first, then sequence board peripherals, settings and calibration
+ *
  * loading,
 
  * * and
 
  * * application services. Use
  * board mappings from b6neo_hardware.h and keep peripheral setup
- * with its
+
+ * * with its
  *
  * owning
  * module.
 
  * *
- * Review hardware revision detection and how startup should report failures
+ * Review hardware revision detection and how startup should report
+ * failures
  * before charging
 
  * * can be
@@ -35,6 +39,7 @@
 #include "calibration.h"
 #include "charge_mgnt.h"
 #include "middle/adc.h"
+#include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
 #include "middle/i2c.h"
 #include "middle/lcd.h"
@@ -116,7 +121,8 @@ void TIM3_IRQHandler(void)
  * discharge, mux and auxiliary output
  *
  *
- *
+
+ * *
  * mappings
  * in b6neo_hardware.h. */
 void board_init_gpio(void)
@@ -360,7 +366,8 @@ void board_init_tim4(void)
 /* Initial setup of B6NEO_USB_PD_I2C. The recovery path in middle/i2c.c
  * restores this configuration after the
  *
- *
+
+ * *
 
 
  * * * foreground loop deinitializes it. */
@@ -415,7 +422,8 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* timer_handle)
  * and TIM4 backlight/fan pins described
 
 
- * * *
+
+ * * * *
  * in
  * b6neo_hardware.h. */
 void HAL_TIM_MspPostInit(TIM_HandleTypeDef* timer_handle)
@@ -453,13 +461,15 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef* timer_handle)
  * The stock app uses PWM mode 2 on buck CH2
  *
 
- * * and
+
+ * * * and
 
  * * boost CH1, in that
  * order, with a dead-time setting of 5. Startup clears the compares
  * before
  *
- *
+
+ * *
 
  * *
  * start_output_pwm_channels enables the outputs. */
@@ -527,7 +537,8 @@ static void initialize_power_stage_pwm_timer(void)
 }
 
 /* Enable LSI, start the independent watchdog with /256 and reload 512,
- * then refresh it once. The stock foreground
+ * then refresh it once. The stock
+ * foreground
 
 
 
@@ -577,6 +588,7 @@ static void board_init_fan_gpio(void)
 /* Write the six active-high discharge outputs in cell order.
  * DAT_08023214 and gpiob_bsrr_addr_08023218 are GPIOC
 
+ *
  * *
 
  * * and
@@ -590,24 +602,24 @@ void set_balance_discharge_mask(uint32_t cell_mask)
     {
         cell_mask = 0;
     }
-    HAL_GPIO_WritePin(B6NEO_BALANCE_CELL_1_PORT,
-                      B6NEO_BALANCE_CELL_1_PIN,
-                      (cell_mask & (1u << 0)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(B6NEO_BALANCE_CELL_2_PORT,
-                      B6NEO_BALANCE_CELL_2_PIN,
-                      (cell_mask & (1u << 1)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(B6NEO_BALANCE_CELL_3_PORT,
-                      B6NEO_BALANCE_CELL_3_PIN,
-                      (cell_mask & (1u << 2)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(B6NEO_BALANCE_CELL_4_PORT,
-                      B6NEO_BALANCE_CELL_4_PIN,
-                      (cell_mask & (1u << 3)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(B6NEO_BALANCE_CELL_5_PORT,
-                      B6NEO_BALANCE_CELL_5_PIN,
-                      (cell_mask & (1u << 4)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(B6NEO_BALANCE_CELL_6_PORT,
-                      B6NEO_BALANCE_CELL_6_PIN,
-                      (cell_mask & (1u << 5)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
+    board_write_output_pin(B6NEO_BALANCE_CELL_1_PORT,
+                           B6NEO_BALANCE_CELL_1_PIN,
+                           (cell_mask & (1u << 0)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
+    board_write_output_pin(B6NEO_BALANCE_CELL_2_PORT,
+                           B6NEO_BALANCE_CELL_2_PIN,
+                           (cell_mask & (1u << 1)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
+    board_write_output_pin(B6NEO_BALANCE_CELL_3_PORT,
+                           B6NEO_BALANCE_CELL_3_PIN,
+                           (cell_mask & (1u << 2)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
+    board_write_output_pin(B6NEO_BALANCE_CELL_4_PORT,
+                           B6NEO_BALANCE_CELL_4_PIN,
+                           (cell_mask & (1u << 3)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
+    board_write_output_pin(B6NEO_BALANCE_CELL_5_PORT,
+                           B6NEO_BALANCE_CELL_5_PIN,
+                           (cell_mask & (1u << 4)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
+    board_write_output_pin(B6NEO_BALANCE_CELL_6_PORT,
+                           B6NEO_BALANCE_CELL_6_PIN,
+                           (cell_mask & (1u << 5)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
     __set_PRIMASK(interrupt_mask);
 }
 

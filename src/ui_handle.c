@@ -4,11 +4,16 @@
  *
  *
  *
- * screens.c
+
+ * * screens.c
  * to build and refresh the UI.
  */
 
 #include "ui_handle.h"
+
+#if B6NEO_DEBUG
+#include "ui_debug.h"
+#endif
 #include "ui_text.h"
 
 #include <stddef.h>
@@ -163,6 +168,7 @@ static void    handle_numeric_editor_key(lv_obj_t* spinbox, int32_t tap_step, in
 static void    close_task_parameter_editor(lv_obj_t* editor, task_parameters_row_t row);
 static void    close_preference_roller(lv_obj_t* roller);
 static void    close_dc_power_editor(lv_obj_t* editor);
+static void    confirm_dc_input_profile(void);
 static void    close_dc_input_editor(lv_obj_t* roller);
 
 /* Stock v2.17 routines retained for porting review. */
@@ -391,20 +397,7 @@ void handle_dc_input_source_menu_input(void)
         case B6NEO_KEY_PC15_TAP:
             if (dc_input_editor == DC_INPUT_EDITOR_PROFILE)
             {
-                if (settings->fields.dc_input_profile == DC_INPUT_PROFILE_ADAPTER)
-                {
-                    settings->fields.input_cutoff_mv     = 10000;
-                    settings->fields.input_power_limit_w = default_secondary_settings.fields.input_power_limit_w;
-                }
-                lv_label_set_text(
-                    menu->profile_label,
-                    dc_input_profile_labels[preference_language_index()][settings->fields.dc_input_profile]);
-                menu->key_target = menu->list;
-                lv_obj_del(menu->profile_list);
-                menu->profile_list = NULL;
-                dc_input_editor    = DC_INPUT_EDITOR_CLOSED;
-                clear_dc_input_source_screen();
-                initialize_dc_input_source_screen();
+                confirm_dc_input_profile();
             }
             else
             {
@@ -438,20 +431,7 @@ void handle_dc_input_source_menu_input(void)
         case B6NEO_KEY_PC15_HOLD:
             if (dc_input_editor == DC_INPUT_EDITOR_PROFILE)
             {
-                if (settings->fields.dc_input_profile == DC_INPUT_PROFILE_ADAPTER)
-                {
-                    settings->fields.input_cutoff_mv     = 10000;
-                    settings->fields.input_power_limit_w = default_secondary_settings.fields.input_power_limit_w;
-                }
-                lv_label_set_text(
-                    menu->profile_label,
-                    dc_input_profile_labels[preference_language_index()][settings->fields.dc_input_profile]);
-                menu->key_target = menu->list;
-                lv_obj_del(menu->profile_list);
-                menu->profile_list = NULL;
-                dc_input_editor    = DC_INPUT_EDITOR_CLOSED;
-                clear_dc_input_source_screen();
-                initialize_dc_input_source_screen();
+                confirm_dc_input_profile();
             }
             else
             {
@@ -794,6 +774,7 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
  * and - returns to the
  *
  *
+ *
  * dashboard.
 
  * * The last + also returns to the dashboard. */
@@ -922,9 +903,11 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
  *
  *
 
- * * roller.
+
+ * * * roller.
  * Wrap at the first and
- * Back rows, commit the active selection on Enter, and dismiss cutoff warnings.
+ * Back rows, commit the active selection on Enter, and dismiss cutoff
+ * warnings.
 
 
  * * *
@@ -1415,7 +1398,8 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
 
 
 
-     * * * * row.
+
+     * * * * * row.
      */
     if (event_target == system_setting_widgets.list)
     {
@@ -2216,6 +2200,7 @@ void charge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 
 /* Use the same preset tables for editing and charging. The spinbox shows
  * centivolts for voltage presets and
+ *
  * signed
 
 
@@ -2688,6 +2673,33 @@ static void close_dc_power_editor(lv_obj_t* editor)
     lv_obj_del(editor);
     dc_power_widgets.roller_open = 0;
     dc_power_widgets.editor_id   = DC_POWER_EDITOR_NONE;
+}
+
+#if B6NEO_DEBUG
+void debug_confirm_dc_input_profile(uint8_t profile)
+{
+    STOCK_SECONDARY_SETTINGS.fields.dc_input_profile = profile;
+    confirm_dc_input_profile();
+}
+#endif
+
+static void confirm_dc_input_profile(void)
+{
+    dc_input_widgets_t* const          menu     = &dc_input_widgets;
+    secondary_settings_record_t* const settings = &STOCK_SECONDARY_SETTINGS;
+    if (settings->fields.dc_input_profile == DC_INPUT_PROFILE_ADAPTER)
+    {
+        settings->fields.input_cutoff_mv     = 10000;
+        settings->fields.input_power_limit_w = default_secondary_settings.fields.input_power_limit_w;
+    }
+    lv_label_set_text(menu->profile_label,
+                      dc_input_profile_labels[preference_language_index()][settings->fields.dc_input_profile]);
+    menu->key_target = menu->list;
+    lv_obj_del(menu->profile_list);
+    menu->profile_list = NULL;
+    dc_input_editor    = DC_INPUT_EDITOR_CLOSED;
+    clear_dc_input_source_screen();
+    initialize_dc_input_source_screen();
 }
 
 static void close_dc_input_editor(lv_obj_t* roller)
