@@ -46,6 +46,7 @@ typedef enum
     ADC1_RESULT_COUNT          = 15,
 } adc1_result_slot_t;
 
+#if B6NEO_DEBUG
 enum
 {
     ADC_SIMULATED_ADC2_OUTPUT_VOLTAGE = ADC1_RESULT_COUNT,
@@ -54,6 +55,7 @@ enum
 
 /* ADC1 slots followed by ADC2. Overrides are raw counts. Any negative value uses hardware. */
 extern volatile int16_t adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
+#endif
 
 extern ADC_HandleTypeDef   scan_adc;
 extern ADC_HandleTypeDef   fast_output_voltage_adc;

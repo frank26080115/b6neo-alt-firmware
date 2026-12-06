@@ -33,6 +33,7 @@ typedef enum
     B6NEO_SCREEN_SYSTEM_UPGRADE      = 13,
     B6NEO_SCREEN_REGULATORY          = 14,
     B6NEO_SCREEN_DC_INPUT_SOURCE     = 15,
+    B6NEO_SCREEN_SMOKE_STOPPER       = 16,
     B6NEO_SCREEN_COUNT,
 } b6neo_screen_id_t;
 
@@ -144,7 +145,7 @@ struct _lv_obj_t* build_charge_start_fault_dialog(struct _lv_obj_t* parent);
 struct _lv_obj_t* build_output_validation_fault_dialog(struct _lv_obj_t* parent);
 uint32_t          push_screen_and_request_transition(b6neo_screen_id_t screen_id);
 uint32_t          pop_screen_and_request_transition(void);
-uint32_t          pop_two_screens_and_request_transition(void);
+uint32_t          pop_screens_and_request_transition(unsigned count);
 b6neo_screen_id_t get_previous_screen_id(void);
 b6neo_screen_id_t get_requested_screen_id(void);
 void              set_requested_screen_id(b6neo_screen_id_t screen_id);

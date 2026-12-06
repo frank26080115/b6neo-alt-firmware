@@ -21,6 +21,7 @@ extern uint8_t               usb_pd_source_active;
 HAL_StatusTypeDef configure_usb_pd_input_controller(void);
 HAL_StatusTypeDef poll_usb_pd_input_status(void);
 bool              usb_pd_reports_input_ready(void);
+bool              usb_pd_reports_dc_input(void);
 void              restart_dc_input_startup_window(void);
 void              refresh_input_source_and_voltage_status(volatile charger_input_status_t* input,
                                                           secondary_settings_record_t*     settings);

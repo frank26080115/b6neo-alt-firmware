@@ -2,6 +2,7 @@
  * Handle user interactions with settings and task menus. Apply edits through
  * the owning modules and use
  *
+ *
  * screens.c
  * to build and refresh the UI.
  */
@@ -43,7 +44,7 @@ typedef enum
 enum
 {
     CHARGE_SETTING_EVENT_ID_LIMIT          = 0x13,
-    SYSTEM_SETTING_REPEAT_PRESS_ON_HOLD_ID = 10,
+    SYSTEM_SETTING_REPEAT_PRESS_ON_HOLD_ID = SYSTEM_SETTING_ROW_COUNT,
 };
 
 typedef struct
@@ -776,6 +777,7 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
 
 /* Handle the Cell Monitor keys. For normal lithium navigation, + advances the page,
  * and - returns to the
+ *
  * dashboard.
 
  * * The last + also returns to the dashboard. */
@@ -898,10 +900,12 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
 /* 0x0800D1B4 - Dispatch physical keys on Charge Setting (screen 3).
  * Forward navigation to the active list or
  *
+ *
  * roller.
  * Wrap at the first and
  * Back rows, commit the active selection on Enter, and dismiss cutoff warnings.
- *
+
+ * *
 
  * * Hold
  * actions can move a current picker by 500 mA. */
@@ -1145,12 +1149,17 @@ void load_condition_preset_and_update_label(int update_label)
 void handle_dc_power_menu_input(void)
 
 {
-    dc_power_widgets_t* const        menu         = &dc_power_widgets;
-    primary_settings_record_t* const settings     = &STOCK_PRIMARY_SETTINGS;
-    lv_obj_t* const                  selected_row = lv_list_get_btn_selected(menu->list);
-    uint8_t                          control_key;
+    dc_power_widgets_t* const menu          = &dc_power_widgets;
+    const bool                smoke_stopper = active_screen_id == B6NEO_SCREEN_SMOKE_STOPPER;
+    if (menu->list == NULL || smoke_stopper != (dc_power_rows[DC_POWER_ROW_VOLTAGE] == NULL))
+    {
+        return;
+    }
+    lv_obj_t* const first_row    = dc_power_rows[smoke_stopper ? DC_POWER_ROW_CURRENT : DC_POWER_ROW_VOLTAGE];
+    lv_obj_t* const selected_row = lv_list_get_btn_selected(menu->list);
+    uint8_t         control_key;
 
-    if ((active_screen_id == B6NEO_SCREEN_DC_POWER) && (keypad_action != B6NEO_KEY_NONE))
+    if (keypad_action != B6NEO_KEY_NONE)
     {
         if (menu->battery_warning_dialog == NULL)
         {
@@ -1173,7 +1182,7 @@ void handle_dc_power_menu_input(void)
                 if (!menu->roller_open && dc_power_rows[DC_POWER_ROW_BACK] == selected_row &&
                     dc_power_rows[DC_POWER_ROW_BACK] == menu->previous_selection && menu->key_target == menu->list)
                 {
-                    lv_list_set_btn_selected(menu->list, dc_power_rows[DC_POWER_ROW_VOLTAGE]);
+                    lv_list_set_btn_selected(menu->list, first_row);
                 }
                 break;
             case B6NEO_KEY_PA10_TAP:
@@ -1184,8 +1193,8 @@ void handle_dc_power_menu_input(void)
                 }
                 control_key = LV_KEY_UP;
                 lv_signal_send(menu->key_target, LV_SIGNAL_CONTROL, &control_key);
-                if (!menu->roller_open && dc_power_rows[DC_POWER_ROW_VOLTAGE] == selected_row &&
-                    dc_power_rows[DC_POWER_ROW_VOLTAGE] == menu->previous_selection && menu->key_target == menu->list)
+                if (!menu->roller_open && first_row == selected_row && first_row == menu->previous_selection &&
+                    menu->key_target == menu->list)
                 {
                     lv_list_set_btn_selected(menu->list, dc_power_rows[DC_POWER_ROW_BACK]);
                 }
@@ -1218,8 +1227,7 @@ void handle_dc_power_menu_input(void)
             menu->battery_warning_dialog = NULL;
             if (charger_runtime_state.output_mode == CHARGER_OUTPUT_IDLE)
             {
-                settings->fields.saved_dc_current_target_ma = 1000;
-                request_dc_power_start(true);
+                request_dc_power_start(true, smoke_stopper ? DC_POWER_SMOKE_STOPPER : DC_POWER_REGULATED);
             }
         }
     }
@@ -1383,7 +1391,8 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
     /* The keypad sends event 0 to the list. Forward LV_EVENT_REFRESH
      * to the selected button to activate its
 
-     * * row.
+
+     * * * row.
      */
     if (event_target == system_setting_widgets.list)
     {
@@ -1418,13 +1427,19 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
             push_screen_and_request_transition(active_screen_id);
         }
     }
-    else if (system_setting_rows[SYSTEM_SETTING_ROW_DC_POWER] == event_target)
+    else if (system_setting_rows[SYSTEM_SETTING_ROW_DC_POWER] == event_target ||
+             system_setting_rows[SYSTEM_SETTING_ROW_SMOKE_STOPPER] == event_target)
     {
         if (event == LV_EVENT_REFRESH)
         {
-            system_setting_widgets.last_opened_row = SYSTEM_SETTING_ROW_DC_POWER;
-            active_screen_id                       = B6NEO_SCREEN_DC_POWER;
-            push_screen_and_request_transition(active_screen_id);
+            const bool smoke_stopper          = system_setting_rows[SYSTEM_SETTING_ROW_SMOKE_STOPPER] == event_target;
+            const b6neo_screen_id_t screen_id = smoke_stopper ? B6NEO_SCREEN_SMOKE_STOPPER : B6NEO_SCREEN_DC_POWER;
+            if (push_screen_and_request_transition(screen_id))
+            {
+                system_setting_widgets.last_opened_row =
+                    smoke_stopper ? SYSTEM_SETTING_ROW_SMOKE_STOPPER : SYSTEM_SETTING_ROW_DC_POWER;
+                active_screen_id = screen_id;
+            }
         }
     }
     else if (system_setting_rows[SYSTEM_SETTING_ROW_BATTERY_METER] == event_target)
@@ -1711,8 +1726,10 @@ void return_to_dashboard_for_dc_power(void)
 {
     dc_power_widgets.editor_id   = DC_POWER_EDITOR_NONE;
     dc_power_widgets.roller_open = 0;
-    pop_two_screens_and_request_transition();
-    active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
+    if (pop_screens_and_request_transition(2))
+    {
+        active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
+    }
     return;
 }
 
@@ -1734,8 +1751,10 @@ static void leave_dc_power_screen(void)
 
 {
     dc_power_widgets.roller_open = 0;
-    pop_screen_and_request_transition();
-    active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
+    if (pop_screen_and_request_transition())
+    {
+        active_screen_id = get_requested_screen_id();
+    }
     return;
 }
 
@@ -1893,7 +1912,6 @@ void factory_settings_confirmation_event_cb(lv_obj_t* message_box, lv_event_t ev
         if (factory_confirmation_choice == 0)
         {
             factory_settings_reset_pending = 1;
-            save_pending_settings();
             pop_screen_and_request_transition();
             active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
         }
@@ -1941,8 +1959,19 @@ void dc_power_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
         return;
     }
 
+    const uint16_t selected_current_ma = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
+    if (active_screen_id == B6NEO_SCREEN_SMOKE_STOPPER)
+    {
+        smoke_stopper_current_limit_ma = selected_current_ma;
+        lv_label_set_text_fmt(dc_power_widgets.current_label,
+                              "%u.%uA",
+                              selected_current_ma / 1000u,
+                              selected_current_ma % 1000u / 100u);
+        close_dc_power_editor(spinbox);
+        return;
+    }
     primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
-    settings->fields.dc_output_current_ma     = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
+    settings->fields.dc_output_current_ma     = selected_current_ma;
     clamp_dc_power_settings_to_input_budget();
     const uint16_t current_ma                       = settings->fields.dc_output_current_ma;
     const uint16_t voltage_mv                       = settings->fields.dc_output_voltage_mv;
@@ -2126,7 +2155,8 @@ void charge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 /* Use the same preset tables for editing and charging. The spinbox shows
  * centivolts for voltage presets and signed
 
- * * millivolts for nickel delta peak. */
+
+ * * * millivolts for nickel delta peak. */
 battery_condition_editor_t get_battery_condition_editor(void)
 {
     const primary_settings_record_t*    settings  = &STOCK_PRIMARY_SETTINGS;

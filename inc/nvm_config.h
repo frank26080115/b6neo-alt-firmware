@@ -123,6 +123,5 @@ extern uint8_t factory_settings_reset_pending;
 
 void load_and_validate_settings(void);
 void service_pending_settings(void);
-void save_pending_settings(void);
 
 #endif /* B6NEO_NVM_CONFIG_H */

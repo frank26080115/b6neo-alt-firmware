@@ -46,6 +46,15 @@ For memory testing, build with tracing enabled in a separate directory.
 make B6NEO_MEMORY_TRACE=1 BUILD_DIR=build/memory-trace
 ```
 
+Build firmware with the USB ADC override commands enabled for bench testing.
+
+```sh
+make B6NEO_DEBUG=1
+```
+
+The debug binary is written to `build/debug/b6neo.bin`. The normal build uses hardware ADC readings only.
+
+
 When a screen or dialog opens, CDC emits one line in this format.
 
 ```text

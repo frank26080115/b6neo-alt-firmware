@@ -1,13 +1,15 @@
 /*
  * Board ADC acquisition on top of the STM32 HAL.
  *
- * Own board channel selection, sampling or DMA coordination,
+ * Own board channel selection, sampling or DMA
+ * coordination,
 
 
 
  * * * *
  * and delivery of coherent raw readings with
- * status. Use b6neo_hardware.h for channel mappings. Keep
+ * status. Use b6neo_hardware.h for channel
+ * mappings. Keep
  *
  *
  * calibrated
@@ -67,14 +69,18 @@ static volatile uint32_t adc1_last_full_scan_tick_ms;
 static volatile bool     adc1_full_scan_received;
 static volatile bool     adc_fault_latched;
 static volatile uint32_t adc1_startup_seed;
-volatile int16_t         adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
+#if B6NEO_DEBUG
+/* The ta_* bench commands intentionally feed simulated counts into live feedback and protection, including ADC2. */
+volatile int16_t adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
+#endif
 
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same
  * mux and ADC selection, and
  *
  *
 
- * * output
+
+ * * * output
 
  * * current is sampled three times per scan. */
 static const adc_scan_entry_t adc1_scan_schedule[ADC1_SCAN_ENTRY_COUNT] = {
@@ -109,10 +115,12 @@ static void     latch_adc_acquisition_fault(void);
 /* 0x0800CB48 - Calibrate both ADCs before starting the scan and fast voltage monitor. */
 void calibrate_and_start_board_adcs(void)
 {
+#if B6NEO_DEBUG
     for (unsigned slot = 0; slot < ADC_SIMULATED_RESULT_COUNT; ++slot)
     {
         adc_simulated_readings[slot] = -1;
     }
+#endif
 
     __HAL_ADC_DISABLE(&scan_adc);
     __HAL_ADC_DISABLE(&fast_output_voltage_adc);
@@ -154,15 +162,23 @@ bool adc_scan_is_ready(void)
 
 uint32_t adc1_get_scaled_result(adc1_result_slot_t slot)
 {
+#if B6NEO_DEBUG
     const int16_t simulated = adc_simulated_readings[slot];
     return simulated < 0 ? adc1_scaled_results[slot] : (uint32_t)simulated << 4;
+#else
+    return adc1_scaled_results[slot];
+#endif
 }
 
 uint16_t adc1_get_scan_raw_count(unsigned entry_index)
 {
+#if B6NEO_DEBUG
     const unsigned slot      = adc1_scan_schedule[entry_index].result_slot;
     const int16_t  simulated = adc_simulated_readings[slot];
     return simulated < 0 ? adc1_latest_scan_samples[entry_index] : (uint16_t)simulated;
+#else
+    return adc1_latest_scan_samples[entry_index];
+#endif
 }
 
 uint16_t adc2_get_output_voltage_raw_count(void)
@@ -174,8 +190,12 @@ uint16_t adc2_get_output_voltage_raw_count(void)
 
 uint16_t adc2_get_last_output_voltage_raw_count(void)
 {
+#if B6NEO_DEBUG
     const int16_t simulated = adc_simulated_readings[ADC_SIMULATED_ADC2_OUTPUT_VOLTAGE];
     return simulated < 0 ? adc2_last_output_voltage_raw_count : (uint16_t)simulated;
+#else
+    return adc2_last_output_voltage_raw_count;
+#endif
 }
 
 uint32_t adc_get_startup_seed(void)
@@ -317,7 +337,8 @@ void start_next_adc1_sample(void)
             scan->entry_index < ADC1_SCAN_FIRST_NON_CELL_ENTRY ? ADC_SAMPLETIME_239CYCLES_5 : ADC_SAMPLETIME_71CYCLES_5,
     };
     /* ADC must still be enabled after calibration. Waiting for it inside the DMA
-     * IRQ would block SysTick. The
+     * IRQ would block SysTick.
+     * The
 
 
 

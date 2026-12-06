@@ -38,6 +38,7 @@ enum
     CLI_OUTPUT_BYTES      = 688,
 };
 
+#if B6NEO_DEBUG
 typedef struct
 {
     unsigned count;
@@ -65,6 +66,8 @@ static const adc_cli_group_t adc_others = {
     .slots = {ADC1_RESULT_AUX_ANALOG, ADC1_RESULT_THERMISTOR, ADC1_RESULT_POLARITY_SENSE},
 };
 
+#endif
+
 static EmbeddedCli* console;
 static CLI_UINT     console_storage[BYTES_TO_CLI_UINTS(CLI_STORAGE_BYTES)];
 static char         output[CLI_OUTPUT_BYTES];
@@ -85,9 +88,11 @@ static void emulate_button(EmbeddedCli* cli, char* args, void* context);
 static bool read_input(void);
 static void set_log_mode(EmbeddedCli* cli, char* args, void* context);
 static void print_log_columns(EmbeddedCli* cli, char* args, void* context);
+#if B6NEO_DEBUG
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context);
 static void set_adc_slot(EmbeddedCli* cli, char* args, void* context);
 static bool parse_adc_args(const char* args, int16_t* values, unsigned count);
+#endif
 static void request_debug_draw(EmbeddedCli* cli, char* args, void* context);
 
 void usb_cli_init(void)
@@ -106,6 +111,7 @@ void usb_cli_init(void)
          .context = (void*)(uintptr_t)USB_LOG_HARDWARE},
         {.name = "log_stop", .help = "Stop CSV logging.", .binding = set_log_mode},
         {.name = "log_columns", .help = "Print hardware CSV columns.", .binding = print_log_columns},
+#if B6NEO_DEBUG
         {.name         = "ta_cells",
          .help         = "Set six cell ADC slots.",
          .tokenizeArgs = true,
@@ -122,6 +128,7 @@ void usb_cli_init(void)
          .context      = (void*)&adc_others,
          .binding      = set_adc_group},
         {.name = "ta_set", .help = "Set one ADC slot by index.", .tokenizeArgs = true, .binding = set_adc_slot},
+#endif
         {.name    = "plus",
          .help    = "Tap Plus.",
          .binding = emulate_button,
@@ -187,7 +194,8 @@ void usb_cli_service(void)
     /* Keep a CSV line together. Silent log commands can still be received
      * while a line is waiting for USB to
 
-     * * accept the remaining bytes. */
+
+     * * * accept the remaining bytes. */
     if (usb_log_line_in_progress())
     {
         usb_log_service();
@@ -359,6 +367,7 @@ static void request_debug_draw(EmbeddedCli* cli, char* args, void* context)
     debug_draw_pending = true;
 }
 
+#if B6NEO_DEBUG
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context)
 {
     const adc_cli_group_t* const group = context;
@@ -420,6 +429,7 @@ static bool parse_adc_args(const char* args, int16_t* values, unsigned count)
     }
     return true;
 }
+#endif
 
 static void print_version(EmbeddedCli* cli, char* args, void* context)
 {

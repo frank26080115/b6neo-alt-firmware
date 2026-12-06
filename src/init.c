@@ -2,22 +2,26 @@
  * Board and application initialization.
  *
  * Coordinate bring-up after the C runtime and core clock are ready.
- *
+
+ * *
 
 
  * * * Establish the output-disabled state
- * first, then sequence board peripherals, settings and calibration loading,
+ * first, then sequence board peripherals, settings and calibration
+ * loading,
 
  * * and
 
  * * application services. Use
- * board mappings from b6neo_hardware.h and keep peripheral setup with its
+ * board mappings from b6neo_hardware.h and keep peripheral setup
+ * with its
  *
  * owning
  * module.
 
  * *
- * Review hardware revision detection and how startup should report failures before charging
+ * Review hardware revision detection and how startup should report failures
+ * before charging
 
  * * can be
  * enabled.
@@ -29,7 +33,9 @@
 
 #include "b6neo_hardware.h"
 #include "calibration.h"
+#include "charge_mgnt.h"
 #include "middle/adc.h"
+#include "middle/flash_nvm.h"
 #include "middle/i2c.h"
 #include "middle/lcd.h"
 #include "middle/lv_extras.h"
@@ -108,6 +114,7 @@ void TIM3_IRQHandler(void)
 
 /* Establish the stock GPIO startup levels. See the button, LCD, balance
  * discharge, mux and auxiliary output
+ *
  *
  *
  * mappings
@@ -355,7 +362,8 @@ void board_init_tim4(void)
  *
  *
 
- * * foreground loop deinitializes it. */
+
+ * * * foreground loop deinitializes it. */
 void board_init_i2c1(void)
 {
     reinitialize_usb_pd_i2c();
@@ -406,7 +414,8 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* timer_handle)
 /* Board-specific PWM pin setup. Configure the TIM1 power stage, TIM2 buzzer
  * and TIM4 backlight/fan pins described
 
- * *
+
+ * * *
  * in
  * b6neo_hardware.h. */
 void HAL_TIM_MspPostInit(TIM_HandleTypeDef* timer_handle)
@@ -443,14 +452,16 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef* timer_handle)
 /* Reconfigure the TIM1 handle already initialized by board_init_tim1.
  * The stock app uses PWM mode 2 on buck CH2
  *
- * and
+
+ * * and
 
  * * boost CH1, in that
  * order, with a dead-time setting of 5. Startup clears the compares
  * before
  *
  *
- *
+
+ * *
  * start_output_pwm_channels enables the outputs. */
 static void board_configure_power_stage_pwm(void)
 {
@@ -519,7 +530,8 @@ static void initialize_power_stage_pwm_timer(void)
  * then refresh it once. The stock foreground
 
 
- * * *
+
+ * * * *
  * loop refreshes it later. */
 
 static void board_init_iwdg(void)
@@ -564,7 +576,8 @@ static void board_init_fan_gpio(void)
 
 /* Write the six active-high discharge outputs in cell order.
  * DAT_08023214 and gpiob_bsrr_addr_08023218 are GPIOC
- *
+
+ * *
 
  * * and
  * GPIOB aliases. */
@@ -572,7 +585,8 @@ void set_balance_discharge_mask(uint32_t cell_mask)
 {
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
-    if (adc_acquisition_fault_latched())
+    if (cell_mask != 0 &&
+        (adc_acquisition_fault_latched() || charger_fault_is_active() || internal_flash_write_in_progress()))
     {
         cell_mask = 0;
     }

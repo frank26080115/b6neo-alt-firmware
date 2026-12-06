@@ -4,14 +4,17 @@
  * Load and validate the factory and active records, collect reference
  *
  *
+ *
  * measurements,
  * and publish calibration status for the display. The ADC processing code applies
  * the resulting
- *
+
+ * *
 
  * * coefficients. The flash layer handles erase and programming.
  *
- * The factory and active records share an erase
+ * The factory and active records share an
+ * erase
 
  * *
  * page. See docs/flash-memory-map.md for their stock layout
@@ -20,7 +23,6 @@
 
 #include "calibration.h"
 
-#include <math.h>
 #include <string.h>
 
 #include "b6neo_hardware.h"
@@ -141,8 +143,9 @@ static const factory_voltage_point_t factory_voltage_points[FACTORY_VOLTAGE_POIN
     [FACTORY_VOLTAGE_POINT_27V] = {27000, 25000, 29000, CALIBRATION_STATUS_SECOND_OR_FOURTH_POINT_TIMEOUT},
 };
 
-static calibration_capture_t calibration_capture;
-static uint32_t              last_calibration_service_ms; /* Stock 0x200001F4. */
+static calibration_capture_t    calibration_capture;
+static adc_calibration_record_t calibration_candidate;
+static uint32_t                 last_calibration_service_ms; /* Stock 0x200001F4. */
 
 _Static_assert(sizeof(adc_calibration_record_t) == 60, "Stock calibration record size");
 _Static_assert(sizeof(float) == sizeof(uint32_t), "Calibration checks require binary32");
@@ -162,13 +165,15 @@ static void                capture_factory_voltage_point(factory_voltage_point_i
 static void                capture_factory_current(void);
 static void                save_calibration_coefficients(calibration_mode_t mode);
 static void                finish_calibration(void);
-static void                load_calibration_record(uint32_t flash_address, unsigned coefficient_count);
+static bool                load_calibration_record(uint32_t flash_address, unsigned coefficient_count);
+static void                apply_calibration_record(const adc_calibration_record_t* record);
 static void                read_calibration_record(uint32_t flash_address, adc_calibration_record_t* record);
 static bool  calibration_record_is_valid(const adc_calibration_record_t* record, unsigned coefficient_count);
+static bool  calibration_coefficient_is_valid(unsigned index, float coefficient);
 static float calibration_check_value(const adc_calibration_record_t* record, unsigned coefficient_count);
-static bool  write_calibration_record(uint32_t flash_address);
+static bool  write_calibration_record(uint32_t flash_address, adc_calibration_record_t* record);
 static float decode_coefficient(uint32_t bits);
-static void  set_coefficient(unsigned index, float coefficient);
+static void  set_candidate_coefficient(unsigned index, float coefficient);
 static void  change_output_debug_setting(bool increase);
 
 /* 0x0800F3C4 - Advance the selected calibration state machine every five HAL ticks. */
@@ -202,19 +207,30 @@ static void step_factory_calibration(void)
         if (collect_baseline_samples())
         {
             const uint32_t* sums = calibration_capture.adc_sums;
-            set_coefficient(
+            set_candidate_coefficient(
                 ADC_CAL_OUTPUT_VOLTAGE_GAIN,
                 FACTORY_OUTPUT_REFERENCE_MV / (float)(sums[ADC1_RESULT_OUTPUT_VOLTAGE] / CALIBRATION_BASELINE_SAMPLES));
-            set_coefficient(ADC_CAL_OUTPUT_CURRENT_ZERO,
-                            (float)(sums[ADC1_RESULT_OUTPUT_CURRENT] / CALIBRATION_BASELINE_SAMPLES));
-            set_coefficient(
+            set_candidate_coefficient(ADC_CAL_OUTPUT_CURRENT_ZERO,
+                                      (float)(sums[ADC1_RESULT_OUTPUT_CURRENT] / CALIBRATION_BASELINE_SAMPLES));
+            set_candidate_coefficient(
                 ADC_CAL_INPUT_VOLTAGE_GAIN,
                 FACTORY_INPUT_REFERENCE_MV / (float)(sums[ADC1_RESULT_INPUT_VOLTAGE] / CALIBRATION_BASELINE_SAMPLES));
             for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell)
             {
-                set_coefficient(ADC_CAL_CELL_VOLTAGE_GAIN_FIRST + cell,
-                                FACTORY_CELL_REFERENCE_MV /
-                                    (float)(sums[ADC1_RESULT_CELL_1 + cell] / CALIBRATION_BASELINE_SAMPLES));
+                set_candidate_coefficient(ADC_CAL_CELL_VOLTAGE_GAIN_FIRST + cell,
+                                          FACTORY_CELL_REFERENCE_MV /
+                                              (float)(sums[ADC1_RESULT_CELL_1 + cell] / CALIBRATION_BASELINE_SAMPLES));
+            }
+            for (unsigned index = 0; index < ADC_CALIBRATION_COEFFICIENT_COUNT; ++index)
+            {
+                if (!calibration_coefficient_is_valid(
+                        index,
+                        decode_coefficient(calibration_candidate.coefficient_bits[index])))
+                {
+                    calibration_workflow.status = CALIBRATION_STATUS_VERIFY_FAILED;
+                    calibration_workflow.step   = CALIBRATION_STEP_FINISH;
+                    return;
+                }
             }
             calibration_workflow.status      = CALIBRATION_STATUS_BASELINE_CAPTURED;
             calibration_workflow.step        = CALIBRATION_STEP_WAIT_FOR_VOLTAGE_CAPTURE;
@@ -272,16 +288,17 @@ static void step_voltage_calibration(void)
             {
                 for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell)
                 {
-                    set_coefficient(ADC_CAL_CELL_VOLTAGE_GAIN_FIRST + cell,
-                                    voltage_calibration_editor.reference_mv[cell] /
-                                        (float)(sums[ADC1_RESULT_CELL_1 + cell] / CALIBRATION_BASELINE_SAMPLES));
+                    set_candidate_coefficient(
+                        ADC_CAL_CELL_VOLTAGE_GAIN_FIRST + cell,
+                        voltage_calibration_editor.reference_mv[cell] /
+                            (float)(sums[ADC1_RESULT_CELL_1 + cell] / CALIBRATION_BASELINE_SAMPLES));
                 }
             }
             else
             {
-                set_coefficient(ADC_CAL_OUTPUT_VOLTAGE_GAIN,
-                                voltage_calibration_editor.reference_mv[VOLTAGE_CALIBRATION_PACK_INDEX] /
-                                    (float)(sums[ADC1_RESULT_OUTPUT_VOLTAGE] / CALIBRATION_BASELINE_SAMPLES));
+                set_candidate_coefficient(ADC_CAL_OUTPUT_VOLTAGE_GAIN,
+                                          voltage_calibration_editor.reference_mv[VOLTAGE_CALIBRATION_PACK_INDEX] /
+                                              (float)(sums[ADC1_RESULT_OUTPUT_VOLTAGE] / CALIBRATION_BASELINE_SAMPLES));
             }
             calibration_workflow.status      = CALIBRATION_STATUS_BASELINE_CAPTURED;
             calibration_workflow.step        = CALIBRATION_STEP_SAVE_COEFFICIENTS;
@@ -319,7 +336,7 @@ static void capture_factory_voltage_point(factory_voltage_point_id_t point)
         output_mv > window->minimum_exclusive_mv && output_mv < window->maximum_exclusive_mv)
     {
         const float sample_mv = (float)adc1_get_scaled_result(ADC1_RESULT_OUTPUT_VOLTAGE) *
-                                decode_coefficient(adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
+                                decode_coefficient(calibration_candidate.coefficient_bits[ADC_CAL_OUTPUT_VOLTAGE_GAIN]);
         const float sum_mv    = (float)calibration_capture.output_voltage_sum_mv + sample_mv;
         calibration_capture.output_voltage_sum_mv = (uint32_t)(sum_mv < 0.0f ? -sum_mv : sum_mv);
         ++calibration_capture.sample_count;
@@ -352,17 +369,17 @@ static void capture_factory_voltage_point(factory_voltage_point_id_t point)
     const float high_range_ratio =
         (measured_mv[FACTORY_VOLTAGE_POINT_27V] - measured_mv[FACTORY_VOLTAGE_POINT_24V]) / 3000.0f;
     /* The stock firmware reflects ratios above unity around 1.0. */
-    set_coefficient(ADC_CAL_OUTPUT_VOLTAGE_8_TO_16_V_CORRECTION,
-                    low_range_ratio > 1.0f ? 2.0f - low_range_ratio : low_range_ratio);
-    set_coefficient(ADC_CAL_OUTPUT_VOLTAGE_24_TO_27_V_CORRECTION,
-                    high_range_ratio > 1.0f ? 2.0f - high_range_ratio : high_range_ratio);
+    set_candidate_coefficient(ADC_CAL_OUTPUT_VOLTAGE_8_TO_16_V_CORRECTION,
+                              low_range_ratio > 1.0f ? 2.0f - low_range_ratio : low_range_ratio);
+    set_candidate_coefficient(ADC_CAL_OUTPUT_VOLTAGE_24_TO_27_V_CORRECTION,
+                              high_range_ratio > 1.0f ? 2.0f - high_range_ratio : high_range_ratio);
     calibration_workflow.step = CALIBRATION_STEP_WAIT_FOR_CURRENT_CAPTURE;
     enable_output_power_stage();
 }
 
 static void capture_factory_current(void)
 {
-    const float zero_count    = decode_coefficient(adc_calibration_table.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_ZERO]);
+    const float zero_count    = decode_coefficient(calibration_candidate.coefficient_bits[ADC_CAL_OUTPUT_CURRENT_ZERO]);
     const float current_delta = (float)adc1_get_scaled_result(ADC1_RESULT_OUTPUT_CURRENT) - zero_count;
     /* The stock float-to-unsigned helper drops the sign before truncating each sum. */
     const float delta_sum                 = (float)calibration_capture.current_delta_sum + current_delta;
@@ -377,7 +394,7 @@ static void capture_factory_current(void)
     const float measured_current_ma  = mean_current_delta * default_current_gain;
     if (measured_current_ma > 1200 && measured_current_ma < 2800)
     {
-        set_coefficient(ADC_CAL_OUTPUT_CURRENT_GAIN, FACTORY_CURRENT_REFERENCE_MA / mean_current_delta);
+        set_candidate_coefficient(ADC_CAL_OUTPUT_CURRENT_GAIN, FACTORY_CURRENT_REFERENCE_MA / mean_current_delta);
         calibration_workflow.status = CALIBRATION_STATUS_CURRENT_CAPTURED;
         calibration_workflow.step   = CALIBRATION_STEP_SAVE_COEFFICIENTS;
     }
@@ -413,6 +430,8 @@ static void prepare_calibration_capture(calibration_mode_t mode)
     const bool ready = qualify_calibration_voltage_inputs(mode);
     if (ready)
     {
+        /* Keep the previous validated coefficients live until the candidate has been saved and verified. */
+        calibration_candidate            = adc_calibration_table;
         calibration_capture.sample_count = 0;
         memset(calibration_capture.adc_sums, 0, sizeof(calibration_capture.adc_sums));
         calibration_workflow.step = CALIBRATION_STEP_CAPTURE_BASELINE;
@@ -501,23 +520,33 @@ static calibration_range_t check_calibration_voltage_ranges(calibration_mode_t m
 /* 0x0801BE14 - Load and validate the factory record into the live table. */
 void load_factory_calibration_table(unsigned coefficient_count)
 {
-    load_calibration_record(STOCK_FACTORY_CALIBRATION_ADDRESS, coefficient_count);
+    if (coefficient_count != 0 && coefficient_count <= ADC_CALIBRATION_COEFFICIENT_COUNT &&
+        !load_calibration_record(STOCK_FACTORY_CALIBRATION_ADDRESS, coefficient_count))
+    {
+        const adc_calibration_record_t defaults = {.coefficient_bits = STOCK_ADC_COEFFICIENT_BITS};
+        apply_calibration_record(&defaults);
+    }
 }
 
 /* 0x0801C040 - Load and validate the active record into the live table. */
 void load_calibration_table(unsigned coefficient_count)
 {
-    load_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, coefficient_count);
+    if (!load_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, coefficient_count))
+    {
+        load_factory_calibration_table(coefficient_count);
+    }
 }
 
 /* 0x08023994 - Save the current coefficients to the active record. */
 void write_active_calibration_record(void)
 {
-    write_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS);
+    adc_calibration_record_t record = adc_calibration_table;
+    write_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, &record);
 }
 
 /* The foreground settings service shares the flash page scratch buffer.
- * Sample capture ends before publishing this
+ * Sample capture ends before publishing
+ * this
 
 
  * * * step from SysTick. */
@@ -525,7 +554,7 @@ void service_pending_calibration_save(void)
 {
     const calibration_mode_t mode = calibration_workflow.mode;
     if (calibration_workflow.step == CALIBRATION_STEP_SAVE_COEFFICIENTS &&
-        (mode == CALIBRATION_MODE_FACTORY || mode == CALIBRATION_MODE_VOLTAGE))
+        (mode == CALIBRATION_MODE_FACTORY || mode == CALIBRATION_MODE_VOLTAGE) && charger_outputs_are_idle())
     {
         save_calibration_coefficients(mode);
     }
@@ -533,31 +562,46 @@ void service_pending_calibration_save(void)
 
 static void save_calibration_coefficients(calibration_mode_t mode)
 {
-    const bool factory_saved =
-        mode != CALIBRATION_MODE_FACTORY || write_calibration_record(STOCK_FACTORY_CALIBRATION_ADDRESS);
-    const bool saved = factory_saved && write_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS);
-    if (!saved)
+    const bool factory_saved = mode != CALIBRATION_MODE_FACTORY ||
+                               write_calibration_record(STOCK_FACTORY_CALIBRATION_ADDRESS, &calibration_candidate);
+    const bool saved =
+        factory_saved && write_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, &calibration_candidate);
+    if (saved)
     {
-        load_calibration_table(ADC_CALIBRATION_COEFFICIENT_COUNT);
-        calibration_workflow.save_verification_failed = true;
+        apply_calibration_record(&calibration_candidate);
     }
+    calibration_workflow.save_verification_failed = !saved;
     calibration_workflow.status = saved ? CALIBRATION_STATUS_SUCCESS : CALIBRATION_STATUS_VERIFY_FAILED;
     calibration_workflow.step   = CALIBRATION_STEP_FINISH;
 }
 
-static void load_calibration_record(uint32_t flash_address, unsigned coefficient_count)
+static bool load_calibration_record(uint32_t flash_address, unsigned coefficient_count)
 {
     if (coefficient_count == 0 || coefficient_count > ADC_CALIBRATION_COEFFICIENT_COUNT)
     {
-        return;
+        return false;
     }
-    read_calibration_record(flash_address, &adc_calibration_table);
-    if (!calibration_record_is_valid(&adc_calibration_table, coefficient_count))
+    adc_calibration_record_t record;
+    read_calibration_record(flash_address, &record);
+    if (!calibration_record_is_valid(&record, coefficient_count))
     {
-        memcpy(adc_calibration_table.coefficient_bits,
-               default_coefficient_bits,
-               coefficient_count * sizeof(default_coefficient_bits[0]));
+        return false;
     }
+    /* A legacy short record stores its checksum where the next coefficient would be. */
+    for (unsigned index = coefficient_count; index < ADC_CALIBRATION_COEFFICIENT_COUNT; ++index)
+    {
+        record.coefficient_bits[index] = default_coefficient_bits[index];
+    }
+    apply_calibration_record(&record);
+    return true;
+}
+
+static void apply_calibration_record(const adc_calibration_record_t* record)
+{
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    adc_calibration_table = *record;
+    __set_PRIMASK(interrupt_mask);
 }
 
 static void read_calibration_record(uint32_t flash_address, adc_calibration_record_t* record)
@@ -574,6 +618,10 @@ static bool calibration_record_is_valid(const adc_calibration_record_t* record, 
     /* A stock call with 14 coefficients checks only the first 14 bytes for erased data. */
     for (unsigned index = 0; index < coefficient_count; ++index)
     {
+        if (!calibration_coefficient_is_valid(index, decode_coefficient(record->coefficient_bits[index])))
+        {
+            return false;
+        }
         if (record_bytes[index] == UINT8_MAX)
         {
             ++erased_prefix_bytes;
@@ -587,6 +635,27 @@ static bool calibration_record_is_valid(const adc_calibration_record_t* record, 
            decode_coefficient(stored_check_bits) == calibration_check_value(record, coefficient_count);
 }
 
+static bool calibration_coefficient_is_valid(unsigned index, float coefficient)
+{
+    /* 12-bit current ADC results are shifted by four. The zero-current point is near midscale. */
+    if (index == ADC_CAL_OUTPUT_CURRENT_ZERO)
+    {
+        return coefficient >= 24576.0f && coefficient <= 40960.0f;
+    }
+    if (index == ADC_CAL_OUTPUT_CURRENT_GAIN)
+    {
+        /* Accommodate the factory fixture's 1.2–2.8 A qualification window at a 2 A reference. */
+        return coefficient >= 0.30f && coefficient <= 0.85f;
+    }
+    const float nominal = decode_coefficient(default_coefficient_bits[index]);
+    if (index <= ADC_CAL_OUTPUT_VOLTAGE_GAIN)
+    {
+        /* These gains set the live cell, input and output protection thresholds. */
+        return coefficient >= nominal * 0.90f && coefficient <= nominal * 1.10f;
+    }
+    return coefficient >= nominal * 0.75f && coefficient <= nominal * 1.25f;
+}
+
 static float calibration_check_value(const adc_calibration_record_t* record, unsigned coefficient_count)
 {
     float sum = 0.0f;
@@ -597,11 +666,11 @@ static float calibration_check_value(const adc_calibration_record_t* record, uns
     return (float)((double)sum + 8.888888);
 }
 
-static bool write_calibration_record(uint32_t flash_address)
+static bool write_calibration_record(uint32_t flash_address, adc_calibration_record_t* record)
 {
-    const float check = calibration_check_value(&adc_calibration_table, ADC_CALIBRATION_COEFFICIENT_COUNT);
-    memcpy(&adc_calibration_table.check_bits, &check, sizeof(check));
-    if (!isfinite(check) || !calibration_record_is_valid(&adc_calibration_table, ADC_CALIBRATION_COEFFICIENT_COUNT))
+    const float check = calibration_check_value(record, ADC_CALIBRATION_COEFFICIENT_COUNT);
+    memcpy(&record->check_bits, &check, sizeof(check));
+    if (!calibration_record_is_valid(record, ADC_CALIBRATION_COEFFICIENT_COUNT))
     {
         flash_write_status = HAL_ERROR;
         return false;
@@ -609,7 +678,7 @@ static bool write_calibration_record(uint32_t flash_address)
 
     /* Each calibration record contains exactly 30 halfwords. Both share one erase page. */
     uint16_t record_halfwords[sizeof(adc_calibration_record_t) / sizeof(uint16_t)];
-    memcpy(record_halfwords, &adc_calibration_table, sizeof(record_halfwords));
+    memcpy(record_halfwords, record, sizeof(record_halfwords));
     flash_write_status = write_internal_flash_halfwords(record_halfwords,
                                                         flash_address,
                                                         sizeof(record_halfwords) / sizeof(record_halfwords[0]));
@@ -620,7 +689,7 @@ static bool write_calibration_record(uint32_t flash_address)
 
     adc_calibration_record_t readback;
     read_calibration_record(flash_address, &readback);
-    if (memcmp(&adc_calibration_table, &readback, sizeof(readback)) != 0)
+    if (memcmp(record, &readback, sizeof(readback)) != 0)
     {
         flash_write_status = HAL_ERROR;
         return false;
@@ -635,9 +704,9 @@ static float decode_coefficient(uint32_t bits)
     return coefficient;
 }
 
-static void set_coefficient(unsigned index, float coefficient)
+static void set_candidate_coefficient(unsigned index, float coefficient)
 {
-    memcpy(&adc_calibration_table.coefficient_bits[index], &coefficient, sizeof(coefficient));
+    memcpy(&calibration_candidate.coefficient_bits[index], &coefficient, sizeof(coefficient));
 }
 
 /* 0x08025A0C - Edit a cell or pack reference, or select Play or Back. */

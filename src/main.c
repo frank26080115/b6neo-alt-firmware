@@ -3,7 +3,8 @@
  *
  * Bring up the board, then run charger, display and USB
 
- * * console services.
+
+ * * * console services.
  */
 
 #include "main.h"
@@ -119,6 +120,7 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
         handle_voltage_calibration_keys();
         break;
     case B6NEO_SCREEN_DC_POWER:
+    case B6NEO_SCREEN_SMOKE_STOPPER:
         handle_dc_power_menu_input();
         break;
     case B6NEO_SCREEN_BATTERY_METER:
@@ -178,7 +180,8 @@ void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
 
 /* 0x08027670 - Every 1001 SysTicks, update temperature and fan control, set the second flag and increment the seconds
 
- * * field. */
+
+ * * * field. */
 void service_one_second_housekeeping(void)
 
 {
@@ -189,7 +192,8 @@ void service_one_second_housekeeping(void)
         /* State machines consume this shared flag at 0x20000088.
      * It is a single pending flag, so events can
 
-         * * coalesce. */
+
+         * * * coalesce. */
         charger_second_pending = 1;
         charger_runtime_state.housekeeping_seconds += 1;
         housekeeping_systick_count = 0;
@@ -199,7 +203,8 @@ void service_one_second_housekeeping(void)
 
 /* 0x08022FCC - Every 1000 active SysTicks, update power and session totals. Check input voltage drift every 20 such
  *
- * updates. */
+
+ * * updates. */
 void service_active_task_one_second_checks(void)
 
 {
@@ -212,7 +217,8 @@ void service_active_task_one_second_checks(void)
             accumulate_session_time_and_capacity(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS);
             input_drift_second_count += 1;
             /* Check input drift every 20 active one-second passes.
-       * The comparisons below use the stored input
+       * The comparisons below use the stored
+             * input
 
              * * voltage baseline. */
             if (input_drift_second_count >= 20)

@@ -32,28 +32,30 @@ typedef enum
 /* Fault IDs also select stock messages for the display. */
 typedef enum
 {
-    CHARGER_FAULT_NONE                        = 0,
-    CHARGER_FAULT_DC_INPUT_TOO_LOW            = 1,
-    CHARGER_FAULT_DC_INPUT_TOO_HIGH           = 2,
-    CHARGER_FAULT_CONNECTION_BREAK            = 3,
-    CHARGER_FAULT_CELL_COUNT                  = 4,
-    CHARGER_FAULT_BATTERY_TYPE                = 5,
-    CHARGER_FAULT_CAPACITY_LIMIT              = 6,
-    CHARGER_FAULT_TIME_LIMIT                  = 7,
-    CHARGER_FAULT_INTERNAL_OVERTEMPERATURE    = 8,
-    CHARGER_FAULT_OUTPUT_OVERLOAD             = 10,
-    CHARGER_FAULT_REVERSED_POLARITY           = 11,
-    CHARGER_FAULT_ALREADY_CHARGED             = 12,
-    CHARGER_FAULT_OUTLET_OVERLOAD             = 15,
-    CHARGER_FAULT_DC_OUTPUT_ABOVE_SETPOINT    = CHARGER_FAULT_OUTLET_OVERLOAD,
-    CHARGER_FAULT_BALANCE_CONNECTION          = 16,
-    CHARGER_FAULT_CELL_VOLTAGE_SPREAD         = 18,
-    CHARGER_FAULT_DC_OUTPUT_BALANCE_CONNECTED = 20,
-    CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE       = 0x17,
-    CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE       = 0x18,
-    CHARGER_FAULT_INPUT_VOLTAGE_DRIFT         = 30,
-    CHARGER_FAULT_ADC_ACQUISITION             = 31,
-    CHARGER_FAULT_NO_AVAILABLE_POWER          = 32,
+    CHARGER_FAULT_NONE                           = 0,
+    CHARGER_FAULT_DC_INPUT_TOO_LOW               = 1,
+    CHARGER_FAULT_DC_INPUT_TOO_HIGH              = 2,
+    CHARGER_FAULT_CONNECTION_BREAK               = 3,
+    CHARGER_FAULT_CELL_COUNT                     = 4,
+    CHARGER_FAULT_BATTERY_TYPE                   = 5,
+    CHARGER_FAULT_CAPACITY_LIMIT                 = 6,
+    CHARGER_FAULT_TIME_LIMIT                     = 7,
+    CHARGER_FAULT_INTERNAL_OVERTEMPERATURE       = 8,
+    CHARGER_FAULT_OUTPUT_OVERLOAD                = 10,
+    CHARGER_FAULT_REVERSED_POLARITY              = 11,
+    CHARGER_FAULT_ALREADY_CHARGED                = 12,
+    CHARGER_FAULT_OUTLET_OVERLOAD                = 15,
+    CHARGER_FAULT_DC_OUTPUT_ABOVE_SETPOINT       = CHARGER_FAULT_OUTLET_OVERLOAD,
+    CHARGER_FAULT_BALANCE_CONNECTION             = 16,
+    CHARGER_FAULT_CELL_VOLTAGE_SPREAD            = 18,
+    CHARGER_FAULT_DC_OUTPUT_BALANCE_CONNECTED    = 20,
+    CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE          = 0x17,
+    CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE          = 0x18,
+    CHARGER_FAULT_INPUT_VOLTAGE_DRIFT            = 30,
+    CHARGER_FAULT_ADC_ACQUISITION                = 31,
+    CHARGER_FAULT_NO_AVAILABLE_POWER             = 32,
+    CHARGER_FAULT_SMOKE_STOPPER_TRIPPED          = 33,
+    CHARGER_FAULT_SMOKE_STOPPER_BACKFEED_VOLTAGE = 34,
 } charger_fault_code_t;
 
 /* Shared numeric latch for LCD power handling and automatic monitor entry. */
@@ -177,11 +179,25 @@ typedef enum
     DC_POWER_REGULATION_2     = 2,
 } dc_power_regulation_mode_t;
 
+typedef enum
+{
+    DC_POWER_REGULATED,
+    DC_POWER_SMOKE_STOPPER,
+} dc_power_mode_t;
+
+enum
+{
+    SMOKE_STOPPER_MIN_CURRENT_MA = 100,
+    SMOKE_STOPPER_MAX_CURRENT_MA = 10000,
+};
+
 extern const uint16_t nominal_cell_voltage_mv[BATTERY_CHEMISTRY_COUNT];
 
 extern charger_output_request_t   charger_output_request;
 extern charger_session_totals_t   charger_session_totals;
 extern dc_power_regulation_mode_t dc_power_regulation_mode;
+extern volatile dc_power_mode_t   dc_power_session_mode;
+extern uint16_t                   smoke_stopper_current_limit_ma;
 
 extern charger_runtime_measurements_t    charger_runtime_state;
 extern volatile charger_input_status_t   charger_input_state;
@@ -225,6 +241,8 @@ bool    is_nickel_chemistry_selected(void);
 bool    is_nickel_cycle_task_selected(void);
 bool    is_nickel_repeak_task_selected(void);
 uint8_t stop_charger_output_and_clear_mode(void);
+bool    charger_fault_is_active(void);
+bool    charger_outputs_are_idle(void);
 void    clear_session_measurements_on_fault(void);
 void    adjust_task_power_limit(charger_runtime_measurements_t* runtime);
 bool    try_start_battery_task(volatile uint8_t*               fault_code,
@@ -233,7 +251,7 @@ bool    try_start_battery_task(volatile uint8_t*               fault_code,
 void    try_start_battery_meter_resistance_test(int show_fault_dialog);
 void    reset_battery_task_cycle_history(void);
 void    clamp_dc_power_settings_to_input_budget(void);
-bool    request_dc_power_start(bool show_result_on_screen);
+bool    request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode);
 
 void estimate_lithium_charge_percentage(charger_runtime_measurements_t*  runtime,
                                         const primary_settings_record_t* settings);

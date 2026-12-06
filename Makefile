@@ -3,7 +3,8 @@ CROSS_COMPILE ?= arm-none-eabi-
 CC := $(CROSS_COMPILE)gcc
 OBJCOPY := $(CROSS_COMPILE)objcopy
 
-BUILD_DIR := build
+B6NEO_DEBUG ?= 0
+BUILD_DIR := $(if $(filter 1,$(B6NEO_DEBUG)),build/debug,build)
 TARGET := $(BUILD_DIR)/b6neo
 LINKER_SCRIPT := linker/b6neo_app.ld
 HAL_DIR := libs/stm32f1xx-hal-driver
@@ -30,7 +31,7 @@ OBJECT_DIRS := $(sort $(patsubst %/,%,$(dir $(OBJECTS))))
 ARCH_FLAGS := -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DSTM32F103xE -DLV_CONF_INCLUDE_SIMPLE -Iinc -I$(LVGL_DIR) -I"$(CMSIS_CORE_INC)" -I"$(CMSIS_DEVICE_INC)" \
             -I$(HAL_DIR)/Inc -I$(USB_DEVICE_DIR)/Core/Inc -I$(USB_DEVICE_DIR)/Class/CDC/Inc -Ilibs/embedded_cli \
-            -DB6NEO_MEMORY_TRACE=$(B6NEO_MEMORY_TRACE)
+            -DB6NEO_MEMORY_TRACE=$(B6NEO_MEMORY_TRACE) -DB6NEO_DEBUG=$(B6NEO_DEBUG)
 CFLAGS := -std=c11 -Os -g3 -Wall -Wextra -ffreestanding -ffunction-sections -fdata-sections
 LDFLAGS := -nostartfiles --specs=nosys.specs -T$(LINKER_SCRIPT)
 LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map

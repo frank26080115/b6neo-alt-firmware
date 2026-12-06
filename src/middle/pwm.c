@@ -3,8 +3,10 @@
  *
  * Own timer and channel mapping, enable and disable sequencing,
  *
- * duty range checks, and output polarity.
+
+ * * duty range checks, and output polarity.
  * Expose a deterministic shutdown path and confirm safe pin and timer
+ *
  * states
  * during bring-up. Charge
  * management owns control decisions and protection policy.
@@ -18,13 +20,15 @@
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
 #include "middle/adc.h"
+#include "middle/flash_nvm.h"
 
 /* Stock v2.17 routines retained for porting review. */
 
 /* The stock RW image initializes both ARR-related fields to 1439 and both
  * compare shadows to zero. Charge feedback
 
- * * and calibration read the same RAM. */
+
+ * * * and calibration read the same RAM. */
 output_pwm_state_t output_pwm_state = {
     .period_ticks        = 1439,
     .compare_limit_ticks = 1439,
@@ -42,10 +46,10 @@ enum
 /* 0x0803F830 - Start TIM1 channels 1 and 2 and their complementary outputs. */
 void start_output_pwm_channels(void)
 {
-    /* Serialize hardware enables with the ADC fault shutdown. */
+    /* Serialize hardware enables with fault shutdown and flash writes. */
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
-    if (!adc_acquisition_fault_latched())
+    if (!adc_acquisition_fault_latched() && !charger_fault_is_active() && !internal_flash_write_in_progress())
     {
         HAL_TIMEx_PWMN_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
         HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
@@ -59,7 +63,7 @@ bool enable_output_power_stage(void)
 {
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
-    const bool can_enable = adc_scan_is_ready();
+    const bool can_enable = adc_scan_is_ready() && !charger_fault_is_active() && !internal_flash_write_in_progress();
     if (can_enable)
     {
         HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
