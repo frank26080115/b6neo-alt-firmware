@@ -1,7 +1,8 @@
 /*
  * Firmware entry point and top-level application loop.
  *
- * Bring up the board, then run charger, display and USB
+ * Bring up the board, then run charger, display and
+ * USB
 
 
  * * * console services.
@@ -13,6 +14,7 @@
 #include "b6neo_hardware.h"
 #include "calibration.h"
 #include "charge_mgnt.h"
+#include "game.h"
 #include "init.h"
 #include "lvgl.h"
 #include "middle/i2c.h"
@@ -48,6 +50,12 @@ static void firmware_main_loop(void);
 
 int main(void)
 {
+#if defined(__ARMCC_VERSION)
+    /* The Arm runtime has initialized data and BSS with interrupts still masked. */
+    SystemInit();
+    __enable_fault_irq();
+    __enable_irq();
+#endif
     if (HAL_Init() != HAL_OK)
     {
         fatal_error_handler();
@@ -86,7 +94,12 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
 {
     (void)driver;
     (void)key_data;
-    poll_keypad_action_and_beep();
+    const b6neo_keypad_action_t action = poll_keypad_action_and_beep();
+    if (game_check_entry_gesture(action, active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active()))
+    {
+        show_game_screen();
+        return false;
+    }
     switch (active_screen_id)
     {
     case B6NEO_SCREEN_MAIN_CHARGER:
@@ -137,6 +150,9 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     case B6NEO_SCREEN_DC_INPUT_SOURCE:
         handle_dc_input_source_menu_input();
         break;
+    case B6NEO_SCREEN_GAME:
+        game_handle_key(action);
+        break;
     default:
         break;
     }
@@ -178,7 +194,8 @@ void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
     main_fault_overlay.was_active = main_fault_overlay.active;
 }
 
-/* 0x08027670 - Every 1001 SysTicks, update temperature and fan control, set the second flag and increment the seconds
+/* 0x08027670 - Every 1001 SysTicks, update temperature and fan control, set the second flag and increment the
+ * seconds
 
 
  * * * field. */
@@ -193,7 +210,8 @@ void service_one_second_housekeeping(void)
      * It is a single pending flag, so events can
 
 
-         * * * coalesce. */
+
+         * * * * coalesce. */
         charger_second_pending = 1;
         charger_runtime_state.housekeeping_seconds += 1;
         housekeeping_systick_count = 0;
@@ -202,7 +220,8 @@ void service_one_second_housekeeping(void)
 }
 
 /* 0x08022FCC - Every 1000 active SysTicks, update power and session totals. Check input voltage drift every 20 such
- *
+
+ * *
 
  * * updates. */
 void service_active_task_one_second_checks(void)
@@ -218,7 +237,8 @@ void service_active_task_one_second_checks(void)
             input_drift_second_count += 1;
             /* Check input drift every 20 active one-second passes.
        * The comparisons below use the stored
-             * input
+
+             * * input
 
              * * voltage baseline. */
             if (input_drift_second_count >= 20)

@@ -61,7 +61,8 @@ their pages.
 
 ## Image and erase boundaries
 
-- The [linker script](../linker/b6neo_app.ld) allocates application flash only
+- The [GCC linker script](../linker/b6neo_app.ld) and
+  [Keil scatter file](../linker/b6neo_app.sct) allocate application flash only
   in pages 24–252. The vector table starts at `0x0800C000` and flash initializers
   for RAM count against the same window. The linker checks the boundaries and
   fails if the application exceeds that region.

@@ -3,6 +3,17 @@
 .syntax unified
 .cpu cortex-m3
 .thumb
+/* The reset path and weak handlers preserve the ABI's 8-byte stack alignment. */
+.eabi_attribute 25, 1
+
+#ifdef __ARMCC_VERSION
+#define APP_STACK_TOP Image$$APP_STACK$$ZI$$Limit
+.global __use_no_semihosting
+.global __ARM_use_no_argv
+.global __use_two_region_memory
+#else
+#define APP_STACK_TOP __stack_top
+#endif
 
 .section .text.Reset_Handler, "ax", %progbits
 .global Reset_Handler
@@ -14,9 +25,13 @@ Reset_Handler:
     msr control, r0
     msr basepri, r0
     isb
-    ldr r0, =__stack_top
+    ldr r0, =APP_STACK_TOP
     msr msp, r0
 
+#ifdef __ARMCC_VERSION
+    /* Arm's C runtime initializes the scatter-loaded data and enters main. */
+    b __main
+#else
     /* Copy the initialized data from flash to SRAM. */
     ldr r0, =__data_load
     ldr r1, =__data_start
@@ -44,8 +59,26 @@ Reset_Handler:
     cpsie i
     bl main
     b Default_Handler
+#endif
 .size Reset_Handler, . - Reset_Handler
 .ltorg
+
+#ifdef __ARMCC_VERSION
+.section .text.__user_setup_stackheap, "ax", %progbits
+.global __user_setup_stackheap
+.type __user_setup_stackheap, %function
+.thumb_func
+__user_setup_stackheap:
+    /* MSP is already set. Return aligned heap base, heap limit and stack limit. */
+    ldr r0, =Image$$RW_APP$$ZI$$Limit
+    adds r0, #7
+    bic r0, r0, #7
+    ldr r2, =Image$$APP_STACK$$ZI$$Base
+    mov r3, r2
+    bx lr
+.size __user_setup_stackheap, . - __user_setup_stackheap
+.ltorg
+#endif
 
 .section .text.Default_Handler, "ax", %progbits
 .type Default_Handler, %function
@@ -66,7 +99,7 @@ Default_Handler:
 .global __vector_table
 .type __vector_table, %object
 __vector_table:
-    .word __stack_top
+    .word APP_STACK_TOP
     .word Reset_Handler
     vector NMI_Handler
     vector HardFault_Handler

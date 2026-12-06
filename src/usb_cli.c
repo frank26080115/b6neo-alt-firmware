@@ -21,11 +21,12 @@
 #if B6NEO_MEMORY_TRACE
 #include <stddef.h>
 
+#include "platform/memory_layout.h"
 #include "src/lv_misc/lv_mem.h"
 
-extern uint32_t __stack_limit;
-extern uint32_t __stack_top;
-extern void*    _sbrk(ptrdiff_t increment);
+#if !defined(__ARMCC_VERSION)
+extern void* _sbrk(ptrdiff_t increment);
+#endif
 #endif
 
 #define EMBEDDED_CLI_IMPL
@@ -195,7 +196,8 @@ void usb_cli_service(void)
      * while a line is waiting for USB to
 
 
-     * * * accept the remaining bytes. */
+
+     * * * * accept the remaining bytes. */
     if (usb_log_line_in_progress())
     {
         usb_log_service();
@@ -252,8 +254,14 @@ void usb_cli_report_memory(const char* tag)
     lv_mem_monitor(&lvgl_memory);
     const uintptr_t stack_limit = (uintptr_t)&__stack_limit;
     const uintptr_t stack_top   = (uintptr_t)&__stack_top;
-    const uintptr_t heap_end    = (uintptr_t)_sbrk(0);
-    uintptr_t       first_used  = stack_limit;
+#if defined(__ARMCC_VERSION)
+    /* Arm's C runtime receives the entire heap range at startup. */
+    const uintptr_t heap_unclaimed = 0;
+#else
+    const uintptr_t heap_end       = (uintptr_t)_sbrk(0);
+    const uintptr_t heap_unclaimed = stack_limit - heap_end;
+#endif
+    uintptr_t first_used = stack_limit;
     while (first_used < stack_top && *(const volatile uint32_t*)first_used == B6NEO_STACK_TRACE_PATTERN)
     {
         first_used += sizeof(uint32_t);
@@ -265,7 +273,7 @@ void usb_cli_report_memory(const char* tag)
                                    "<%lu:%.48s:%lu:%lu:%lu:%lu>\r\n",
                                    (unsigned long)HAL_GetTick(),
                                    tag,
-                                   (unsigned long)(stack_limit - heap_end),
+                                   (unsigned long)heap_unclaimed,
                                    (unsigned long)(first_used - stack_limit),
                                    (unsigned long)lvgl_memory.free_size,
                                    (unsigned long)lvgl_memory.free_biggest_size);

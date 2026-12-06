@@ -1,12 +1,27 @@
 CROSS_COMPILE ?= arm-none-eabi-
+TOOLCHAIN ?= gcc
+PYTHON ?= python
+B6NEO_DEBUG ?= 0
 
+ifeq ($(TOOLCHAIN),keil)
+KEIL_DIR ?= C:/Keil_v5
+ARMCLANG_BIN := $(KEIL_DIR)/ARM/ARMCLANG/bin
+CC := "$(ARMCLANG_BIN)/armclang.exe"
+ARMLINK := "$(ARMCLANG_BIN)/armlink.exe"
+FROMELF := "$(ARMCLANG_BIN)/fromelf.exe"
+BUILD_DIR := $(if $(filter 1,$(B6NEO_DEBUG)),build/keil-debug,build/keil)
+LINKER_SCRIPT := linker/b6neo_app.sct
+TARGET_FLAGS := --target=arm-arm-none-eabi
+else ifeq ($(TOOLCHAIN),gcc)
 CC := $(CROSS_COMPILE)gcc
 OBJCOPY := $(CROSS_COMPILE)objcopy
-
-B6NEO_DEBUG ?= 0
 BUILD_DIR := $(if $(filter 1,$(B6NEO_DEBUG)),build/debug,build)
-TARGET := $(BUILD_DIR)/b6neo
 LINKER_SCRIPT := linker/b6neo_app.ld
+else
+$(error Unsupported TOOLCHAIN '$(TOOLCHAIN)'. Use gcc or keil)
+endif
+
+TARGET := $(BUILD_DIR)/b6neo
 HAL_DIR := libs/stm32f1xx-hal-driver
 USB_DEVICE_DIR := libs/stm32-mw-usb-device-2.11.7
 LVGL_DIR := libs/lvgl-6.1.2
@@ -28,13 +43,17 @@ ASM_SOURCES := $(wildcard src/platform/*.s)
 OBJECTS := $(C_SOURCES:%.c=$(BUILD_DIR)/%.o) $(ASM_SOURCES:%.s=$(BUILD_DIR)/%.o)
 OBJECT_DIRS := $(sort $(patsubst %/,%,$(dir $(OBJECTS))))
 
-ARCH_FLAGS := -mcpu=cortex-m3 -mthumb
+ARCH_FLAGS := $(TARGET_FLAGS) -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DSTM32F103xE -DLV_CONF_INCLUDE_SIMPLE -Iinc -I$(LVGL_DIR) -I"$(CMSIS_CORE_INC)" -I"$(CMSIS_DEVICE_INC)" \
             -I$(HAL_DIR)/Inc -I$(USB_DEVICE_DIR)/Core/Inc -I$(USB_DEVICE_DIR)/Class/CDC/Inc -Ilibs/embedded_cli \
             -DB6NEO_MEMORY_TRACE=$(B6NEO_MEMORY_TRACE) -DB6NEO_DEBUG=$(B6NEO_DEBUG)
 CFLAGS := -std=c11 -Os -g3 -Wall -Wextra -ffreestanding -ffunction-sections -fdata-sections
+ifeq ($(TOOLCHAIN),keil)
+LDFLAGS := --scatter="$(LINKER_SCRIPT)" --entry=Reset_Handler --keep="startup_stm32f103xe.o(.isr_vector)" --map --list="$(TARGET).map"
+else
 LDFLAGS := -nostartfiles --specs=nosys.specs -T$(LINKER_SCRIPT)
 LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map
+endif
 
 ifeq ($(OS),Windows_NT)
 make_directory = powershell.exe -NoProfile -NonInteractive -Command "[void][IO.Directory]::CreateDirectory('$@')"
@@ -42,23 +61,35 @@ else
 make_directory = mkdir -p "$@"
 endif
 
-.PHONY: all
+.PHONY: all memory
 .DELETE_ON_ERROR:
 .SECONDEXPANSION:
 
-all: $(TARGET).bin
+all: memory
 
+memory: $(TARGET).bin
+	@$(PYTHON) tools/report_memory.py $(TOOLCHAIN) "$(TARGET).bin" "$(TARGET).map"
+
+ifeq ($(TOOLCHAIN),keil)
+$(TARGET).bin: $(TARGET).axf
+	$(FROMELF) --bin --output="$@" "$<"
+
+$(TARGET).axf: $(OBJECTS) $(LINKER_SCRIPT) Makefile
+	$(file >$(TARGET).via,$(foreach object,$(OBJECTS),"$(object)" ))
+	$(ARMLINK) $(LDFLAGS) --via="$(TARGET).via" --output="$@"
+else
 $(TARGET).bin: $(TARGET).elf
 	$(OBJCOPY) -O binary "$<" "$@"
 
 $(TARGET).elf: $(OBJECTS) $(LINKER_SCRIPT) Makefile
 	$(CC) $(ARCH_FLAGS) $(LDFLAGS) $(OBJECTS) -o "$@"
+endif
 
 $(BUILD_DIR)/%.o: %.c Makefile | $$(@D)
 	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
 
 $(BUILD_DIR)/%.o: %.s Makefile | $$(@D)
-	$(CC) $(ARCH_FLAGS) -g -c "$<" -o "$@"
+	$(CC) $(ARCH_FLAGS) -g -x assembler-with-cpp -c "$<" -o "$@"
 
 $(OBJECT_DIRS):
 	$(make_directory)

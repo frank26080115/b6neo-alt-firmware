@@ -34,6 +34,7 @@ typedef enum
     B6NEO_SCREEN_REGULATORY          = 14,
     B6NEO_SCREEN_DC_INPUT_SOURCE     = 15,
     B6NEO_SCREEN_SMOKE_STOPPER       = 16,
+    B6NEO_SCREEN_GAME                = 17,
     B6NEO_SCREEN_COUNT,
 } b6neo_screen_id_t;
 
@@ -136,6 +137,7 @@ void              initialize_and_register_screens(void);
 void              service_screen_manager(void);
 void              show_idle_charger_dashboard(void);
 void              show_smoke_stopper_menu(void);
+void              show_game_screen(void);
 bool              open_charge_setting_editor(int row_index);
 bool              open_task_parameter_editor(int row_index);
 bool              open_system_settings_editor(preference_row_t row_index);

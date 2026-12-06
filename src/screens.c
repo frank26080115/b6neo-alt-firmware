@@ -4,11 +4,13 @@
  * Build the screen hierarchy and populate it from charger and settings state.
  *
 
- *
+
+ * *
  * *
 
  * * Handle user interactions in ui_handle.c and display transfers in middle/lcd.c.
- * Run LVGL updates from the
+ * Run LVGL updates from
+ * the
 
  * * UI
  *
@@ -17,6 +19,8 @@
  */
 
 #include "screens.h"
+
+#include "game.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -389,7 +393,8 @@ typedef struct
 } battery_gauge_bar_t;
 
 /* Stock 0x2000C580 interleaves handles and styles. C-owned styles follow
- * the configured lv_style_t, including its
+ * the configured lv_style_t, including
+ * its
 
 
 
@@ -760,7 +765,8 @@ static battery_gauge_t battery_gauge;
  * are separate widgets and are shared
 
 
- * * *
+
+ * * * *
  * by
  * both calibration layouts. */
 static calibration_workflow_t last_displayed_voltage_calibration; /* Stock 0x20002D80-0x20002D82. */
@@ -1085,7 +1091,8 @@ static const char* const dc_input_back_row_titles[] = {
 static const char language_picker_text[] = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский ";
 /* Stock 0x0805855C holds five RGB565 values, each in a 32-bit word.
  * The separate palette at 0x08058554 uses the
- *
+
+ * *
 
 
  * * * same
@@ -1206,8 +1213,9 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
         },
 };
 
-static screen_manager_t   screen_manager;
-static screen_container_t screen_containers[B6NEO_SCREEN_COUNT]; /* Stock 0x2000BFD8 */
+static screen_manager_t screen_manager;
+/* The game owns a temporary container while it is open. */
+static screen_container_t screen_containers[B6NEO_SCREEN_GAME]; /* Stock 0x2000BFD8 */
 
 /* Keypad dispatch uses the selected destination immediately. Stock initial ID at 0x20002B08 is zero. */
 b6neo_screen_id_t active_screen_id = B6NEO_SCREEN_NONE;
@@ -1304,7 +1312,8 @@ uint8_t battery_meter_resistance_view; /* Stock 0x20002D22 */
 uint8_t battery_meter_test_status;     /* Stock 0x20000208 */
 
 /* Both Calibrate views reuse these labels. The initial diagnostics screen places
- * Vi/Vo first, then the cells. The
+ * Vi/Vo first, then the cells.
+ * The
 
 
 
@@ -1505,6 +1514,17 @@ void show_smoke_stopper_menu(void)
     active_screen_id                       = B6NEO_SCREEN_SMOKE_STOPPER;
 }
 
+void show_game_screen(void)
+{
+    /* The earlier taps can leave the dashboard. Confirm always returns there. */
+    screen_manager.stack[1]            = B6NEO_SCREEN_MAIN_CHARGER;
+    screen_manager.stack[2]            = B6NEO_SCREEN_GAME;
+    screen_manager.stack_top           = 2;
+    screen_manager.requested_id        = B6NEO_SCREEN_GAME;
+    screen_manager.latest_requested_id = B6NEO_SCREEN_GAME;
+    active_screen_id                   = B6NEO_SCREEN_GAME;
+}
+
 uint32_t push_screen_and_request_transition(b6neo_screen_id_t screen_id)
 {
     if ((unsigned int)screen_id >= B6NEO_SCREEN_COUNT || screen_manager.transition_busy ||
@@ -1552,7 +1572,8 @@ void dispatch_active_screen_event(uint32_t event, uint32_t value)
 /* 0x08023084 - Take down the previous screen before initializing the requested
  * screen. The unchanged-screen path
 
- *
+
+ * *
  * *
 
  * * clears the busy flag and runs its update. */
@@ -1572,6 +1593,7 @@ void service_screen_manager(void)
         [B6NEO_SCREEN_VOLTAGE_CALIBRATION] = "screen/voltage-calibration",
         [B6NEO_SCREEN_DC_POWER]            = "screen/dc-power",
         [B6NEO_SCREEN_SMOKE_STOPPER]       = "screen/smoke-stopper",
+        [B6NEO_SCREEN_GAME]                = "screen/game",
         [B6NEO_SCREEN_BATTERY_METER]       = "screen/battery-meter",
         [B6NEO_SCREEN_SYSTEM_UPGRADE]      = "screen/system-upgrade",
         [B6NEO_SCREEN_REGULATORY]          = "screen/regulatory",
@@ -1635,6 +1657,7 @@ void service_screen_manager(void)
 /* Screen 4 is titled "System Setting". Screen 5, reached through
  * its Preference row, is titled ">System
  *
+ *
  * Settings".
 
 
@@ -1661,6 +1684,7 @@ static void register_application_screens(void)
     register_regulatory_screen(B6NEO_SCREEN_REGULATORY);
 #endif
     register_dc_input_source_screen(B6NEO_SCREEN_DC_INPUT_SOURCE);
+    register_screen_callbacks(B6NEO_SCREEN_GAME, game_open, game_update, game_close, ignore_screen_event);
     active_screen_id = B6NEO_SCREEN_MAIN_CHARGER;
     push_screen_and_request_transition(active_screen_id);
     return;
@@ -1943,6 +1967,7 @@ static void initialize_voltage_calibration_screen(void)
  * System Upgrade prompt. The English header is
  *
 
+ *
  * *
 
  * * ">System Upgrade" and the
@@ -1981,6 +2006,7 @@ static void initialize_system_upgrade_screen(void)
 /* 0x080244B8 - Recovered from Thumb. Build >Factory Settings and the
  * localized Restore Factory Settings? prompt.
 
+ *
  * *
 
  * * The
@@ -2124,6 +2150,7 @@ void initialize_system_settings_screen(void)
 
 /* 0x08023F10 - Recovered from Thumb. Build >Task Parameters and the rows
  * illustrated in the manual's System
+ *
  *
  *
  * Setting
@@ -2270,7 +2297,7 @@ static void show_startup_warning_if_enabled(void)
 
 static void create_screen_containers(void)
 {
-    for (b6neo_screen_id_t screen_id = B6NEO_SCREEN_NONE; screen_id < B6NEO_SCREEN_COUNT; screen_id++)
+    for (b6neo_screen_id_t screen_id = B6NEO_SCREEN_NONE; screen_id < B6NEO_SCREEN_GAME; screen_id++)
     {
 #if !B6NEO_ENABLE_REGULATORY
         if (screen_id == B6NEO_SCREEN_REGULATORY)
@@ -2300,7 +2327,8 @@ static void create_screen_containers(void)
 
 /* 0x0802C030 - Draw the battery gauge from a five-point outline, a terminal and four fill bars.
  * The battery icon
- *
+
+ * *
 
  * * is
 
@@ -2490,7 +2518,8 @@ void build_voltage_calibration_screen(lv_obj_t* screen)
 /* 0x08020384 - Build six editable cell reference labels in a 2-by-3 grid under Set Vref.
  * The alternate branch
  *
- *
+
+ * *
 
  * * builds
  * one pack reference. Both use three decimal places. Manual p. 25. */
@@ -2547,10 +2576,12 @@ static void build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj
  * Initially display
  *
 
- * *
+
+ * * *
  * volts
  * to two decimal places and pack voltage on the Sigma row.
- * The refresh path can reuse the labels for
+ * The refresh path can reuse the labels
+ * for
 
  * *
  *
@@ -2567,7 +2598,8 @@ static void build_battery_meter_cell_readouts(lv_obj_t* label_template)
     battery_meter_widgets.test_status_label = lv_label_create(panel, battery_meter_widgets.cell_labels[0]);
 }
 
-/* 0x0801F97C - Create five charge labels and five discharge labels. The task order determines which column is on the
+/* 0x0801F97C - Create five charge labels and five discharge labels. The task order determines which column is on
+ * the
 
 
 
@@ -2870,7 +2902,8 @@ static void build_preference_menu(lv_obj_t* menu_panel)
 /* 0x0801D3C0 - Draw a warning glyph and localized fault text over the dashboard.
  * Uses the same error table as
  *
- *
+
+ * *
 
  * * charge
  * start. Includes input-voltage messages. Manual p. 29. */
@@ -3138,7 +3171,8 @@ lv_obj_t* build_charge_start_fault_dialog(lv_obj_t* parent)
  *
 
 
- * * *
+
+ * * * *
  * switches to the DC Power readout and Set row. Manual pp. 13 and 23-24. */
 static void build_main_charger_screen(lv_obj_t* screen)
 
@@ -3554,24 +3588,28 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
 /* 0x08019528 - Build the value next to "Battery Cell:" using "%dS(%d.%dV)".
  * Settings +3 holds the working series
 
- *
+
+ * *
  * *
 
  * * cell count. With no balance connector,
  * load the remembered count from settings +4 + chemistry.
  *
  *
- * Lead-acid
+
+ * * Lead-acid
  * uses
 
  * * 3S = 6.0 V, 6S = 12.0 V, 12S = 24.0 V nominal.
  * An unsupported PB count is replaced with
- * 6S
+
+ * * 6S
  * in the
  * working
  *
  * setting.
  * The factory per-chemistry defaults at 0x08040854 also store 6S for PB
+ *
  * (+0x0a).
  *
  * Other
@@ -3650,6 +3688,7 @@ void build_battery_cell_value_label(lv_obj_t* menu_panel)
 /* 0x08019648 - Attach the value label to the Condition row, then load and format its preset. Manual pp. 14, 18
  *
  *
+ *
  * and 21.
 
  */
@@ -3675,11 +3714,13 @@ void build_condition_value_label(lv_obj_t* menu_panel)
 /* 0x080198D4 - Show the configured Charge Current for the selected chemistry.
  * Settings +0x1e is a per-chemistry
 
+ *
  * *
 
 
  * * * array in mA. A value above 10000 is reset to 5000.
  * Format whole amps and the tenths digit with
+ *
  * "%d.%dA",
  *
 
@@ -3715,11 +3756,13 @@ void build_charge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* charge_cur
 /* 0x0801997C - Show the configured Discharge Current for the selected chemistry.
  * Settings +0x2c is a
  *
+ *
  * per-chemistry
 
 
  * * * array in mA. Values above 2000 are clamped to 2000.
- * Format whole amps and the tenths digit
+ * Format whole amps and the tenths
+ * digit
 
  * * with "%d.%dA",
  *
@@ -3751,24 +3794,28 @@ void build_discharge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* dischar
 /* 0x08019A20 - Show the localized value alongside the "Task:" row in Charge Setting.
  * Settings +0x0b receives the
 
- *
+
+ * *
  * *
 
  * * saved mode from +0x0c[chemistry]. The selected language
- * table has five pointer slots per chemistry. "%s"
+ * table has five pointer slots per chemistry.
+ * "%s"
 
 
  * * * displays
 
  * * the chosen string.
- * English lithium row: Balance CHG, Charge, Storage, Discharge, Parallel.
+ * English lithium row: Balance CHG, Charge, Storage, Discharge,
+ * Parallel.
  *
 
  * *
  * English NiMH/NiCd
 
  * * row: Charge, Re-Peak, Cycle_C_D, Cycle_D_C, Discharge.
- * English lead-acid row: Normal,
+ * English
+ * lead-acid row: Normal,
  * AGM
 
  * * Charge, Cold Charge,
@@ -3810,6 +3857,7 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
  *
  *
  *
+ *
  * refresh_calibration_measurements later updates this label as calibration progresses. */
 static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 
@@ -3829,6 +3877,7 @@ static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 /* 0x08019B50 - Build three labels for the voltage Calibration screen footer.
  * Left is Back, center is the status,
 
+ *
  * *
 
  * * and
@@ -4448,7 +4497,8 @@ void refresh_voltage_calibration_selection_styles(void)
 }
 
 /* 0x08029750 - Refresh the USB-C contract power, voltage and current labels.
- * The current is the reported contract
+ * The current is the reported
+ * contract
 
 
 
@@ -4592,7 +4642,8 @@ static void battery_meter_refresh_task(lv_task_t* task)
 
 /* 0x08026FB8 - LVGL task created with a 250 ms period. Refresh on every second callback, using the layout selected
  *
- * at
+
+ * * at
 
 
  * * * screen creation. */
@@ -4634,6 +4685,7 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
     const uint32_t now_ms = HAL_GetTick();
     /* Start counting visible time when the backlight turns on. Keep progressing
      * if the input supply never
+     *
      * meets
 
      * * the backlight conditions. */
@@ -4708,7 +4760,8 @@ void update_endofchg_screen(lv_obj_t* screen)
  *
 
 
-     * * * "Back".
+
+     * * * * "Back".
      * Titles come from the active language. */
     new_widget = lv_list_add_btn(menu->list, 0, safety_timer_row_title[language]);
     task_parameters_rows[TASK_PARAMETERS_ROW_SAFETY_TIMER] = new_widget;
@@ -4898,7 +4951,8 @@ static void update_cellmonitor_screen(lv_obj_t* panel, lv_obj_t* label_template)
  *
 
 
- * * *
+
+ * * * *
  * periodic display
  * refresh reuses the label handles created here.
  */
@@ -4938,7 +4992,8 @@ static void update_charging_screen(lv_obj_t* charging_panel)
 
 
 
-     * * * * * supplies the actual charge reading. */
+
+     * * * * * * supplies the actual charge reading. */
     dashboard.capacity_label = lv_label_create(charging_panel, 0);
     lv_obj_set_height(dashboard.capacity_label, 22);
     lv_obj_set_style(dashboard.capacity_label, &dashboard_measurement_style);
@@ -5054,11 +5109,13 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
     /* Terminal display state. Hide the V and A numbers and their unit labels.
      * Show the localized Done label
 
-     * * in
+
+     * * * in
 
 
      * * * slot 10 in their place.
-     * The footer values and task header continue through the common
+     * The footer values and task header continue through the
+     * common
 
      * * update below. */
     else
@@ -5285,11 +5342,13 @@ void update_charge_setting_row_visibility(void)
 /* Update the six values and pack summary on Cell Voltage or Batt IR.
  * This path updates the text. The cell labels
 
- *
+
+ * *
  * *
 
  * * keep the styles assigned by update_cellmonitor_screen.
- * The discharge resistors are driven by the separate
+ * The discharge resistors are driven by the
+ * separate
 
  * * cell
 
@@ -5466,7 +5525,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
         task_mode == NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE || task_mode == NICKEL_TASK_CYCLE_DISCHARGE_THEN_CHARGE;
 
     /* Page 0 shows capacity and page 1 shows time for Cycle-C-D or Cycle-D-C.
-     * Settings +0x14 holds the cycle
+     * Settings +0x14 holds the
+     * cycle
 
 
 
@@ -5533,7 +5593,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     {
         lv_label_set_text(cell_monitor_header.units_label, " ");
         /* Input page. DC shows Voltage and Cut off. USB-C shows the negotiated
-         * power, voltage and current
+         * power, voltage and
+         * current
 
 
 
@@ -5584,6 +5645,7 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     }
     /* Exit back to screen 1 on a qualifying input fault. Runtime +1 ==
      * 0xFE also requests exit once per
+     *
      * error
 
 
@@ -5837,7 +5899,8 @@ void refresh_charge_setting_row_opacity(void)
  *
  *
 
- * *
+
+ * * *
  * configured setpoints.
  * The caller ignores the inferred return value. */
 static void refresh_dc_power_dashboard(void)
@@ -6352,6 +6415,7 @@ bool open_task_parameter_editor(int row_index)
 
 /* 0x08010F54 - Open the picker for Language, Min.Input Voltage, LCD BackLight, Volume or Completion Signal. Manual
 
+ *
  * *
 
 
@@ -6736,6 +6800,7 @@ void clear_dc_input_source_screen(void)
 /* 0x08013894 - Recovered from Thumb. Clear the DC Power warning slot, then
  * delete the screen container's
  *
+ *
  * children.
 
 
@@ -6756,7 +6821,7 @@ static void clear_dc_power_screen(void)
 
 static lv_obj_t* get_screen_container_by_id(b6neo_screen_id_t screen_id)
 {
-    if ((unsigned int)screen_id >= B6NEO_SCREEN_COUNT)
+    if ((unsigned int)screen_id >= B6NEO_SCREEN_GAME)
     {
         return NULL;
     }
@@ -6902,7 +6967,8 @@ void apply_condition_preset_label_style(lv_obj_t* label)
  *
  *
  *
- *
+
+ * *
  * progress. Literal 0x0801F1F4 is 0x2000C3D8. */
 static void clear_screen_manager_stack(void)
 {

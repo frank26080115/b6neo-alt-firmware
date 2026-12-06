@@ -15,7 +15,7 @@ exit /b %result%
 
 :format
 for /r "%~1" %%F in (*.c *.h) do (
-    if /i not "%%F"=="%CD%\src\data\splash.c" if exist "%%F" (
+    if /i not "%%F"=="%CD%\src\data\splash.c" if /i not "%%F"=="%CD%\src\data\game_sprites.c" if exist "%%F" (
         echo Formatting "%%F"
         clang-format.exe --style=file -i "%%F" || exit /b 1
     )

@@ -1,5 +1,20 @@
-/* Newlib heap allocation within the application RAM window. */
+/* Runtime hooks for the two supported C libraries. */
 
+#if defined(__ARMCC_VERSION)
+#include "stm32f1xx.h"
+
+/* Keep the bare-metal firmware independent of a semihosting debugger. */
+__attribute__((noreturn)) void _sys_exit(int code)
+{
+    (void)code;
+    NVIC_SystemReset();
+}
+
+void _ttywrch(int character)
+{
+    (void)character;
+}
+#else
 #include <errno.h>
 #include <stdint.h>
 #include <sys/unistd.h>
@@ -25,3 +40,4 @@ void* _sbrk(ptrdiff_t increment)
     heap_end = (uint8_t*)(previous + (uintptr_t)increment);
     return (void*)previous;
 }
+#endif

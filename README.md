@@ -8,13 +8,31 @@ and the Arm GNU Toolchain from PATH or the STM32CubeIDE installation referenced
 in GOAL.md. Set the `STM32CUBEIDE_DIR` environment variable if CubeIDE is
 installed elsewhere. With both tools on PATH, `make` also works directly.
 
-The repository includes the CMSIS Core headers for Cortex-M3 with GCC and the
-STM32F103xE device headers. To use another compatible SDK, set `CMSIS_CORE_INC`
+The repository includes CMSIS Core headers for Cortex-M3 with GCC and Arm Compiler 6,
+plus the STM32F103xE device headers. To use another compatible SDK, set `CMSIS_CORE_INC`
 and `CMSIS_DEVICE_INC` to its include directories. [Arm CMSIS 5.9.0](https://github.com/ARM-software/CMSIS_5/tree/5.9.0/CMSIS/Core/Include),
 [STM32F1 CMSIS Device 4.3.5](https://github.com/STMicroelectronics/cmsis-device-f1/tree/v4.3.5/Include)
 
 The build writes the raw application to `build/b6neo.bin` and produces an ELF
 and map for inspection in the same directory.
+The default build and `make memory` print flash and SRAM usage using Python 3
+on PATH. Set `PYTHON` in Make to use a different executable.
+
+### Keil MDK 6
+
+Run `build-keil.bat` to build with Arm Compiler 6 from `C:\Keil_v5` and
+GNU Make from PATH. Set `KEIL_DIR` if MDK is installed elsewhere. The script
+uses the installed MDK license and writes `build/keil/b6neo.bin`,
+`b6neo.axf`, and `b6neo.map`. Make arguments can be passed to the batch file.
+
+```powershell
+.\build-keil.bat -j8
+```
+
+The GCC and Keil builds share the source list and the application flash and
+SRAM boundaries. The Keil image uses [b6neo_app.sct](linker/b6neo_app.sct)
+and the Arm C runtime to initialize RAM. The same flash-range check accepts
+either binary.
 
 The teardown identifies the board MCU as a CKS32F103RET6. The build uses the
 STM32F103xE device headers and places the vector table at `0x0800C000`,
@@ -62,7 +80,9 @@ When a screen or dialog opens, CDC emits one line in this format.
 ```
 
 The memory fields are in bytes. `heap_unclaimed` is the SRAM the C heap
-can still claim, excluding blocks already managed by Newlib.
+can still claim, excluding blocks already managed by the C library. It
+reports zero with Keil because the Arm runtime receives the entire C heap
+range at startup.
 `stack_low_water` is the amount of the reserved stack still untouched
 since boot. Zero means the watermark reached the bottom of the reserve.
 The last two fields describe LVGL's separate memory pool. Reports share the

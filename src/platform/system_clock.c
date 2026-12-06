@@ -3,9 +3,11 @@
  *
  * Establish the application vector table and an 8 MHz HSI clock baseline
 
- * * after
+
+ * * * after
  * the bootloader hands off. Once HAL timekeeping is running, use the clock
- * tree inferred from the stock
+ * tree inferred from the
+ * stock
 
  * * SystemClock_Config.
  */
@@ -13,13 +15,11 @@
 #include "platform/system_clock.h"
 
 #include "init.h"
+#include "platform/memory_layout.h"
 #include "stm32f1xx_hal.h"
 #include "usb_cli.h"
 
 extern const uint32_t __vector_table[];
-#if B6NEO_MEMORY_TRACE
-extern uint32_t __stack_limit;
-#endif
 
 uint32_t SystemCoreClock;
 
