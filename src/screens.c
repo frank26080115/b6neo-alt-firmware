@@ -1801,7 +1801,7 @@ static void build_cell_monitor_cycle_columns(lv_obj_t*  panel,
 
     if (charge_column_first)
     {
-        for (cycle_index = 0; cycle_index < 5; cycle_index = cycle_index + 1 & 0xff)
+        for (cycle_index = 0; cycle_index < 5; ++cycle_index)
         {
             if (cycle_index == 0)
             {
@@ -1845,7 +1845,7 @@ static void build_cell_monitor_cycle_columns(lv_obj_t*  panel,
     }
     else
     {
-        for (cycle_index = 0; cycle_index < 5; cycle_index = cycle_index + 1 & 0xff)
+        for (cycle_index = 0; cycle_index < 5; ++cycle_index)
         {
             if (cycle_index == 0)
             {
@@ -2141,7 +2141,7 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
              STOCK_PRIMARY_SETTINGS.fields.task.chemistry == BATTERY_CHEMISTRY_LEAD_ACID)
     {
         cell_monitor_page = CELL_MONITOR_INPUT_SUPPLY;
-        for (cycle_row = 0; cycle_row < 5; cycle_row = cycle_row + 1 & 0xff)
+        for (cycle_row = 0; cycle_row < 5; ++cycle_row)
         {
             lv_label_set_text(cell_monitor_charge_cycle_labels[cycle_row], "");
             lv_label_set_text(cell_monitor_discharge_cycle_labels[cycle_row], "");
@@ -4334,7 +4334,11 @@ void update_charge_setting_row_visibility(void)
     {
         charge_setting_row_visible[row_index] = 0;
     }
-    if (chemistry <= BATTERY_CHEMISTRY_LIHV)
+    if (task_mode == BATTERY_TASK_DISCHARGE_KILL)
+    {
+        charge_setting_row_visible[CHARGE_SETTING_ROW_DISCHARGE_CURRENT] = 1;
+    }
+    else if (chemistry <= BATTERY_CHEMISTRY_LIHV)
     {
         if (task_mode != LITHIUM_TASK_DISCHARGE)
         {
@@ -4534,7 +4538,7 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
         if (shows_cycle_history)
         {
             lv_label_set_text(cell_monitor_header.units_label, "mAh");
-            for (cycle_number = 1; cycle_number < 6; cycle_number = cycle_number + 1 & 0xff)
+            for (cycle_number = 1; cycle_number < 6; ++cycle_number)
             {
                 if (STOCK_PRIMARY_SETTINGS.fields.cycle_count < cycle_number)
                 {
@@ -4560,7 +4564,7 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
         if (shows_cycle_history)
         {
             lv_label_set_text(cell_monitor_header.units_label, "HH:MM");
-            for (cycle_number = 1; cycle_number < 6; cycle_number = cycle_number + 1 & 0xff)
+            for (cycle_number = 1; cycle_number < 6; ++cycle_number)
             {
                 if (STOCK_PRIMARY_SETTINGS.fields.cycle_count < cycle_number)
                 {
@@ -4589,7 +4593,7 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     else
     {
         refresh_cell_monitor_input_supply();
-        for (cycle_number = 0; cycle_number < 5; cycle_number = cycle_number + 1 & 0xff)
+        for (cycle_number = 0; cycle_number < 5; ++cycle_number)
         {
             lv_label_set_text(cell_monitor_charge_cycle_labels[cycle_number], "");
             lv_label_set_text(cell_monitor_discharge_cycle_labels[cycle_number], "");
@@ -5289,6 +5293,7 @@ bool open_charge_setting_editor(int row_index)
         lv_obj_set_event_cb(roller, battery_type_roller_event_cb);
         break;
     case CHARGE_SETTING_ROW_TASK_MODE:
+    {
         menu_roller_background_style.body.padding.left = 0;
         if (chemistry <= BATTERY_CHEMISTRY_LIHV)
         {
@@ -5304,9 +5309,14 @@ bool open_charge_setting_editor(int row_index)
         }
         STOCK_PRIMARY_SETTINGS.fields.task.task_mode =
             STOCK_PRIMARY_SETTINGS.fields.task.remembered_task_modes[chemistry];
-        lv_roller_set_selected(roller, STOCK_PRIMARY_SETTINGS.fields.task.task_mode, 0);
+        const uint8_t task_mode       = STOCK_PRIMARY_SETTINGS.fields.task.task_mode;
+        const uint8_t discharge_index = standard_discharge_task_mode(chemistry);
+        const uint8_t selected =
+            task_mode == BATTERY_TASK_DISCHARGE_KILL ? discharge_index + 1 : LV_MATH_MIN(task_mode, discharge_index);
+        lv_roller_set_selected(roller, selected, 0);
         lv_obj_set_event_cb(roller, task_mode_roller_event_cb);
         break;
+    }
     default:
         break;
     }

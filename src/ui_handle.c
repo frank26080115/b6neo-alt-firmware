@@ -1058,11 +1058,17 @@ void load_condition_preset_and_update_label(int update_label)
         chemistry = BATTERY_CHEMISTRY_LIPO;
     }
 
+    uint16_t  displayed_cutoff_mv;
     uint16_t* condition_mv = &settings->fields.condition_mv_by_chemistry[chemistry][direction];
     uint8_t   preset       = settings->fields.condition_preset_index_by_chemistry[chemistry][direction];
     uint8_t default_preset = default_primary_settings.fields.condition_preset_index_by_chemistry[chemistry][direction];
 
-    if (direction == BATTERY_CONDITION_DISCHARGE)
+    if (task_mode == BATTERY_TASK_DISCHARGE_KILL)
+    {
+        displayed_cutoff_mv = discharge_kill_cell_cutoff_mv(chemistry);
+        condition_mv        = &displayed_cutoff_mv;
+    }
+    else if (direction == BATTERY_CONDITION_DISCHARGE)
     {
         const uint16_t* presets_mv = discharge_condition_presets_mv[chemistry];
         if (preset >= sizeof(discharge_condition_presets_mv[0]) / sizeof(presets_mv[0]))
@@ -2192,6 +2198,17 @@ battery_condition_editor_t get_battery_condition_editor(void)
         return (battery_condition_editor_t){0};
     }
 
+    if (task_mode == BATTERY_TASK_DISCHARGE_KILL)
+    {
+        return (battery_condition_editor_t){
+            .minimum       = 0,
+            .maximum       = DISCHARGE_KILL_MAX_CELL_MV / 10,
+            .value         = discharge_kill_cell_cutoff_mv(chemistry) / 10,
+            .step          = 1,
+            .factory_value = defaults->fields.condition_mv_by_chemistry[chemistry][BATTERY_CONDITION_DISCHARGE] / 10,
+        };
+    }
+
     const bool discharge  = direction == BATTERY_CONDITION_DISCHARGE;
     const bool storage    = chemistry <= BATTERY_CHEMISTRY_LIHV && task_mode == LITHIUM_TASK_STORAGE;
     const bool delta_peak = !discharge && (chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD);
@@ -2282,7 +2299,11 @@ void condition_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
     const uint16_t selected_preset =
         (uint16_t)((editor.delta_peak ? editor.maximum - value : value - editor.minimum) / editor.step);
 
-    if (chemistry <= BATTERY_CHEMISTRY_LIHV && edited_task_mode == LITHIUM_TASK_STORAGE)
+    if (edited_task_mode == BATTERY_TASK_DISCHARGE_KILL)
+    {
+        set_discharge_kill_cell_cutoff_mv(chemistry, (uint16_t)(value * 10));
+    }
+    else if (chemistry <= BATTERY_CHEMISTRY_LIHV && edited_task_mode == LITHIUM_TASK_STORAGE)
     {
         settings->fields.lithium_storage_voltage_mv[chemistry] = lithium_storage_presets_mv[chemistry][selected_preset];
     }
@@ -2365,7 +2386,8 @@ void task_mode_roller_event_cb(lv_obj_t* task_mode_roller, lv_event_t event)
 
     if (event == LV_EVENT_PRESSED)
     {
-        task->task_mode                        = (uint8_t)lv_roller_get_selected(task_mode_roller);
+        const uint8_t option = (uint8_t)lv_roller_get_selected(task_mode_roller);
+        task->task_mode = option == standard_discharge_task_mode(chemistry) + 1 ? BATTERY_TASK_DISCHARGE_KILL : option;
         task->remembered_task_modes[chemistry] = task->task_mode;
 
         lv_label_set_text_fmt(charge_setting_widgets.task_mode_label,

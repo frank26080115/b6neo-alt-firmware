@@ -7,6 +7,7 @@ Alternative firmware for the original SkyRC B6neo.
 - Redesigned main dashboard display, shows cell voltages
 - Smoke Stopper Mode, with an instant cutoff and soft-start for in-rush
 - A way to manually perform a battery internal resistance test
+- A more comprehensive discharge mode, including battery-killer
 - Way better number selection that actually makes sense
 - Fixed USB-PD unreliability
 - Fixed discharge current regulation not working
@@ -14,6 +15,8 @@ Alternative firmware for the original SkyRC B6neo.
 - Data logging over USB
 - Mini game
 - New language: Doglish
+
+And this is now open source so if you wanna add your own features, go nuts.
 
 See the [bug fixes](docs/other-fw-engineering-notes.md#bug-fixes) for changes to
 charger protection, settings, and the display.

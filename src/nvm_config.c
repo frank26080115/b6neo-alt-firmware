@@ -193,12 +193,14 @@ const uint16_t lithium_storage_presets_mv[BATTERY_CHEMISTRY_LIHV + 1][LITHIUM_ST
 static uint8_t mirrored_secondary_settings_bytes[2]; /* 0x200001FA */
 
 /* Stock zero-initialized flash comparison buffers at 0x20003E58 and 0x20003EE4. */
-static primary_settings_record_t   primary_flash_comparison;
+static primary_settings_record_t primary_settings_to_write;
+/* Zero means use the ordinary factory cutoff. Other entries store the requested millivolts plus one. */
+static uint16_t                    discharge_kill_cutoff_overrides[BATTERY_CHEMISTRY_COUNT];
 static secondary_settings_record_t secondary_flash_comparison;
 
 static char write_settings_records(void);
 static void restore_pending_factory_settings(void);
-static bool primary_settings_match_flash(void);
+static void remove_discharge_kill_from_saved_settings(primary_settings_record_t* primary);
 static bool secondary_settings_match_flash(void);
 
 /* The settings records share an erase page. Factory reset also restores the active calibration.
@@ -248,6 +250,7 @@ void load_and_validate_settings(void)
     {
         memcpy(primary->bytes, default_primary_settings.bytes, sizeof(primary->bytes));
     }
+    remove_discharge_kill_from_saved_settings(primary);
 
     if (secondary->fields.input_cutoff_mv < 4000 || secondary->fields.input_cutoff_mv > 24000 ||
         secondary->fields.input_power_limit_w < 20 || secondary->fields.input_power_limit_w > 200)
@@ -286,6 +289,7 @@ static void restore_pending_factory_settings(void)
         secondary_settings_record_t* secondary = &STOCK_SECONDARY_SETTINGS;
         memcpy(primary->bytes, default_primary_settings.bytes, sizeof(primary->bytes));
         memcpy(secondary->bytes, default_secondary_settings.bytes, sizeof(secondary->bytes));
+        memset(discharge_kill_cutoff_overrides, 0, sizeof(discharge_kill_cutoff_overrides));
 
         if (write_settings_records() == 0)
         {
@@ -307,9 +311,13 @@ static void restore_pending_factory_settings(void)
 
 static char write_settings_records(void)
 {
-    flash_write_status     = 0;
-    bool primary_matches   = primary_settings_match_flash();
-    bool secondary_matches = secondary_settings_match_flash();
+    flash_write_status        = 0;
+    primary_settings_to_write = STOCK_PRIMARY_SETTINGS;
+    remove_discharge_kill_from_saved_settings(&primary_settings_to_write);
+    const bool primary_matches   = memcmp((const void*)(uintptr_t)STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
+                                          primary_settings_to_write.bytes,
+                                          PRIMARY_SETTINGS_COMPARED_BYTES) == 0;
+    const bool secondary_matches = secondary_settings_match_flash();
 
     /* Stock tests for a changed record before writing the mirrored bytes back. */
     memcpy(STOCK_SECONDARY_SETTINGS.fields.mirrored_bytes,
@@ -318,7 +326,7 @@ static char write_settings_records(void)
 
     if (!primary_matches)
     {
-        flash_write_status = write_internal_flash_halfwords(STOCK_PRIMARY_SETTINGS.halfwords,
+        flash_write_status = write_internal_flash_halfwords(primary_settings_to_write.halfwords,
                                                             STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
                                                             PRIMARY_SETTINGS_RECORD_BYTES / sizeof(uint16_t));
         if (flash_write_status != 0)
@@ -335,12 +343,43 @@ static char write_settings_records(void)
     return flash_write_status;
 }
 
-static bool primary_settings_match_flash(void)
+static void remove_discharge_kill_from_saved_settings(primary_settings_record_t* primary)
 {
-    copy_flash_halfwords(primary_flash_comparison.halfwords,
-                         (const uint16_t*)(uintptr_t)STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
-                         PRIMARY_SETTINGS_COMPARED_BYTES);
-    return memcmp(primary_flash_comparison.bytes, STOCK_PRIMARY_SETTINGS.bytes, PRIMARY_SETTINGS_COMPARED_BYTES) == 0;
+    /* DisChg/Kill requires deliberate selection after reboot. Keep stock settings compatible. */
+    battery_task_settings_prefix_t* task = &primary->fields.task;
+    for (unsigned chemistry = 0; chemistry < BATTERY_CHEMISTRY_COUNT; ++chemistry)
+    {
+        if (task->remembered_task_modes[chemistry] == BATTERY_TASK_DISCHARGE_KILL)
+        {
+            task->remembered_task_modes[chemistry] = standard_discharge_task_mode((battery_chemistry_t)chemistry);
+        }
+    }
+    if (task->task_mode == BATTERY_TASK_DISCHARGE_KILL && task->chemistry < BATTERY_CHEMISTRY_COUNT)
+    {
+        task->task_mode = standard_discharge_task_mode(task->chemistry);
+        primary->fields.task_cell_target_mv =
+            primary->fields.condition_mv_by_chemistry[task->chemistry][BATTERY_CONDITION_DISCHARGE];
+    }
+}
+
+uint16_t discharge_kill_cell_cutoff_mv(battery_chemistry_t chemistry)
+{
+    if ((unsigned)chemistry >= BATTERY_CHEMISTRY_COUNT)
+    {
+        return DISCHARGE_KILL_MAX_CELL_MV;
+    }
+    const uint16_t override = discharge_kill_cutoff_overrides[chemistry];
+    return override != 0
+               ? override - 1
+               : default_primary_settings.fields.condition_mv_by_chemistry[chemistry][BATTERY_CONDITION_DISCHARGE];
+}
+
+void set_discharge_kill_cell_cutoff_mv(battery_chemistry_t chemistry, uint16_t cutoff_mv)
+{
+    if ((unsigned)chemistry < BATTERY_CHEMISTRY_COUNT && cutoff_mv <= DISCHARGE_KILL_MAX_CELL_MV)
+    {
+        discharge_kill_cutoff_overrides[chemistry] = cutoff_mv + 1;
+    }
 }
 
 static bool secondary_settings_match_flash(void)

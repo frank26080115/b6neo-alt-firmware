@@ -12,6 +12,7 @@ enum
     PRIMARY_SETTINGS_RECORD_BYTES   = 0x8A,
     SECONDARY_SETTINGS_RECORD_BYTES = 0x24,
     LITHIUM_STORAGE_PRESET_COUNT    = 16,
+    DISCHARGE_KILL_MAX_CELL_MV      = 4350,
 };
 
 typedef enum
@@ -114,7 +115,9 @@ extern secondary_settings_record_t charger_secondary_settings;
 #define STOCK_PRIMARY_SETTINGS   charger_primary_settings
 #define STOCK_SECONDARY_SETTINGS charger_secondary_settings
 
-extern const primary_settings_record_t   default_primary_settings;
+extern const primary_settings_record_t default_primary_settings;
+uint16_t                               discharge_kill_cell_cutoff_mv(battery_chemistry_t chemistry);
+void set_discharge_kill_cell_cutoff_mv(battery_chemistry_t chemistry, uint16_t cutoff_mv);
 extern const secondary_settings_record_t default_secondary_settings;
 extern const uint16_t lithium_storage_presets_mv[BATTERY_CHEMISTRY_LIHV + 1][LITHIUM_STORAGE_PRESET_COUNT];
 

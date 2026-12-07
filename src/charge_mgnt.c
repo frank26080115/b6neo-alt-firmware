@@ -36,6 +36,7 @@ enum
     DC_BUCK_MIN_COMPARE_TICKS               = 30,
     DC_OUTPUT_RAMP_MS                       = 200,
     DISCHARGE_POWER_BUDGET_MW               = 10000,
+    DISCHARGE_KILL_PACK_PRESENT_MINIMUM_MV  = 300,
     INPUT_PROTECTION_MAX_MV                 = 30000,
     INPUT_PROTECTION_STEP_MV                = 4000,
     DC_INPUT_OVERVOLTAGE_SCANS              = 20,
@@ -435,6 +436,7 @@ static charger_fault_code_t get_dc_power_start_fault(charger_runtime_measurement
                                                      const primary_settings_record_t* settings,
                                                      dc_power_mode_t                  mode);
 static bool                 is_smoke_stopper_mode(void);
+static bool                 is_zero_volt_discharge_kill(const primary_settings_record_t* settings);
 static charger_fault_code_t smoke_stopper_input_fault(void);
 static uint32_t             dc_output_ramp_value(uint32_t start, uint32_t target);
 static uint16_t             clamp_dc_buck_compare(int32_t compare_ticks, uint16_t maximum_ticks);
@@ -827,6 +829,13 @@ bool is_dc_power_mode(void)
 static bool is_smoke_stopper_mode(void)
 {
     return is_dc_power_mode() && dc_power_session_mode == DC_POWER_SMOKE_STOPPER;
+}
+
+static bool is_zero_volt_discharge_kill(const primary_settings_record_t* settings)
+{
+    return settings->fields.task.task_mode == BATTERY_TASK_DISCHARGE_KILL &&
+           settings->fields.task_cell_target_mv == 0 && !is_dc_power_mode() &&
+           charger_runtime_state.output_mode != CHARGER_OUTPUT_RESISTANCE_TEST;
 }
 
 /* 0x0802761C - Drop PB5, clear TIM1 PWM compares, select the pulse profile and enter the resistance test state. */
@@ -1281,7 +1290,15 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         active_pd_contract_voltage_mv = 0;
         active_pd_contract_current_ma = 0;
     }
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
     task->active_mode = BATTERY_TASK_ACTIVE;
+    if (is_zero_volt_discharge_kill(settings))
+    {
+        detect_balance_connector_cells(runtime, settings);
+        runtime->balance_connected_at_start = 0;
+    }
+    __set_PRIMASK(interrupt_mask);
     return true;
 }
 
@@ -1647,7 +1664,7 @@ static charger_fault_code_t check_balance_connection_during_task(charger_runtime
 {
 
     detect_balance_connector_cells(runtime, settings);
-    if (settings->fields.task.active_mode == BATTERY_TASK_ACTIVE &&
+    if (settings->fields.task.active_mode == BATTERY_TASK_ACTIVE && !is_zero_volt_discharge_kill(settings) &&
         (runtime->balance_connected_at_start != runtime->balance_connected ||
          settings->fields.task.configured_series_cells != settings->fields.task.working_series_cells) &&
         runtime->output_mode != CHARGER_OUTPUT_DC_POWER && runtime->output_mode != CHARGER_OUTPUT_RESISTANCE_TEST)
@@ -1890,6 +1907,22 @@ void step_battery_discharge_task(void)
     {
         if (discharge_state == BATTERY_TASK_PHASE_PREPARE)
         {
+            const primary_settings_record_t* settings = &STOCK_PRIMARY_SETTINGS;
+            charger_runtime_measurements_t*  runtime  = &charger_runtime_state;
+            if (settings->fields.task.task_mode == BATTERY_TASK_DISCHARGE_KILL &&
+                settings->fields.task_cell_target_mv != 0)
+            {
+                update_charge_pack_voltage_ceiling(runtime, settings);
+                const bool at_cutoff =
+                    runtime->balance_connected
+                        ? runtime->cells.max_mv <= settings->fields.task_cell_target_mv
+                        : runtime->output_voltage_mv <= charger_output_request.pack_voltage_ceiling_mv;
+                if (at_cutoff)
+                {
+                    runtime->task_state = BATTERY_TASK_PHASE_STOPPED;
+                    return;
+                }
+            }
             prepare_internal_resistance_test();
             charger_runtime_state.output_mode = CHARGER_OUTPUT_DISCHARGE;
         }
@@ -1943,14 +1976,21 @@ static bool update_discharge_current_request(charger_runtime_measurements_t*  ru
         target_current_ma = (unsigned)settings->fields.task_discharge_current_ma;
     }
     power_limited_discharge_current_ma = target_current_ma;
+    const bool kill_mode               = settings->fields.task.task_mode == BATTERY_TASK_DISCHARGE_KILL;
+    if (is_zero_volt_discharge_kill(settings))
+    {
+        /* The 0 V setting uses only main-terminal current and the discharge power limit. */
+        charger_output_request.current_ma = (uint16_t)target_current_ma;
+        return false;
+    }
     if (charge_feedback_phase == OUTPUT_FEEDBACK_CURRENT_CONTROL)
     {
         charger_output_request.current_ma = (uint16_t)target_current_ma;
         if (runtime->balance_connected == 0)
         {
-            if ((int)(unsigned)runtime->output_voltage_mv <
-                (int)((unsigned)charger_output_request.pack_voltage_ceiling_mv +
-                      (unsigned)settings->fields.task.configured_series_cells * -10))
+            const int taper_threshold_mv = (int)charger_output_request.pack_voltage_ceiling_mv -
+                                           (kill_mode ? 0 : settings->fields.task.configured_series_cells * 10);
+            if ((int)runtime->output_voltage_mv < taper_threshold_mv)
             {
                 cutoff_sample_count           = discharge_cutoff_sample_count;
                 discharge_cutoff_sample_count = discharge_cutoff_sample_count + 1;
@@ -2146,6 +2186,11 @@ static void service_balance_discharge_pwm(void)
     uint32_t selected_cell_voltage_sum_mv;
     uint32_t selected_cell_count;
 
+    if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE &&
+        is_zero_volt_discharge_kill(&STOCK_PRIMARY_SETTINGS))
+    {
+        charger_runtime_state.balance_mode = BALANCE_MODE_OFF;
+    }
     balance_pwm_phase = balance_pwm_phase + 1;
     if (balance_pwm_phase >= 100)
     {
@@ -2219,7 +2264,8 @@ static void service_balance_discharge_pwm(void)
             for (cell_index = 0; cell_index < charger_runtime_state.detected_series_cells; ++cell_index)
             {
                 if (balance_minimum_cell_mv[task->chemistry] < charger_runtime_state.cells.measured_mv[cell_index] ||
-                    task_mode == LITHIUM_TASK_STORAGE || task_mode == LITHIUM_TASK_DISCHARGE)
+                    task_mode == LITHIUM_TASK_STORAGE || task_mode == LITHIUM_TASK_DISCHARGE ||
+                    task->task_mode == BATTERY_TASK_DISCHARGE_KILL)
                 {
                     if ((charger_runtime_state.cells.min_mv + 8 <
                          (unsigned)charger_runtime_state.cells.measured_mv[cell_index]) ||
@@ -2375,6 +2421,16 @@ static void update_balance_discharge_duty(const volatile charger_control_status_
 
 static void update_discharge_current_pwm(charger_runtime_measurements_t* runtime, int requested_ma, int measured_ma)
 {
+    if (runtime->output_voltage_mv == 0 && is_zero_volt_discharge_kill(&STOCK_PRIMARY_SETTINGS))
+    {
+        /* Leave the task armed without winding up the current controller against a zero reading. */
+        if (runtime->output_pwm_compare != 0)
+        {
+            runtime->output_pwm_compare = 0;
+            clear_output_pwm_compares();
+        }
+        return;
+    }
     if (measured_ma < requested_ma - 10)
     {
         if (runtime->task_state == BATTERY_TASK_PHASE_MEASURE_RESISTANCE)
@@ -2511,6 +2567,13 @@ update_charge_current_pwm(charger_runtime_measurements_t* runtime, uint8_t* pwm_
 static void update_charge_pack_voltage_ceiling(charger_runtime_measurements_t*  runtime,
                                                const primary_settings_record_t* settings)
 {
+    if (settings->fields.task.task_mode == BATTERY_TASK_DISCHARGE_KILL)
+    {
+        const uint32_t cutoff_mv =
+            (uint32_t)settings->fields.task.configured_series_cells * settings->fields.task_cell_target_mv;
+        charger_output_request.pack_voltage_ceiling_mv = cutoff_mv > UINT16_MAX ? UINT16_MAX : (uint16_t)cutoff_mv;
+        return;
+    }
     if (runtime->balance_connected == 0)
     {
         if (settings->fields.task.configured_series_cells == 1)
@@ -2787,15 +2850,17 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
                                                       bool                                  startup_check)
 
 {
-    bool skip_startup_check;
+    bool          skip_startup_check;
+    const bool    kill_mode      = settings->fields.task.task_mode == BATTERY_TASK_DISCHARGE_KILL;
+    const bool    terminal_only  = is_zero_volt_discharge_kill(settings);
+    const uint8_t detected_cells = terminal_only ? 0 : runtime->detected_series_cells;
 
     /* Settings +2 is chemistry and +3 is the working cell count; +1 holds the count captured at task start. Runtime +2
      * is the detected balance count, +0x30 output mV and +0x4C summed cell mV. Persistent checks increment on a bad
      * reading and decrement toward zero on a good reading. Most trip at count 101. */
     if (settings->fields.task.chemistry <= BATTERY_CHEMISTRY_LIHV)
     { /* LiPo, Li-ion, LiFe, LiHV */
-        if ((runtime->detected_series_cells == 0) ||
-            (runtime->detected_series_cells == settings->fields.task.working_series_cells))
+        if (detected_cells == 0 || detected_cells == settings->fields.task.working_series_cells)
         {
             if (task_fault_samples.detected_balance_count_mismatch != 0)
             {
@@ -2829,7 +2894,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             return CHARGER_FAULT_CELL_COUNT;
         }
         const int pack_voltage_error_mv = (int)runtime->cell_voltage_sum_mv - runtime->output_voltage_mv;
-        if (abs(pack_voltage_error_mv) <= 1500 || runtime->detected_series_cells == 0)
+        if (abs(pack_voltage_error_mv) <= 1500 || detected_cells == 0)
         {
             if (task_fault_samples.balance_sum_vs_output != 0)
             {
@@ -2845,7 +2910,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.balance_sum_vs_output = 0;
             return CHARGER_FAULT_CELL_COUNT;
         }
-        if (runtime->detected_series_cells == 0 || abs((int)runtime->cells.max_mv - runtime->cells.min_mv) <= 600)
+        if (detected_cells == 0 || abs((int)runtime->cells.max_mv - runtime->cells.min_mv) <= 600)
         {
             if (task_fault_samples.cell_voltage_spread != 0)
             {
@@ -2861,9 +2926,10 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.cell_voltage_spread = 0;
             return CHARGER_FAULT_CELL_VOLTAGE_SPREAD;
         }
-        if ((unsigned)runtime->output_voltage_mv <
-            (unsigned)settings->fields.task.working_series_cells *
-                (unsigned)lithium_minimum_cell_mv[settings->fields.task.chemistry])
+        const unsigned minimum_pack_mv = kill_mode ? DISCHARGE_KILL_PACK_PRESENT_MINIMUM_MV
+                                                   : (unsigned)settings->fields.task.working_series_cells *
+                                                         lithium_minimum_cell_mv[settings->fields.task.chemistry];
+        if (!terminal_only && runtime->output_voltage_mv < minimum_pack_mv)
         {
             task_fault_samples.pack_voltage_out_of_range = task_fault_samples.pack_voltage_out_of_range + 1;
         }
@@ -2876,7 +2942,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.pack_voltage_out_of_range = 0;
             return CHARGER_FAULT_CONNECTION_BREAK;
         }
-        if ((runtime->detected_series_cells == 0) &&
+        if (!terminal_only && detected_cells == 0 &&
             ((((runtime->cells.measured_mv[5] > 2500 || (runtime->cells.measured_mv[4] > 2500)) ||
                (runtime->cells.measured_mv[3] > 2500)) ||
               ((runtime->cells.measured_mv[2] > 2500 || (runtime->cells.measured_mv[1] > 2500))))))
@@ -2915,7 +2981,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             return CHARGER_FAULT_BATTERY_TYPE;
         }
         /* At task start, also check task-specific voltage/cell conditions. */
-        skip_startup_check = startup_check == 0;
+        skip_startup_check = !startup_check || kill_mode;
         do
         {
             while (true)
@@ -2924,7 +2990,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
                 {
                     return CHARGER_FAULT_NONE;
                 }
-                if (runtime->detected_series_cells == 0)
+                if (detected_cells == 0)
                 {
                     break;
                 }
@@ -2976,7 +3042,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.pack_voltage_out_of_range = 0;
             return CHARGER_FAULT_BATTERY_TYPE;
         }
-        if (runtime->output_voltage_mv < 300)
+        if (!terminal_only && runtime->output_voltage_mv < DISCHARGE_KILL_PACK_PRESENT_MINIMUM_MV)
         {
             task_fault_samples.pack_voltage_or_disconnect = task_fault_samples.pack_voltage_or_disconnect + 1;
         }
@@ -2989,7 +3055,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.pack_voltage_or_disconnect = 0;
             return CHARGER_FAULT_CONNECTION_BREAK;
         }
-        if (runtime->detected_series_cells == 0)
+        if (detected_cells == 0)
         {
             if (task_fault_samples.detected_balance_count_mismatch != 0)
             {
@@ -3006,7 +3072,8 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.detected_balance_count_mismatch = 0;
             return CHARGER_FAULT_BATTERY_TYPE;
         }
-        if (((unsigned)runtime->output_voltage_mv < (unsigned)settings->fields.task.working_series_cells * 500) ||
+        if ((!kill_mode &&
+             (unsigned)runtime->output_voltage_mv < (unsigned)settings->fields.task.working_series_cells * 500) ||
             ((unsigned)settings->fields.task.working_series_cells * 2000 < (unsigned)runtime->output_voltage_mv))
         {
             task_fault_samples.nickel_cell_voltage_range = task_fault_samples.nickel_cell_voltage_range + 1;
@@ -3025,19 +3092,21 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
     { /* Lead acid. Some voltage checks return immediately. */
         if (runtime->task_state < BATTERY_TASK_PHASE_COMPLETE)
         {
-            if ((unsigned)runtime->output_voltage_mv < (unsigned)settings->fields.task.working_series_cells * 1500)
+            const unsigned minimum_pack_mv = kill_mode ? DISCHARGE_KILL_PACK_PRESENT_MINIMUM_MV
+                                                       : (unsigned)settings->fields.task.working_series_cells * 1500;
+            if (!terminal_only && runtime->output_voltage_mv < minimum_pack_mv)
             {
                 return CHARGER_FAULT_CONNECTION_BREAK;
             }
             if (((unsigned)settings->fields.task_cell_target_mv * (unsigned)settings->fields.task.working_series_cells +
                      700 <
                  (unsigned)runtime->output_voltage_mv) &&
-                (settings->fields.task.task_mode != LEAD_ACID_TASK_DISCHARGE))
+                (settings->fields.task.task_mode != LEAD_ACID_TASK_DISCHARGE) && !kill_mode)
             {
                 return CHARGER_FAULT_BATTERY_TYPE;
             }
         }
-        if (runtime->detected_series_cells == 0)
+        if (detected_cells == 0)
         {
             if (task_fault_samples.detected_balance_count_mismatch != 0)
             {
@@ -3054,7 +3123,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
             task_fault_samples.detected_balance_count_mismatch = 0;
             return CHARGER_FAULT_BATTERY_TYPE;
         }
-        if (startup_check != 0)
+        if (startup_check && !kill_mode)
         {
             if (settings->fields.task.task_mode == LEAD_ACID_TASK_DISCHARGE)
             {
@@ -3849,6 +3918,12 @@ static void apply_dc_power_feedback_to_pwm(charger_runtime_measurements_t* runti
 static void detect_balance_connector_cells(charger_runtime_measurements_t* runtime, primary_settings_record_t* settings)
 
 {
+    if (settings->fields.task.active_mode == BATTERY_TASK_ACTIVE && is_zero_volt_discharge_kill(settings))
+    {
+        runtime->detected_series_cells = 0;
+        runtime->balance_connected     = 0;
+        return;
+    }
     uint8_t detected_cells = 0;
 
     while (detected_cells < B6NEO_MAX_BALANCE_CELLS && runtime->cells.measured_mv[detected_cells] >= 2500)
@@ -4733,7 +4808,7 @@ static void dispatch_lithium_task_mode(void)
 
 {
 
-    switch ((lithium_task_mode_t)STOCK_PRIMARY_SETTINGS.fields.task.task_mode)
+    switch (STOCK_PRIMARY_SETTINGS.fields.task.task_mode)
     {
     case LITHIUM_TASK_BALANCE_CHARGE:
     case LITHIUM_TASK_CHARGE:
@@ -4753,6 +4828,7 @@ static void dispatch_lithium_task_mode(void)
         step_lithium_storage_task();
         break;
     case LITHIUM_TASK_DISCHARGE:
+    case BATTERY_TASK_DISCHARGE_KILL:
         step_battery_discharge_task();
         break;
     case LITHIUM_TASK_SEQUENCE_6:
@@ -5354,7 +5430,7 @@ static void dispatch_nickel_task_mode(void)
     const battery_task_settings_prefix_t* settings = &STOCK_PRIMARY_SETTINGS.fields.task;
 
     charger_runtime_state.balance_mode = BALANCE_MODE_OFF;
-    switch ((nickel_task_mode_t)settings->task_mode)
+    switch (settings->task_mode)
     {
     case NICKEL_TASK_CHARGE:
     case NICKEL_TASK_REPEAK:
@@ -5367,6 +5443,7 @@ static void dispatch_nickel_task_mode(void)
         step_nickel_charge_discharge_cycle(BATTERY_CONDITION_DISCHARGE);
         break;
     case NICKEL_TASK_DISCHARGE:
+    case BATTERY_TASK_DISCHARGE_KILL:
         if ((nickel_cycle_recording.phase != NICKEL_RECORDING_DISCHARGE) &&
             (nickel_cycle_recording.discharge_cycle < 6))
         {
@@ -5651,10 +5728,8 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
 static void dispatch_lead_acid_task_mode(void)
 
 {
-    lead_acid_task_mode_t task_mode;
-
+    const uint8_t task_mode            = STOCK_PRIMARY_SETTINGS.fields.task.task_mode;
     charger_runtime_state.balance_mode = BALANCE_MODE_OFF;
-    task_mode                          = (lead_acid_task_mode_t)STOCK_PRIMARY_SETTINGS.fields.task.task_mode;
     if (task_mode == LEAD_ACID_TASK_NORMAL_CHARGE || task_mode == LEAD_ACID_TASK_AGM_CHARGE ||
         task_mode == LEAD_ACID_TASK_COLD_CHARGE)
     {
@@ -5665,7 +5740,7 @@ static void dispatch_lead_acid_task_mode(void)
         }
         step_lead_acid_charge_state_machine();
     }
-    else if (task_mode == LEAD_ACID_TASK_DISCHARGE)
+    else if (task_mode == LEAD_ACID_TASK_DISCHARGE || task_mode == BATTERY_TASK_DISCHARGE_KILL)
     {
         step_battery_discharge_task();
     }
@@ -5729,7 +5804,11 @@ void load_battery_task_voltage_target(primary_settings_record_t* settings,
             : (is_battery_discharge_task_selected() ? BATTERY_CONDITION_DISCHARGE : BATTERY_CONDITION_CHARGE);
     uint16_t* const target_mv = &settings->fields.task_cell_target_mv;
 
-    if (chemistry <= BATTERY_CHEMISTRY_LIHV)
+    if (task_mode == BATTERY_TASK_DISCHARGE_KILL && !override_direction)
+    {
+        *target_mv = discharge_kill_cell_cutoff_mv(chemistry);
+    }
+    else if (chemistry <= BATTERY_CHEMISTRY_LIHV)
     {
         if (override_direction == 1 && use_default_voltage == 1)
         {
@@ -5782,15 +5861,8 @@ bool is_battery_discharge_task_selected(void)
     const battery_chemistry_t             chemistry = task->chemistry;
     const uint8_t                         task_mode = task->task_mode;
 
-    if (chemistry <= BATTERY_CHEMISTRY_LIHV)
-    {
-        return task_mode == LITHIUM_TASK_DISCHARGE;
-    }
-    if (chemistry <= BATTERY_CHEMISTRY_NICD)
-    {
-        return task_mode == NICKEL_TASK_DISCHARGE;
-    }
-    return chemistry == BATTERY_CHEMISTRY_LEAD_ACID && task_mode == LEAD_ACID_TASK_DISCHARGE;
+    return chemistry < BATTERY_CHEMISTRY_COUNT &&
+           (task_mode == standard_discharge_task_mode(chemistry) || task_mode == BATTERY_TASK_DISCHARGE_KILL);
 }
 
 /* The stock Battery Type indices 4 and 5 are NiMH and NiCd. */

@@ -14,7 +14,15 @@ ui_language_t ui_selected_language(void)
 
 const char* get_task_mode_label(uint8_t language, battery_chemistry_t chemistry, uint8_t task_mode)
 {
-    if ((unsigned)chemistry >= BATTERY_CHEMISTRY_COUNT || task_mode >= TASK_MODE_LABEL_COUNT)
+    if ((unsigned)chemistry >= BATTERY_CHEMISTRY_COUNT)
+    {
+        return "";
+    }
+    if (task_mode == BATTERY_TASK_DISCHARGE_KILL)
+    {
+        return DISCHARGE_KILL_TASK_LABEL;
+    }
+    if (task_mode >= TASK_MODE_LABEL_COUNT)
     {
         return "";
     }

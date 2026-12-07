@@ -577,33 +577,33 @@ const char* const language_names[UI_LANGUAGE_COUNT] = {
 };
 
 const char* const lithium_task_picker_text[UI_LANGUAGE_COUNT] = {
-    "Balance CHG\nCharge\nStorage\nDischarge",
-    "平衡充 \n充电 \n存储 \n放电 ",
-    "バランスCHG \nチャージ \nストレージ \nホウデン ",
-    "Balance CHG\nLaden\nLagern\nEntladen",
-    "CHG-Equil.\nCharge\nStockage\nDécharge",
-    "Заряд баланс\nЗарядка\nХранение\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Balawnce CHG\nCharf\nBury\nDischarf",
+    "Balance CHG\nCharge\nStorage\nDischarge\n" DISCHARGE_KILL_TASK_LABEL,
+    "平衡充 \n充电 \n存储 \n放电 \n" DISCHARGE_KILL_TASK_LABEL,
+    "バランスCHG \nチャージ \nストレージ \nホウデン \n" DISCHARGE_KILL_TASK_LABEL,
+    "Balance CHG\nLaden\nLagern\nEntladen\n" DISCHARGE_KILL_TASK_LABEL,
+    "CHG-Equil.\nCharge\nStockage\nDécharge\n" DISCHARGE_KILL_TASK_LABEL,
+    "Заряд баланс\nЗарядка\nХранение\nРазрядка\n" DISCHARGE_KILL_TASK_LABEL,
+    [UI_LANGUAGE_DOGLISH] = "Balawnce CHG\nCharf\nBury\nDischarf\n" DISCHARGE_KILL_TASK_LABEL,
 };
 
 const char* const nickel_task_picker_text[UI_LANGUAGE_COUNT] = {
-    "Charge\nRe-Peak\nCYCLE_C_D\nCYCLE_D_C\nDischarge",
-    "充电 \n再次充饱 \n循环充-放 \n循环放-充 \n放电 ",
-    "チャージ \nリピーク \nサイクルC_D \nサイクルD_C \nホウデン ",
-    "Laden\nRe-Peak\nZyklus L-E\nZyklus E-L\nEntladen",
-    "Charge\nRe-Peak\nCycle-C-D\nCycle-D-C\nDécharge",
-    "Зарядка\nПовт. CHG\nЗаряд-разряд\nРазряд-заряд\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Charf\nRe-Sniff\nCycle_C_D\nCycle_D_C\nDischarf",
+    "Charge\nRe-Peak\nCYCLE_C_D\nCYCLE_D_C\nDischarge\n" DISCHARGE_KILL_TASK_LABEL,
+    "充电 \n再次充饱 \n循环充-放 \n循环放-充 \n放电 \n" DISCHARGE_KILL_TASK_LABEL,
+    "チャージ \nリピーク \nサイクルC_D \nサイクルD_C \nホウデン \n" DISCHARGE_KILL_TASK_LABEL,
+    "Laden\nRe-Peak\nZyklus L-E\nZyklus E-L\nEntladen\n" DISCHARGE_KILL_TASK_LABEL,
+    "Charge\nRe-Peak\nCycle-C-D\nCycle-D-C\nDécharge\n" DISCHARGE_KILL_TASK_LABEL,
+    "Зарядка\nПовт. CHG\nЗаряд-разряд\nРазряд-заряд\nРазрядка\n" DISCHARGE_KILL_TASK_LABEL,
+    [UI_LANGUAGE_DOGLISH] = "Charf\nRe-Sniff\nCycle_C_D\nCycle_D_C\nDischarf\n" DISCHARGE_KILL_TASK_LABEL,
 };
 
 const char* const lead_acid_task_picker_text[UI_LANGUAGE_COUNT] = {
-    "Normal\nAGM Charge\nCold Charge\nDischarge",
-    "标准充电 \nAGM充电 \n低温充电 \n放电 ",
-    "ノーマル \nAGMチャージ \nコールドC \nホウデン ",
-    "Normal\nLaden AGM\nKalt Laden\nEntladen",
-    "Normal\nCharge AGM\nCh. Froid\nDécharge",
-    "Стандартный\nЗарядка AGM\nЗаряд.низк.темп\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Normal Pup\nAGM Charf\nCold Charf\nDischarf",
+    "Normal\nAGM Charge\nCold Charge\nDischarge\n" DISCHARGE_KILL_TASK_LABEL,
+    "标准充电 \nAGM充电 \n低温充电 \n放电 \n" DISCHARGE_KILL_TASK_LABEL,
+    "ノーマル \nAGMチャージ \nコールドC \nホウデン \n" DISCHARGE_KILL_TASK_LABEL,
+    "Normal\nLaden AGM\nKalt Laden\nEntladen\n" DISCHARGE_KILL_TASK_LABEL,
+    "Normal\nCharge AGM\nCh. Froid\nDécharge\n" DISCHARGE_KILL_TASK_LABEL,
+    "Стандартный\nЗарядка AGM\nЗаряд.низк.темп\nРазрядка\n" DISCHARGE_KILL_TASK_LABEL,
+    [UI_LANGUAGE_DOGLISH] = "Normal Pup\nAGM Charf\nCold Charf\nDischarf\n" DISCHARGE_KILL_TASK_LABEL,
 };
 
 const char* const on_off_picker_text[UI_LANGUAGE_COUNT] = {

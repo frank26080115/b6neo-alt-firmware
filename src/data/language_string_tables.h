@@ -4,6 +4,8 @@
 #include "screens.h"
 #include "ui_handle.h"
 
+#define DISCHARGE_KILL_TASK_LABEL "DisChg/Kill"
+
 enum
 {
     TASK_MODE_LABEL_COUNT = LITHIUM_TASK_PARALLEL_CHARGE + 1

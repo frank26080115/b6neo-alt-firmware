@@ -54,6 +54,24 @@ typedef enum
     LEAD_ACID_TASK_DISCHARGE     = 3,
 } lead_acid_task_mode_t;
 
+enum
+{
+    BATTERY_TASK_DISCHARGE_KILL = 7,
+};
+
+static inline uint8_t standard_discharge_task_mode(battery_chemistry_t chemistry)
+{
+    if (chemistry <= BATTERY_CHEMISTRY_LIHV)
+    {
+        return LITHIUM_TASK_DISCHARGE;
+    }
+    if (chemistry <= BATTERY_CHEMISTRY_NICD)
+    {
+        return NICKEL_TASK_DISCHARGE;
+    }
+    return LEAD_ACID_TASK_DISCHARGE;
+}
+
 typedef enum
 {
     BATTERY_TASK_INACTIVE = 0,

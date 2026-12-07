@@ -220,7 +220,7 @@ void set_buzzer_tone(int frequency_hz, int duration_ticks, int enabled)
     {
         buzzer_duty_percent = 2;
         charger_input_state.tone_ticks_remaining =
-            (uint16_t)((duration_ticks - (duration_ticks >> 0x1f) & 0x1ffffU) >> 1);
+            (uint16_t)(((duration_ticks - (duration_ticks >> 0x1f)) & 0x1ffffU) >> 1);
     }
     else if (STOCK_SECONDARY_SETTINGS.fields.buzzer_volume == 2)
     {
@@ -595,7 +595,7 @@ static int temperature_from_adc_lookup(int adc_sample)
     threshold_index = 0;
     while (threshold_index < threshold_count && adc_sample <= (int)((uint32_t)ntc_adc_thresholds[threshold_index] * 4))
     {
-        threshold_index = threshold_index + 1 & 0xff;
+        threshold_index = (threshold_index + 1) & 0xff;
     }
     if (threshold_index == 0)
     {
@@ -614,7 +614,7 @@ static int temperature_from_adc_lookup(int adc_sample)
             threshold_index = threshold_count - 1;
         }
         previous_threshold = ntc_adc_thresholds[threshold_index - 1] & 0x3fff;
-        temperature_tenths = (threshold_index - 1 & 0xff) * 10 +
+        temperature_tenths = ((threshold_index - 1) & 0xff) * 10 +
                              ((int)((adc_sample + previous_threshold * -4) * 10) /
                                   (int)((ntc_adc_thresholds[threshold_index] & 0x3fff) * 4 + previous_threshold * -4) &
                               0xffU);
