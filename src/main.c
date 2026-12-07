@@ -2,7 +2,8 @@
  * Firmware entry point and top-level application loop.
  *
  * Bring up the board, then run charger, display and USB
- * console services.
+
+ * * console services.
  */
 
 #include "main.h"
@@ -230,7 +231,7 @@ void service_one_second_housekeeping(void)
         update_temperature_and_fan_control();
         /* State machines consume this shared flag at 0x20000088. It is a single pending flag, so events can coalesce.
 
-         */
+         * * */
         charger_second_pending = 1;
         charger_runtime_state.housekeeping_seconds += 1;
         housekeeping_systick_count = 0;
@@ -240,7 +241,8 @@ void service_one_second_housekeeping(void)
 
 /* 0x08022FCC - Every 1000 active SysTicks, update power and session totals. Check input voltage drift every 20 such
  *
- * updates. */
+
+ * * updates. */
 void service_active_task_one_second_checks(void)
 
 {

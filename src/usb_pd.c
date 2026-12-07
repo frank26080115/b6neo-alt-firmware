@@ -2,8 +2,10 @@
  * USB-C Power Delivery input policy.
  *
  * Own the external PD controller's register protocol, capability
+ *
  * negotiation, and input status and fault reporting.
  * Use middle/i2c.c for bus transactions. Publish the available
+ *
  * input budget for charge management and review behavior
  * when the source disconnects or renegotiates.
  */
@@ -57,20 +59,19 @@ static volatile usb_pd_simulation_t usb_pd_simulation;
 #endif
 
 /*
- * Stock v2.17 decompilation for porting review. The teardown suggests a Southchip SC2021A. The register
+ * Stock v2.17 decompilation for porting review. The teardown suggests a Southchip SC2021A. The register behavior
  *
+ * below comes from the stock image. See docs/reverse-engineering-notes.md.
  *
- * behavior below comes from the stock image. See docs/reverse-engineering-notes.md.
+ * Read 33 bytes from register 0x00 at
+ * I2C address 0x21 (HAL address 0x42). Both writes and the read use 8-bit register
+ * addresses and a 1000 ms timeout.
+ * After the 12-byte setup write succeeds, update cached raw_status[0x20] in place and
+ * write that byte to register
+ * 0x20. Keep the three bit updates in order and retain the other bits from the cache.
  *
- * Read 33 bytes from register
- * 0x00 at I2C address 0x21 (HAL address 0x42). Both writes and the read use 8-bit register
- * addresses and a 1000 ms
- * timeout. After the 12-byte setup write succeeds, update cached raw_status[0x20] in place and
- * write that byte to
- * register 0x20. Keep the three bit updates in order and retain the other bits from the cache.
- *
- * The foreground
- * polls the controller. The 100 ms protection service uses its status and measured input voltage.
+ * The foreground polls the
+ * controller. The 100 ms protection service uses its status and measured input voltage.
  */
 
 /* Exact setup payload at stock address 0x08040904. */
@@ -195,6 +196,7 @@ static HAL_StatusTypeDef configure_usb_pd_input_controller(void)
 }
 
 /* 0x080144E8 - Poll 33 bytes at register 0x00, I2C target 0x21. The controller part is unresolved. The contract
+ *
  *
  * voltage and current are confirmed by their use in the display and output power budget. */
 static void poll_usb_pd_input_status(void)

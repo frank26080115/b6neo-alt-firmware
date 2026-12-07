@@ -366,6 +366,19 @@ typedef struct
     lv_obj_t*  cell_labels[B6NEO_MAX_BALANCE_CELLS]; /* Stock 0x2000D610 */
 } battery_meter_widgets_t;
 
+enum
+{
+    DASHBOARD_DETAIL_INTERVAL_MS = 3000,
+};
+
+typedef enum
+{
+    DASHBOARD_DETAIL_INPUT_VOLTAGE,
+    DASHBOARD_DETAIL_POWER,
+    DASHBOARD_DETAIL_TEMPERATURE,
+    DASHBOARD_DETAIL_COUNT,
+} dashboard_detail_t;
+
 /* Dashboard label slots at stock 0x2000C748. */
 typedef struct
 {
@@ -379,6 +392,8 @@ typedef struct
     lv_obj_t* elapsed_or_cycle_label;
     lv_obj_t* status_label;
     lv_obj_t* cell_voltages_label;
+    lv_obj_t* detail_label;
+    uint32_t  detail_started_ms;
 } dashboard_readouts_t;
 
 typedef struct
@@ -1315,8 +1330,8 @@ uint8_t battery_meter_resistance_view; /* Stock 0x20002D22 */
 uint8_t battery_meter_test_status;     /* Stock 0x20000208 */
 
 /* Both Calibrate views reuse these labels. The initial diagnostics screen places Vi/Vo first, then the cells. The
- *
- * stock calibration refresh reverses those rows. */
+ * stock
+ * calibration refresh reverses those rows. */
 enum
 {
     CALIBRATION_DIAGNOSTIC_ROW_COUNT = 7,
@@ -1441,6 +1456,7 @@ static charger_output_mode_t get_dashboard_output_direction(void);
 static void
 refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_current_ma, uint16_t display_voltage_mv);
 static void        refresh_dashboard_cell_voltages(void);
+static void        refresh_dashboard_detail(uint32_t power_uw);
 static void        refresh_dc_power_dashboard(void);
 static void        get_dashboard_pack_voltage(uint16_t* pack_voltage_mv);
 static void        refresh_dashboard_battery_values(uint8_t* charge_percent, uint16_t* pack_voltage_mv);
@@ -1571,8 +1587,8 @@ void dispatch_active_screen_event(uint32_t event, uint32_t value)
 }
 
 /* 0x08023084 - Take down the previous screen before initializing the requested screen. The unchanged-screen path
- *
- * clears the busy flag and runs its update. */
+ * clears
+ * the busy flag and runs its update. */
 void service_screen_manager(void)
 {
     if (charger_control_state.fault_code == CHARGER_FAULT_SMOKE_STOPPER_TRIPPED &&
@@ -2522,10 +2538,10 @@ static void build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj
 }
 
 /* 0x0802010C - Build the Battery Meter grid with cells 1-3 on the left and 4-6 on the right. Initially display volts
- *
- * to two decimal places and pack voltage on the Sigma row. The refresh path can reuse the labels for milliohms. Manual
-
- * * p. 27. */
+ * to
+ * two decimal places and pack voltage on the Sigma row. The refresh path can reuse the labels for milliohms.
+ * Manual p.
+ * 27. */
 static void build_battery_meter_cell_readouts(lv_obj_t* label_template)
 {
     lv_obj_t* panel = battery_meter_widgets.measurement_panel;
@@ -3459,7 +3475,6 @@ static lv_obj_t* create_dc_power_value_label(lv_obj_t* row)
 
 /* 0x08013BBC - Build the startup safety warning over the main screen. */
 static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
-
 {
     lv_obj_t* overlay;
     lv_obj_t* notice_panel;
@@ -3513,17 +3528,11 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
 
  * * count. With no balance connector, load the remembered count from settings +4 + chemistry. Lead-acid uses 3S = 6.0
  * V,
- * 6S = 12.0 V, 12S = 24.0 V nominal. An unsupported PB count is replaced with 6S in the working
- *
- * setting.
- * The factory per-chemistry defaults at 0x08040854 also store 6S for PB
- *
- * (+0x0a).
- *
- * Other chemistries
- *
- *
- * multiply the series count by their nominal cell voltage. */
+ * 6S = 12.0 V, 12S = 24.0 V nominal. An unsupported PB count is replaced with 6S in the working setting. The
+ * factory
+ * per-chemistry defaults at 0x08040854 also store 6S for PB (+0x0a). Other chemistries multiply the series
+ * count by
+ * their nominal cell voltage. */
 void build_battery_cell_value_label(lv_obj_t* menu_panel)
 
 {
@@ -3594,7 +3603,7 @@ void build_battery_cell_value_label(lv_obj_t* menu_panel)
 
 /* 0x08019648 - Attach the value label to the Condition row, then load and format its preset. Manual pp. 14, 18 and 21.
 
- */
+ * * */
 void build_condition_value_label(lv_obj_t* menu_panel)
 
 {
@@ -3676,13 +3685,11 @@ void build_discharge_current_value_label(lv_obj_t* menu_panel, lv_obj_t* dischar
 
 /* 0x08019A20 - Show the localized value alongside the "Task:" row in Charge Setting. Settings +0x0b receives the saved
 
- * * mode from +0x0c[chemistry]. The selected language table has five pointer slots per
+ * * mode from +0x0c[chemistry]. The selected language table has five pointer slots per chemistry. "%s" displays the
  *
- * chemistry. "%s" displays
- * the chosen string. English lithium row: Balance CHG, Charge, Storage, Discharge, Parallel.
- * English NiMH/NiCd row:
- * Charge, Re-Peak, Cycle_C_D, Cycle_D_C, Discharge. English lead-acid row: Normal, AGM Charge,
- * Cold Charge,
+ * chosen string. English lithium row: Balance CHG, Charge, Storage, Discharge, Parallel. English NiMH/NiCd row:
+ * Charge,
+ * Re-Peak, Cycle_C_D, Cycle_D_C, Discharge. English lead-acid row: Normal, AGM Charge, Cold Charge,
  * Discharge, NULL. */
 void build_task_mode_value_label(lv_obj_t* menu_panel)
 
@@ -3716,6 +3723,9 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
 
 /* 0x08019AB8 - Add the bottom-center "< Stop >" status label to the Calibrate diagnostics screen.
  *
+ *
+ *
+ *
  * refresh_calibration_measurements later updates this label as calibration progresses. */
 static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 
@@ -3734,9 +3744,7 @@ static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 
 /* 0x08019B50 - Build three labels for the voltage Calibration screen footer. Left is Back, center is the status, and
  *
- * right is Play. The keypad handler exits when Back is selected or starts calibration on
- *
- * Play. */
+ * right is Play. The keypad handler exits when Back is selected or starts calibration on Play. */
 static void build_voltage_calibration_footer(lv_obj_t* calibration_panel)
 {
     lv_style_copy(&voltage_calibration_status_style, &voltage_calibration_title_style);
@@ -4601,8 +4609,8 @@ void update_endofchg_screen(lv_obj_t* screen)
     lv_list_set_style(menu->list, LV_LIST_STYLE_BG, &shared_menu_list_styles.background);
     lv_list_set_style(menu->list, LV_LIST_STYLE_SCRL, &shared_menu_list_styles.scrollable);
     /* Menu rows in order are "Safety Timer:", "Max.Capacity:", "Trickle Charge:", "Holding Voltage:" and "Back".
-     *
-     * Titles come from the active language. */
+     * Titles
+     * come from the active language. */
     new_widget = lv_list_add_btn(menu->list, 0, safety_timer_row_title[language]);
     task_parameters_rows[TASK_PARAMETERS_ROW_SAFETY_TIMER] = new_widget;
     new_widget = lv_list_add_btn(menu->list, 0, max_capacity_row_title[language]);
@@ -4766,6 +4774,7 @@ void refresh_main_charger_readouts(void)
     if (!is_dc_power_mode() && dashboard_dc_view_latched != 1)
     {
         refresh_battery_charge_dashboard(charger_runtime_state.elapsed_seconds, display_current_ma, display_voltage_mv);
+        refresh_dashboard_detail(display_power_uw);
     }
     else
     {
@@ -4848,6 +4857,18 @@ static void update_charging_screen(lv_obj_t* charging_panel, bool dc_view)
         lv_obj_align(dashboard.cell_voltages_label, charging_panel, LV_ALIGN_IN_TOP_RIGHT, -4, 4);
         lv_obj_set_auto_realign(dashboard.cell_voltages_label, true);
         lv_obj_set_hidden(dashboard.cell_voltages_label, true);
+
+        dashboard.detail_started_ms = HAL_GetTick();
+        dashboard.detail_label      = lv_label_create(charging_panel, NULL);
+        lv_obj_set_style(dashboard.detail_label, &dashboard_detail_style);
+        lv_label_set_text(dashboard.detail_label, "");
+        lv_label_set_align(dashboard.detail_label, LV_LABEL_ALIGN_LEFT);
+        lv_obj_align(dashboard.detail_label,
+                     charging_panel,
+                     LV_ALIGN_IN_BOTTOM_LEFT,
+                     lv_obj_get_width(charging_panel) / 2,
+                     -2);
+        lv_obj_set_auto_realign(dashboard.detail_label, true);
     }
     lv_obj_set_auto_realign(dashboard.elapsed_or_cycle_label, true);
     lv_obj_set_auto_realign(dashboard.current_label, true);
@@ -5010,6 +5031,43 @@ static void refresh_dashboard_cell_voltages(void)
     text[length] = '\0';
     lv_label_set_text(dashboard.cell_voltages_label, text);
     lv_obj_set_hidden(dashboard.cell_voltages_label, false);
+}
+
+static void refresh_dashboard_detail(uint32_t power_uw)
+{
+    const uint32_t           elapsed_ms = HAL_GetTick() - dashboard.detail_started_ms;
+    const dashboard_detail_t detail =
+        (dashboard_detail_t)((elapsed_ms / DASHBOARD_DETAIL_INTERVAL_MS) % DASHBOARD_DETAIL_COUNT);
+    unsigned tenths;
+    switch (detail)
+    {
+    case DASHBOARD_DETAIL_INPUT_VOLTAGE:
+        tenths = (charger_input_state.input_voltage_mv + 50u) / 100u;
+        lv_label_set_text_fmt(dashboard.detail_label, "IN: %u.%uV", tenths / 10u, tenths % 10u);
+        break;
+    case DASHBOARD_DETAIL_POWER:
+        tenths = power_uw / 100000u + (power_uw % 100000u >= 50000u);
+        lv_label_set_text_fmt(dashboard.detail_label, "P: %u.%uW", tenths / 10u, tenths % 10u);
+        break;
+    case DASHBOARD_DETAIL_TEMPERATURE:
+    {
+        lv_font_glyph_dsc_t glyph;
+        const char*         unit = "C";
+        if (lv_font_get_glyph_dsc(B6NEO_SMALL_FONT, &glyph, 0x00B0, 'C'))
+        {
+            unit = "°C";
+        }
+        else if (lv_font_get_glyph_dsc(B6NEO_SMALL_FONT, &glyph, 0x2103, 0))
+        {
+            unit = "℃";
+        }
+        tenths = charger_control_state.board_temperature_tenths_c;
+        lv_label_set_text_fmt(dashboard.detail_label, "T: %u.%u%s", tenths / 10u, tenths % 10u, unit);
+        break;
+    }
+    case DASHBOARD_DETAIL_COUNT:
+        break;
+    }
 }
 
 static void refresh_dashboard_battery_gauge(uint8_t charge_percent, charger_output_mode_t output_mode)
@@ -5466,8 +5524,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
         }
     }
     /* Exit back to screen 1 on a qualifying input fault. Runtime +1 == 0xFE also requests exit once per error using
-
-     * * the latch below. */
+     * the
+     * latch below. */
     if (((input_transition_state == INPUT_TRANSITION_UNOBSERVED) ||
          (input_transition_state == INPUT_TRANSITION_MAIN_SUPPLY_PRESENT)) &&
         ((charger_input_state.fault_code != CHARGER_FAULT_NONE ||
@@ -5714,6 +5772,9 @@ void refresh_charge_setting_row_opacity(void)
 
 /* 0x0801E6DC (FUN_0801e6dc) - Refresh the main dashboard in its DC Power layout, including the CC/CV badge and
  *
+ *
+
+ * *
  * configured setpoints. The caller ignores the inferred return value. */
 static void refresh_dc_power_dashboard(void)
 {
