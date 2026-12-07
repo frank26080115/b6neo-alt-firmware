@@ -3885,14 +3885,15 @@ void update_stop_confirm_dialog(lv_obj_t* parent)
 
     dialog->key_icon_label = lv_label_create(root, NULL);
     lv_obj_set_style(dialog->key_icon_label, &stop_confirmation_key_icon_style);
-    lv_label_set_text(dialog->key_icon_label, LV_SYMBOL_OK);
+    /* The Minus key dismisses the dialog. The center key confirms Stop. */
+    lv_label_set_text(dialog->key_icon_label, LV_SYMBOL_MINUS);
     lv_obj_align(dialog->key_icon_label, root, LV_ALIGN_IN_BOTTOM_MID, 0, -5);
     dialog->press_label = lv_label_create(root, dialog->question_label);
     lv_label_set_text(dialog->press_label, UI_TEXT(press_caption_by_language, language));
-    lv_obj_align(dialog->press_label, dialog->key_icon_label, LV_ALIGN_OUT_LEFT_MID, 0, 0);
+    lv_obj_align(dialog->press_label, dialog->key_icon_label, LV_ALIGN_OUT_LEFT_MID, -3, 0);
     dialog->back_label = lv_label_create(root, dialog->question_label);
     lv_label_set_text(dialog->back_label, UI_TEXT(back_row_titles, language));
-    lv_obj_align(dialog->back_label, dialog->key_icon_label, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+    lv_obj_align(dialog->back_label, dialog->key_icon_label, LV_ALIGN_OUT_RIGHT_MID, 3, 0);
 
     dialog->root = root;
     lv_obj_set_event_cb(root, stop_confirmation_event_cb);
@@ -5200,11 +5201,13 @@ bool open_charge_setting_editor(int row_index)
         {
             return false;
         }
+        const bool discharge_kill = settings->fields.task.task_mode == BATTERY_TASK_DISCHARGE_KILL;
+        const uint8_t decimal_places = condition.delta_peak ? 0 : (discharge_kill ? 1 : 2);
         editor = create_numeric_editor(parent,
                                        condition.minimum,
                                        condition.maximum,
                                        condition.value,
-                                       condition.delta_peak ? 0 : 2,
+                                       decimal_places,
                                        condition.delta_peak ? "?mV" : "V",
                                        condition_spinbox_event_cb,
                                        &charge_setting_widgets.condition_unit_label);
