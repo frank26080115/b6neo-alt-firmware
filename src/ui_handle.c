@@ -1118,7 +1118,14 @@ void load_condition_preset_and_update_label(int update_label)
     apply_condition_preset_label_style(charge_setting_widgets.condition_label);
     if (update_label)
     {
-        if (!is_nickel_chemistry_selected() || direction == BATTERY_CONDITION_DISCHARGE)
+        if (task_mode == BATTERY_TASK_DISCHARGE_KILL)
+        {
+            lv_label_set_text_fmt(charge_setting_widgets.condition_label,
+                                  "%d.%dV",
+                                  *condition_mv / 1000,
+                                  (*condition_mv % 1000) / 100);
+        }
+        else if (!is_nickel_chemistry_selected() || direction == BATTERY_CONDITION_DISCHARGE)
         {
             lv_label_set_text_fmt(charge_setting_widgets.condition_label,
                                   "%d.%02dV",
@@ -2202,10 +2209,10 @@ battery_condition_editor_t get_battery_condition_editor(void)
     {
         return (battery_condition_editor_t){
             .minimum       = 0,
-            .maximum       = DISCHARGE_KILL_MAX_CELL_MV / 10,
-            .value         = discharge_kill_cell_cutoff_mv(chemistry) / 10,
+            .maximum       = DISCHARGE_KILL_MAX_CELL_MV / 100,
+            .value         = discharge_kill_cell_cutoff_mv(chemistry) / 100,
             .step          = 1,
-            .factory_value = defaults->fields.condition_mv_by_chemistry[chemistry][BATTERY_CONDITION_DISCHARGE] / 10,
+            .factory_value = defaults->fields.condition_mv_by_chemistry[chemistry][BATTERY_CONDITION_DISCHARGE] / 100,
         };
     }
 
@@ -2301,7 +2308,7 @@ void condition_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 
     if (edited_task_mode == BATTERY_TASK_DISCHARGE_KILL)
     {
-        set_discharge_kill_cell_cutoff_mv(chemistry, (uint16_t)(value * 10));
+        set_discharge_kill_cell_cutoff_mv(chemistry, (uint16_t)(value * 100));
     }
     else if (chemistry <= BATTERY_CHEMISTRY_LIHV && edited_task_mode == LITHIUM_TASK_STORAGE)
     {
