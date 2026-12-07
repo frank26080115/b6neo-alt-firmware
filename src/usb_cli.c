@@ -4,23 +4,26 @@
 
 #include <inttypes.h>
 #include <stdlib.h>
+#include <stdarg.h>
+#include <string.h>
 
 #include "b6neo_hardware.h"
+#include "calibration.h"
 #include "chip_info.h"
 #include "middle/adc.h"
 #include "middle/lcd.h"
 #include "middle/usb_cdc.h"
 #include "misc_io.h"
+#include "nvm_config.h"
 #include "src/lv_misc/lv_printf.h"
 #include "stm32f1xx_hal.h"
 #include "sys_upgrade.h"
 #include "ui_handle.h"
+#include "ui_text.h"
 #include "usb_log.h"
 #include "version.h"
 
 #if B6NEO_DEBUG
-#include <string.h>
-
 #include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
 #include "ui_debug.h"
@@ -44,9 +47,22 @@ extern void* _sbrk(ptrdiff_t increment);
 enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
-    CLI_STORAGE_BYTES     = 736 + (B6NEO_DEBUG ? 4 * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
+    CLI_STORAGE_BYTES     = 736 + sizeof(CliCommandBinding) + CLI_UINT_SIZE +
+                            (B6NEO_DEBUG ? 4 * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
     CLI_OUTPUT_BYTES      = 688,
 };
+
+typedef enum
+{
+    NVM_DUMP_IDLE,
+    NVM_DUMP_FACTORY_HEX,
+    NVM_DUMP_FACTORY_TEXT,
+    NVM_DUMP_SETTINGS_HEX,
+    NVM_DUMP_PRIMARY_TEXT,
+    NVM_DUMP_PRESET_TEXT,
+    NVM_DUMP_SECONDARY_TEXT,
+    NVM_DUMP_FINISH,
+} nvm_dump_stage_t;
 
 #if B6NEO_DEBUG
 typedef struct
@@ -89,7 +105,22 @@ static bool         quiet_input;
 static bool         printing_response;
 static bool         debug_draw_pending;
 static char         invitation[] = "> ";
+static struct
+{
+    adc_calibration_record_t    factory;
+    primary_settings_record_t   primary;
+    secondary_settings_record_t secondary;
+    nvm_dump_stage_t            stage;
+    unsigned                    entry;
+    bool                        factory_valid;
+    bool                        failed;
+} nvm_dump;
 
+_Static_assert(3 * (PRIMARY_SETTINGS_RECORD_BYTES + SECONDARY_SETTINGS_RECORD_BYTES) +
+                       sizeof("User settings (primary flash record)\r\nUser preferences (secondary flash record)\r\n") +
+                       4 <=
+                   CLI_OUTPUT_BYTES,
+               "Both settings hex lines must fit in the CLI buffer");
 // -----------------------------------------------------------------------------
 // Function Prototypes
 // -----------------------------------------------------------------------------
@@ -97,6 +128,15 @@ static char         invitation[] = "> ";
 static void queue_output_char(EmbeddedCli* cli, char character);
 static void stop_heartbeat(EmbeddedCli* cli);
 static void print_version(EmbeddedCli* cli, char* args, void* context);
+static void start_nvm_dump(EmbeddedCli* cli, char* args, void* context);
+static void service_nvm_dump(void);
+static void append_nvm_dump_text(const char* format, ...);
+static void append_nvm_dump_hex(const void* record, size_t size);
+static void print_factory_calibration(unsigned index);
+static void print_primary_settings(void);
+static void print_chemistry_preset(unsigned chemistry);
+static void print_secondary_settings(void);
+static bool nvm_record_is_erased(const uint8_t* bytes, size_t size);
 static void stop_output(EmbeddedCli* cli, char* args, void* context);
 static void emulate_button(EmbeddedCli* cli, char* args, void* context);
 static bool read_input(void);
@@ -122,6 +162,7 @@ void usb_cli_init(void)
 {
     static const CliCommandBinding bindings[] = {
         {.name = "version", .help = "Show firmware and device IDs.", .binding = print_version},
+        {.name = "nvm_dump", .help = "Show saved calibration and settings.", .binding = start_nvm_dump},
         {.name = "stop", .help = "Stop charger output.", .binding = stop_output},
         {.name = "debug_draw", .help = "Dump one full LCD redraw.", .binding = request_debug_draw},
         {.name    = "log_start",
@@ -250,6 +291,12 @@ void usb_cli_service(void)
     }
     output_sent   = 0;
     output_length = 0;
+
+    if (nvm_dump.stage != NVM_DUMP_IDLE)
+    {
+        service_nvm_dump();
+        return;
+    }
 
     if (debug_draw_pending)
     {
@@ -573,6 +620,282 @@ static bool parse_adc_args(const char* args, int16_t* values, unsigned count)
     return true;
 }
 #endif
+
+/* The dump shares the CLI buffer. Drain each section before formatting the next one. */
+static void start_nvm_dump(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "ERR: nvm_dump takes no arguments");
+        return;
+    }
+
+    nvm_dump.factory_valid = read_factory_calibration_record(&nvm_dump.factory);
+    read_saved_settings_records(&nvm_dump.primary, &nvm_dump.secondary);
+    nvm_dump.entry  = 0;
+    nvm_dump.failed = false;
+    nvm_dump.stage  = NVM_DUMP_FACTORY_HEX;
+    invitation[0]   = '\0';
+}
+
+static void service_nvm_dump(void)
+{
+    if (nvm_dump.failed)
+    {
+        nvm_dump.stage  = NVM_DUMP_IDLE;
+        nvm_dump.failed = false;
+        invitation[0]   = usb_log_is_streaming() ? '\0' : '>';
+        append_nvm_dump_text("%s", invitation);
+        return;
+    }
+    switch (nvm_dump.stage)
+    {
+    case NVM_DUMP_IDLE:
+        return;
+    case NVM_DUMP_FACTORY_HEX:
+        append_nvm_dump_text("Factory calibration (flash)\r\n");
+        append_nvm_dump_hex(&nvm_dump.factory, sizeof(nvm_dump.factory));
+        break;
+    case NVM_DUMP_FACTORY_TEXT:
+        print_factory_calibration(nvm_dump.entry++);
+        if (nvm_dump.entry <= ADC_CALIBRATION_COEFFICIENT_COUNT)
+        {
+            return;
+        }
+        nvm_dump.entry = 0;
+        break;
+    case NVM_DUMP_SETTINGS_HEX:
+        append_nvm_dump_text("\r\nUser settings (primary flash record)\r\n");
+        append_nvm_dump_hex(nvm_dump.primary.bytes, sizeof(nvm_dump.primary.bytes));
+        append_nvm_dump_text("User preferences (secondary flash record)\r\n");
+        append_nvm_dump_hex(nvm_dump.secondary.bytes, sizeof(nvm_dump.secondary.bytes));
+        break;
+    case NVM_DUMP_PRIMARY_TEXT:
+        if (nvm_record_is_erased(nvm_dump.primary.bytes, sizeof(nvm_dump.primary.bytes)))
+        {
+            append_nvm_dump_text("User settings decoded (primary): erased\r\n");
+            nvm_dump.stage = NVM_DUMP_SECONDARY_TEXT;
+            return;
+        }
+        print_primary_settings();
+        break;
+    case NVM_DUMP_PRESET_TEXT:
+        print_chemistry_preset(nvm_dump.entry++);
+        if (nvm_dump.entry < BATTERY_CHEMISTRY_COUNT)
+        {
+            return;
+        }
+        break;
+    case NVM_DUMP_SECONDARY_TEXT:
+        print_secondary_settings();
+        break;
+    case NVM_DUMP_FINISH:
+        nvm_dump.stage = NVM_DUMP_IDLE;
+        invitation[0]  = usb_log_is_streaming() ? '\0' : '>';
+        append_nvm_dump_text("OK nvm_dump complete\r\n%s", invitation);
+        return;
+    }
+    ++nvm_dump.stage;
+}
+
+static void print_factory_calibration(unsigned index)
+{
+    static const char* const labels[ADC_CALIBRATION_COEFFICIENT_COUNT] = {
+        [0]                                            = "Cell 1 gain (mV/scaled count)",
+        [1]                                            = "Cell 2 gain (mV/scaled count)",
+        [2]                                            = "Cell 3 gain (mV/scaled count)",
+        [3]                                            = "Cell 4 gain (mV/scaled count)",
+        [4]                                            = "Cell 5 gain (mV/scaled count)",
+        [5]                                            = "Cell 6 gain (mV/scaled count)",
+        [ADC_CAL_INPUT_VOLTAGE_GAIN]                   = "Input gain (mV/scaled count)",
+        [ADC_CAL_OUTPUT_VOLTAGE_GAIN]                  = "Output gain (mV/scaled count)",
+        [ADC_CAL_OUTPUT_CURRENT_GAIN]                  = "Output gain (mA/scaled count)",
+        [ADC_CAL_OUTPUT_VOLTAGE_8_TO_16_V_CORRECTION]  = "8-16 V correction ratio",
+        [ADC_CAL_OUTPUT_VOLTAGE_24_TO_27_V_CORRECTION] = "24-27 V correction ratio",
+        [ADC_CAL_OUTPUT_CURRENT_ZERO]                  = "Output current zero (scaled counts)",
+    };
+    if (index == 0)
+    {
+        append_nvm_dump_text("Factory calibration decoded: %s\r\n",
+                             nvm_dump.factory_valid ? "valid" : "invalid or erased");
+    }
+    const bool     check = index == ADC_CALIBRATION_COEFFICIENT_COUNT;
+    const uint32_t bits  = check ? nvm_dump.factory.check_bits : nvm_dump.factory.coefficient_bits[index];
+    const char*    name  = check ? "Check value" : labels[index];
+    if (name == NULL)
+    {
+        append_nvm_dump_text("  Coefficient %u (unmapped)", index);
+    }
+    else
+    {
+        append_nvm_dump_text("  %s", name);
+    }
+    if ((bits & 0x7F800000u) == 0x7F800000u)
+    {
+        append_nvm_dump_text(": non-finite (0x%08" PRIX32 ")\r\n", bits);
+    }
+    else
+    {
+        float value;
+        memcpy(&value, &bits, sizeof(value));
+        append_nvm_dump_text(": %.8g\r\n", (double)value);
+    }
+}
+
+static void print_primary_settings(void)
+{
+    const primary_settings_record_t*      saved           = &nvm_dump.primary;
+    const battery_task_settings_prefix_t* task            = &saved->fields.task;
+    const bool                            known_chemistry = task->chemistry < BATTERY_CHEMISTRY_COUNT;
+    append_nvm_dump_text(
+        "User settings decoded (primary)\r\n"
+        "  Chemistry: %s (%u); task: %s (%u)\r\n"
+        "  Series cells: %u selected, %u configured\r\n"
+        "  Charge/discharge current: %u/%u mA; cell target: %u mV\r\n"
+        "  Cycles: %u; delay: %u min; nickel first direction: %u\r\n"
+        "  Temperature cutoff: %u C; skip balanced full check: %u\r\n"
+        "  DC output: %u mV, %u mA; requested: %u mV, saved current target: %u mA\r\n"
+        "  Lead-acid charge preset indexes (Normal/AGM/Cold): %u/%u/%u\r\n",
+        known_chemistry ? battery_type_names[task->chemistry] : "Unknown",
+        (unsigned)task->chemistry,
+        known_chemistry ? get_task_mode_label(UI_LANGUAGE_ENGLISH, task->chemistry, task->task_mode) : "Unknown",
+        (unsigned)task->task_mode,
+        (unsigned)task->working_series_cells,
+        (unsigned)task->configured_series_cells,
+        (unsigned)saved->fields.task_charge_current_ma,
+        (unsigned)saved->fields.task_discharge_current_ma,
+        (unsigned)saved->fields.task_cell_target_mv,
+        (unsigned)saved->fields.cycle_count,
+        (unsigned)saved->fields.cycle_delay_minutes,
+        (unsigned)saved->fields.nickel_cycle_first_direction,
+        (unsigned)saved->fields.temperature_cutoff_c,
+        (unsigned)saved->fields.skip_balanced_startup_full_check,
+        (unsigned)saved->fields.dc_output_voltage_mv,
+        (unsigned)saved->fields.dc_output_current_ma,
+        (unsigned)saved->fields.requested_dc_output_voltage_mv,
+        (unsigned)saved->fields.saved_dc_current_target_ma,
+        (unsigned)saved->fields.lead_acid_charge_preset_index[LEAD_ACID_TASK_NORMAL_CHARGE],
+        (unsigned)saved->fields.lead_acid_charge_preset_index[LEAD_ACID_TASK_AGM_CHARGE],
+        (unsigned)saved->fields.lead_acid_charge_preset_index[LEAD_ACID_TASK_COLD_CHARGE]);
+}
+
+static void print_chemistry_preset(unsigned chemistry)
+{
+    const primary_settings_record_t* saved     = &nvm_dump.primary;
+    const unsigned                   charge    = BATTERY_CONDITION_CHARGE;
+    const unsigned                   discharge = BATTERY_CONDITION_DISCHARGE;
+    const char* charge_condition = chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD
+                                       ? "charge delta peak"
+                                       : "charge cutoff";
+    append_nvm_dump_text("  %s preset: %uS, task %u; charge/discharge %u/%u mA;"
+                         " %s %u mV, discharge cutoff %u mV; cutoff indexes %u/%u",
+                         battery_type_names[chemistry],
+                         (unsigned)saved->fields.task.remembered_series_cells[chemistry],
+                         (unsigned)saved->fields.task.remembered_task_modes[chemistry],
+                         (unsigned)saved->fields.charge_current_by_chemistry_ma[chemistry],
+                         (unsigned)saved->fields.discharge_current_by_chemistry_ma[chemistry],
+                         charge_condition,
+                         (unsigned)saved->fields.condition_mv_by_chemistry[chemistry][charge],
+                         (unsigned)saved->fields.condition_mv_by_chemistry[chemistry][discharge],
+                         (unsigned)saved->fields.condition_preset_index_by_chemistry[chemistry][charge],
+                         (unsigned)saved->fields.condition_preset_index_by_chemistry[chemistry][discharge]);
+    if (chemistry <= BATTERY_CHEMISTRY_LIHV)
+    {
+        append_nvm_dump_text(", storage %u mV", (unsigned)saved->fields.lithium_storage_voltage_mv[chemistry]);
+    }
+    append_nvm_dump_text("\r\n");
+}
+
+static void print_secondary_settings(void)
+{
+    static const char* const languages[UI_LANGUAGE_COUNT] = {
+        [UI_LANGUAGE_ENGLISH]  = "English",
+        [UI_LANGUAGE_CHINESE]  = "Chinese",
+        [UI_LANGUAGE_JAPANESE] = "Japanese",
+        [UI_LANGUAGE_GERMAN]   = "German",
+        [UI_LANGUAGE_FRENCH]   = "French",
+        [UI_LANGUAGE_RUSSIAN]  = "Russian",
+        [UI_LANGUAGE_DOGLISH]  = "Doglish",
+    };
+    const secondary_settings_record_t* saved = &nvm_dump.secondary;
+    if (nvm_record_is_erased(saved->bytes, sizeof(saved->bytes)))
+    {
+        append_nvm_dump_text("User preferences decoded (secondary): erased\r\n");
+        return;
+    }
+    const unsigned language = saved->fields.language_index;
+    const unsigned profile  = saved->fields.dc_input_profile;
+    append_nvm_dump_text(
+        "User preferences decoded (secondary)\r\n"
+        "  Language: %s (%u); LCD brightness level: %u; buzzer volume level: %u\r\n"
+        "  Repeat completion beep: %u; startup warning: %u\r\n"
+        "  Input profile: %s (%u); input limit: %" PRIu32 " W; cutoff: %" PRIu32 " mV\r\n"
+        "  Capacity limit: %u mAh (enabled: %u); safety timer: %u min (enabled: %u)\r\n"
+        "  Trickle current: %u mA; holding voltage enabled: %u\r\n",
+        language < UI_LANGUAGE_COUNT ? languages[language] : "Unknown",
+        language,
+        (unsigned)saved->fields.lcd_brightness,
+        (unsigned)saved->fields.buzzer_volume,
+        (unsigned)saved->fields.repeat_completion_buzzer,
+        (unsigned)saved->fields.startup_warning_enabled,
+        profile <= DC_INPUT_PROFILE_PSA100 ? dc_input_profile_labels[UI_LANGUAGE_ENGLISH][profile] : "Unknown",
+        profile,
+        saved->fields.input_power_limit_w,
+        saved->fields.input_cutoff_mv,
+        (unsigned)saved->fields.capacity_limit_mah,
+        (unsigned)saved->fields.capacity_limit_enabled,
+        (unsigned)saved->fields.safety_timer_minutes,
+        (unsigned)saved->fields.safety_timer_enabled,
+        (unsigned)saved->fields.trickle_charge_current_ma,
+        (unsigned)saved->fields.holding_voltage_enabled);
+}
+
+static void append_nvm_dump_text(const char* format, ...)
+{
+    if (nvm_dump.failed)
+    {
+        return;
+    }
+    va_list args;
+    va_start(args, format);
+    const size_t remaining = sizeof(output) - output_length;
+    const int    length    = lv_vsnprintf(output + output_length, remaining, format, args);
+    va_end(args);
+    if (length >= 0 && (size_t)length < remaining)
+    {
+        output_length += (size_t)length;
+    }
+    else
+    {
+        static const char error[] = "ERR: nvm_dump section exceeds CLI buffer\r\n";
+        memcpy(output, error, sizeof(error) - 1);
+        output_length   = sizeof(error) - 1;
+        nvm_dump.failed = true;
+    }
+}
+
+static void append_nvm_dump_hex(const void* record, size_t size)
+{
+    const uint8_t* bytes = record;
+    for (size_t index = 0; index < size; ++index)
+    {
+        append_nvm_dump_text("%s%02X", index == 0 ? "" : " ", (unsigned)bytes[index]);
+    }
+    append_nvm_dump_text("\r\n");
+}
+
+static bool nvm_record_is_erased(const uint8_t* bytes, size_t size)
+{
+    for (size_t index = 0; index < size; ++index)
+    {
+        if (bytes[index] != UINT8_MAX)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 
 static void print_version(EmbeddedCli* cli, char* args, void* context)
 {

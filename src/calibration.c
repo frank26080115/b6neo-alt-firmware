@@ -697,6 +697,12 @@ static calibration_range_t check_calibration_voltage_ranges(calibration_mode_t m
     return CALIBRATION_RANGE_OK;
 }
 
+bool read_factory_calibration_record(adc_calibration_record_t* record)
+{
+    read_calibration_record(STOCK_FACTORY_CALIBRATION_ADDRESS, record);
+    return calibration_record_is_valid(record, ADC_CALIBRATION_COEFFICIENT_COUNT);
+}
+
 /* 0x0801BE14 - Load and validate the factory record into the live table. */
 void load_factory_calibration_table(unsigned coefficient_count)
 {

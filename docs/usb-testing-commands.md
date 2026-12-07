@@ -10,6 +10,7 @@ to check the connection and display firmware and device IDs.
 | Command | Action |
 | --- | --- |
 | `version` | Show firmware and device IDs. |
+| `nvm_dump` | Print the saved factory calibration and both settings records as hex and decoded values. |
 | `stop` | Stop charger output. |
 | `debug_draw` | Force a full LCD redraw and dump its pixel data over USB. |
 | `plus`, `minus`, `confirm` | Queue a short button press. |

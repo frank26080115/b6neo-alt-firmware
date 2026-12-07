@@ -205,18 +205,23 @@ static bool secondary_settings_match_flash(void);
  * Loading settings
  * leaves the identity page untouched. */
 
+void read_saved_settings_records(primary_settings_record_t* primary, secondary_settings_record_t* secondary)
+{
+    copy_flash_halfwords(primary->halfwords,
+                         (const uint16_t*)(uintptr_t)STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
+                         sizeof(primary->bytes));
+    copy_flash_halfwords(secondary->halfwords,
+                         (const uint16_t*)(uintptr_t)STOCK_SECONDARY_SETTINGS_FLASH_ADDRESS,
+                         sizeof(secondary->bytes));
+}
+
 void load_and_validate_settings(void)
 {
     primary_settings_record_t*   primary          = &STOCK_PRIMARY_SETTINGS;
     secondary_settings_record_t* secondary        = &STOCK_SECONDARY_SETTINGS;
     bool                         settings_invalid = false;
 
-    copy_flash_halfwords(primary->halfwords,
-                         (const uint16_t*)(uintptr_t)STOCK_PRIMARY_SETTINGS_FLASH_ADDRESS,
-                         PRIMARY_SETTINGS_COMPARED_BYTES);
-    copy_flash_halfwords(secondary->halfwords,
-                         (const uint16_t*)(uintptr_t)STOCK_SECONDARY_SETTINGS_FLASH_ADDRESS,
-                         SECONDARY_SETTINGS_COMPARED_BYTES);
+    read_saved_settings_records(primary, secondary);
     memcpy(mirrored_secondary_settings_bytes,
            secondary->fields.mirrored_bytes,
            sizeof(mirrored_secondary_settings_bytes));
