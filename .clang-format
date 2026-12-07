@@ -2,8 +2,10 @@ BasedOnStyle: LLVM
 IndentWidth: 4
 TabWidth: 4
 UseTab: Never
-LineEnding: CRLF
+LineEnding: LF
 ColumnLimit: 120
+# Keep hand-wrapped comments intact across formatter runs.
+ReflowComments: false
 
 BreakBeforeBraces: Allman
 AllowShortIfStatementsOnASingleLine: false

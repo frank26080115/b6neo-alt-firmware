@@ -1,13 +1,6 @@
-/*
- * Board PWM outputs on top of the STM32 HAL.
- *
- * Own timer and channel mapping, enable and disable sequencing, duty range checks, and output polarity. Expose a
- * deterministic shutdown path and confirm safe pin and
- *
- * timer
- *
- * states during bring-up. Charge management owns control decisions and protection policy.
- */
+/* Board PWM outputs on top of the STM32 HAL. Own timer and channel mapping, enable and disable sequencing, duty range
+ * checks, and output polarity. Expose a deterministic shutdown path and confirm safe pin and timer states during
+ * bring-up. Charge management owns control decisions and protection policy. */
 
 #include "middle/pwm.h"
 

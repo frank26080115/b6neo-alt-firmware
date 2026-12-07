@@ -1,17 +1,8 @@
-/*
- * Charger and power-supply control.
- *
- * Own the operating state machines, closed-loop voltage and current control, cell balancing, and internal-resistance
- * measurements. Consume calibrated readings and
- *
- * validated settings, and request duty and enable changes through the hardware layer. Route stop conditions and faults
- * through the output shutdown path. Plan Smoke Stopper as a power-supply mode that shuts off immediately at the
- * current limit. Expose state,
- *
- * measurements, and faults for display
- *
- * and diagnostics.
- */
+/* Charger and power-supply control. Own the operating state machines, closed-loop voltage and current control, cell
+ * balancing, and internal-resistance measurements. Consume calibrated readings and validated settings, and request duty
+ * and enable changes through the hardware layer. Route stop conditions and faults through the output shutdown path.
+ * Plan Smoke Stopper as a power-supply mode that shuts off immediately at the current limit. Expose state,
+ * measurements, and faults for display and diagnostics. */
 
 #include "charge_mgnt.h"
 
@@ -413,15 +404,16 @@ extern void dispatch_charger_systick_services(void);
 extern void service_power_and_protection_100ms(void);
 extern void service_battery_task_control(void);
 
-static bool holding_voltage_stop_threshold_reached(charger_runtime_measurements_t*  runtime,
-                                                   const primary_settings_record_t* settings);
-static bool step_internal_resistance_test(charger_runtime_measurements_t* runtime);
-static bool service_discharge_and_stop_at_cutoff(charger_runtime_measurements_t*  runtime,
-                                                 const primary_settings_record_t* settings);
-static bool update_discharge_current_request(charger_runtime_measurements_t*  runtime,
-                                             const primary_settings_record_t* settings);
-static void start_battery_discharge_output(charger_runtime_measurements_t*  runtime,
-                                           const primary_settings_record_t* settings);
+static bool                 holding_voltage_stop_threshold_reached(charger_runtime_measurements_t*  runtime,
+                                                                   const primary_settings_record_t* settings);
+static bool                 step_internal_resistance_test(charger_runtime_measurements_t* runtime);
+static charger_fault_code_t validate_standalone_resistance_test(void);
+static bool                 service_discharge_and_stop_at_cutoff(charger_runtime_measurements_t*  runtime,
+                                                                 const primary_settings_record_t* settings);
+static bool                 update_discharge_current_request(charger_runtime_measurements_t*  runtime,
+                                                             const primary_settings_record_t* settings);
+static void                 start_battery_discharge_output(charger_runtime_measurements_t*  runtime,
+                                                           const primary_settings_record_t* settings);
 static void update_discharge_current_pwm(charger_runtime_measurements_t* runtime, int requested_ma, int measured_ma);
 static void update_charge_current_pwm(charger_runtime_measurements_t* runtime,
                                       uint8_t*                        pwm_mode,
@@ -500,6 +492,7 @@ static void                 start_nickel_charge_output(int reset_completed_cycle
 // -----------------------------------------------------------------------------
 
 /* 0x08017A98 - Run the charger services in SysTick context. Also feed LVGL ticks and monitor the fast ADC2 voltage
+ *
  * reading. */
 void service_charger_systick(void)
 
@@ -652,6 +645,7 @@ void dispatch_charger_systick_services(void)
 
     /* Calls execute serially in interrupt context. HAL-tick gates are checked on entry. Counter gates
      *
+     *
      * count actual calls. */
     service_pack_measurements_20ms();
     service_one_second_housekeeping();
@@ -688,7 +682,9 @@ void service_power_and_protection_100ms(void)
 }
 
 /* 0x0802C8C4 - After completion, restart PWM at a 200 mA request when voltage stays low. Start below target minus 20
+ *
  * mV per cell. Stop above target minus 10 mV per cell. With a balance connector, compare the average of the
+ *
  *
  * highest and lowest cell. */
 void service_lithium_holding_voltage(uint8_t* holding_substate)
@@ -1108,8 +1104,8 @@ static bool step_internal_resistance_test(charger_runtime_measurements_t* runtim
 }
 
 /* 0x0802706C - Run the standalone Battery Meter resistance test (runtime mode 5). Prepare the shared test from idle,
- * then step it in state 5. When it ends or the task reaches terminal state 0xFE, show End and clear the task run
- * state. */
+ * then step it in state 5. When it ends or the task reaches terminal state 0xFE, show End and clear the task run state.
+ * */
 void step_battery_meter_resistance_test(void)
 
 {
@@ -1274,7 +1270,7 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
 }
 
 /* 0x0802385C - Step the per-task power ceiling using the input-sense value at offset 0x0c and the global power budget.
- */
+ * */
 void adjust_task_power_limit(charger_runtime_measurements_t* runtime)
 {
     uint32_t power_budget_mw      = charger_power_budget_mw;
@@ -1563,8 +1559,8 @@ void calibrate_output_current_and_dispatch_feedback(void)
     if ((STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE) &&
         (runtime->output_mode == CHARGER_OUTPUT_DC_POWER))
     {
-        /* Co display field at runtime +0x3A. This DC Power path copies charge current directly. The other paths mix
-         * 20% of the selected current magnitude with 80% of the old value. */
+        /* Co display field at runtime +0x3A. This DC Power path copies charge current directly. The other paths mix 20%
+         * of the selected current magnitude with 80% of the old value. */
         runtime->displayed_output_current_ma = runtime->charge_current_ma;
     }
     else
@@ -2006,76 +2002,91 @@ static void start_battery_discharge_output(charger_runtime_measurements_t*  runt
     return;
 }
 
-/* 0x0800DA5C (FUN_0800da5c) - Validate the connected pack and request Battery Meter resistance mode 5. */
-void try_start_battery_meter_resistance_test(int show_fault_dialog)
-
+/* 0x0800DA5C - Validate and arm one standalone resistance measurement. */
+void try_start_battery_meter_resistance_test(lv_obj_t* parent, bool report_missing_pack)
 {
-    lv_obj_t* fault_dialog;
+    if (!charger_outputs_are_idle())
+    {
+        if (report_missing_pack)
+        {
+            battery_meter_fault_dialog =
+                build_output_validation_fault_dialog(parent, CHARGER_FAULT_RESISTANCE_TEST_OUTPUT_BUSY);
+        }
+        return;
+    }
 
     check_reversed_output_polarity_before_start();
-    if (800 < charger_runtime_state.output_voltage_mv)
+    const charger_fault_code_t fault = validate_standalone_resistance_test();
+    if (fault != CHARGER_FAULT_NONE)
     {
-        if (charger_runtime_state.output_voltage_mv <= 28000)
+        if (report_missing_pack || charger_runtime_state.output_voltage_mv > 800)
         {
-            if (charger_runtime_state.output_voltage_mv < 3500)
-            {
-                charger_input_state.fault_code = CHARGER_FAULT_CONNECTION_BREAK;
-            }
-            else
-            {
-                const int pack_voltage_error_mv =
-                    (int)charger_runtime_state.cell_voltage_sum_mv - charger_runtime_state.output_voltage_mv;
-                if (abs(pack_voltage_error_mv) <= 1000 || charger_runtime_state.detected_series_cells == 0)
-                {
-                    if (charger_input_state.input_voltage_mv <= 28000)
-                    {
-                        if ((unsigned)charger_input_state.input_voltage_mv <
-                            STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv)
-                        {
-                            charger_input_state.fault_code = CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE;
-                        }
-                        else if ((unsigned)charger_input_state.input_voltage_mv <
-                                 STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv - 2000U)
-                        {
-                            charger_control_state.fault_code = CHARGER_FAULT_DC_INPUT_TOO_LOW;
-                        }
-                        else
-                        {
-                            charger_input_state.fault_code = CHARGER_FAULT_NONE;
-                        }
-                    }
-                    else
-                    {
-                        charger_input_state.fault_code = CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE;
-                    }
-                }
-                else
-                {
-                    charger_input_state.fault_code = CHARGER_FAULT_CONNECTION_BREAK;
-                }
-            }
+            battery_meter_fault_dialog = build_output_validation_fault_dialog(parent, fault);
+            lv_mbox_stop_auto_close(battery_meter_fault_dialog);
         }
-        else
-        {
-            charger_input_state.fault_code = CHARGER_FAULT_BATTERY_TYPE;
-        }
-        if (charger_input_state.fault_code == CHARGER_FAULT_NONE)
-        {
-            stop_charger_output_and_clear_mode();
-            request_three_tone_sequence();
-            input_supply_baseline_mv                       = charger_input_state.input_voltage_mv;
-            STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_ACTIVE;
-            charger_runtime_state.output_mode              = CHARGER_OUTPUT_RESISTANCE_TEST;
-            battery_meter_test_status                      = BATTERY_METER_TEST_RUNNING;
-        }
-        else if (show_fault_dialog == 1)
-        {
-            fault_dialog               = build_output_validation_fault_dialog(battery_meter_screen_root);
-            battery_meter_fault_dialog = fault_dialog;
-            lv_mbox_stop_auto_close(fault_dialog);
-        }
+        return;
     }
-    return;
+
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    if (charger_outputs_are_idle() && !charger_fault_is_active())
+    {
+        stop_charger_output_and_clear_mode();
+        input_supply_baseline_mv                       = charger_input_state.input_voltage_mv;
+        charger_runtime_state.task_status              = CHARGER_TASK_STATUS_IDLE;
+        charger_runtime_state.output_mode              = CHARGER_OUTPUT_RESISTANCE_TEST;
+        battery_meter_test_status                      = BATTERY_METER_TEST_RUNNING;
+        STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_ACTIVE;
+        request_three_tone_sequence();
+    }
+    __set_PRIMASK(interrupt_mask);
+}
+
+static charger_fault_code_t validate_standalone_resistance_test(void)
+{
+    const charger_fault_code_t fatal_fault = charger_fatal_fault();
+    if (fatal_fault != CHARGER_FAULT_NONE)
+    {
+        return fatal_fault;
+    }
+    if (charger_input_state.fault_code != CHARGER_FAULT_NONE)
+    {
+        return charger_input_state.fault_code;
+    }
+    if (charger_control_state.fault_code != CHARGER_FAULT_NONE)
+    {
+        return charger_control_state.fault_code;
+    }
+    if (!adc_scan_is_ready())
+    {
+        return CHARGER_FAULT_ADC_ACQUISITION;
+    }
+
+    const uint16_t pack_mv = charger_runtime_state.output_voltage_mv;
+    if (pack_mv < 3500 || (charger_runtime_state.detected_series_cells != 0 &&
+                           abs((int)charger_runtime_state.cell_voltage_sum_mv - pack_mv) > 1000))
+    {
+        return CHARGER_FAULT_CONNECTION_BREAK;
+    }
+    if (pack_mv > 28000)
+    {
+        return CHARGER_FAULT_BATTERY_TYPE;
+    }
+
+    const uint16_t input_mv = charger_input_state.input_voltage_mv;
+    if (input_mv > B6NEO_DC_INPUT_MAXIMUM_MV)
+    {
+        return CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE;
+    }
+    if (!usb_pd_reports_input_ready() && input_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv)
+    {
+        return CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE;
+    }
+    if (charger_power_budget_mw == 0)
+    {
+        return CHARGER_FAULT_NO_AVAILABLE_POWER;
+    }
+    return CHARGER_FAULT_NONE;
 }
 
 static void service_balance_discharge_pwm(void)
@@ -2349,6 +2360,7 @@ static void update_discharge_current_pwm(charger_runtime_measurements_t* runtime
 }
 
 /* 0x0800E244 - Use measured current to adjust the PWM command and update TIM1 compares. Called via
+ *
  * dispatch_output_feedback after ADC current calibration. */
 static void
 update_charge_current_pwm(charger_runtime_measurements_t* runtime, uint8_t* pwm_mode, int requested_ma, int measured_ma)
@@ -2492,10 +2504,8 @@ static void check_session_capacity_and_time_limits(volatile charger_input_status
 }
 
 /* 0x0800FA4C - Process charge/discharge status transitions into complete (0xAA) or terminal (0xFE). Latch the status
- * and snapshot the final pack/cell voltages. Terminal state also requests output shutdown. The standalone Battery
- * Meter test handles its own completion in
- *
- * step_battery_meter_resistance_test. */
+ * and snapshot the final pack/cell voltages. Terminal state also requests output shutdown. The standalone Battery Meter
+ * test handles its own completion in step_battery_meter_resistance_test. */
 static void service_battery_task_completion(charger_output_mode_t output_mode)
 
 {
@@ -3017,9 +3027,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
 
 /* 0x08010544 - Check for reversed battery polarity before a task or meter test starts. Compare scaled ADC1 slot 13
  * (IN10, PC0) against slot 7 (output sense, IN7, PA7) plus 20000 raw units. With output below 2000 mV and both fault
- * bytes clear, latch charger fault 11 ("Reversed Polarity!"). The PC0 circuit is
- *
- * unverified. */
+ * bytes clear, latch charger fault 11 ("Reversed Polarity!"). The PC0 circuit is unverified. */
 static void check_reversed_output_polarity_before_start(void)
 
 {
@@ -3136,6 +3144,7 @@ static bool detect_low_current_voltage_rise(charger_runtime_measurements_t* runt
 }
 
 /* 0x08011E00 - Debounce three output faults in DC Power mode. Each trip clears PB5 and PWM compares and sets Outlet
+ *
  * Overload (0x0F). */
 void check_dc_power_output_protection(void)
 
@@ -3205,6 +3214,7 @@ void check_dc_power_output_protection(void)
             dc_power_feedback.voltage_collapse_samples = dc_power_feedback.voltage_collapse_samples - 1;
         }
         /* A current-dependent tolerance is paired with a power test. At 0x08011FAC the soft-float
+         *
          *
          * carry skips the fault path for Iout <= threshold. Compare mV mA on both sides, in microwatts. */
         if (STOCK_PRIMARY_SETTINGS.fields.saved_dc_current_target_ma < 2000)
@@ -3684,8 +3694,8 @@ static void apply_dc_power_feedback_to_pwm(charger_runtime_measurements_t* runti
 
     mode_0_command = 0;
     mode_1_command = 0;
-    /* target and measured share units (mA in CC, mV in CV). The incremental PID uses coefficients 30, 15, 10, scaled
-     * by 1024, and limits each update to +/-5 timer counts. */
+    /* target and measured share units (mA in CC, mV in CV). The incremental PID uses coefficients 30, 15, 10, scaled by
+     * 1024, and limits each update to +/-5 timer counts. */
     dc_power_pid.increment_limit   = 5;
     dc_power_pid.proportional_gain = 30;
     dc_power_pid.integral_gain     = 15;
@@ -3704,6 +3714,7 @@ static void apply_dc_power_feedback_to_pwm(charger_runtime_measurements_t* runti
         return;
     }
     /* With active DC Power in CC, adjust by one count. Below target decrements the command. Other cases use the
+     *
      * incremental PID. */
     if (((STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE) &&
          (charger_runtime_state.output_mode == CHARGER_OUTPUT_DC_POWER)) &&
@@ -3784,7 +3795,7 @@ static void apply_dc_power_feedback_to_pwm(charger_runtime_measurements_t* runti
 }
 
 /* 0x08013E9C - Count consecutive balance channels above 2499 mV and update the detected cell count and presence flag.
- */
+ * */
 static void detect_balance_connector_cells(charger_runtime_measurements_t* runtime, primary_settings_record_t* settings)
 
 {
@@ -3903,7 +3914,7 @@ static void refresh_pack_and_cell_voltage_estimates(charger_runtime_measurements
 }
 
 /* 0x0801416C - Refresh pack and cell voltage estimates every 20 HAL ticks. DC Power mode uses the raw output reading.
- */
+ * */
 static void service_pack_measurements_20ms(void)
 
 {
@@ -4009,6 +4020,7 @@ static uint16_t average_nickel_peak_voltage_samples(void)
 }
 
 /* 0x08018DDC - Reset battery feedback and seed charge PWM from measured voltage + 200 mV. The discharge path selects
+ *
  * the low-frequency PWM profile and starts at command 50. */
 static void initialize_battery_output_feedback(charger_runtime_measurements_t*  runtime,
                                                const primary_settings_record_t* settings)
@@ -4152,6 +4164,7 @@ void step_lithium_charge_state_machine(void)
 }
 
 /* 0x08019E04 - Ramp the CC request within the configured current and power limits. In CV, adjust that same current
+ *
  * request using pack and cell voltages. Return nonzero at charge completion. */
 static bool update_lithium_charge_current_request(charger_runtime_measurements_t*  runtime,
                                                   const primary_settings_record_t* settings)
@@ -5370,6 +5383,7 @@ void step_lead_acid_charge_state_machine(void)
 }
 
 /* 0x08020718 (FUN_08020718) - Adjust the current request using measured voltage, task limits and the power budget.
+ *
  * Return 1 on charge termination. */
 static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t*  runtime,
                                                 const primary_settings_record_t* settings)

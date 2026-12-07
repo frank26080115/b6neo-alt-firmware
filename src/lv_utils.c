@@ -79,10 +79,8 @@ void realign_charge_setting_row_labels(void)
     }
 }
 
-/* 0x0801BC94 - Align the safety timer, capacity, trickle charge and holding
- * voltage values to their End of Charge
- *
- * rows. */
+/* 0x0801BC94 - Align the safety timer, capacity, trickle charge and holding voltage values to their End of Charge rows.
+ * */
 void realign_end_of_charge_value_labels(void)
 {
     for (uint8_t row = TASK_PARAMETERS_ROW_SAFETY_TIMER; row < TASK_PARAMETERS_ROW_BACK; row++)

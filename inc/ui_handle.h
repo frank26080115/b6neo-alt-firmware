@@ -279,8 +279,7 @@ typedef struct
 
 typedef struct
 {
-    lv_style_t styles[LV_MBOX_STYLE_BTN_PR + 1];
-    lv_obj_t*  message_box;
+    lv_obj_t* message_box;
 } confirmation_mbox_t;
 
 typedef struct

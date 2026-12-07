@@ -1,5 +1,6 @@
 /*
- * Handle user interactions with settings and task menus. Apply edits through the owning modules and use screens.c to
+ * Handle user interactions with settings and task menus. Apply edits through the owning modules and use screens.c
+ * to
  * build and refresh the UI.
  */
 
@@ -79,7 +80,8 @@ static uint8_t dashboard_rebuild_requested = 0;
 
 settings_prompt_t factory_settings_prompt = {0};
 
-static uint16_t factory_confirmation_choice = 0;
+static uint16_t            factory_confirmation_choice = 0;
+static confirmation_mbox_t resistance_test_confirmation;
 
 /* Stock 0x0805818E. Nickel values are negative delta-peak magnitudes in mV. */
 static const uint16_t charge_condition_presets_mv[BATTERY_CHEMISTRY_COUNT][46] = {
@@ -164,6 +166,8 @@ static void    close_preference_roller(lv_obj_t* roller);
 static void    close_dc_power_editor(lv_obj_t* editor);
 static void    confirm_dc_input_profile(void);
 static void    close_dc_input_editor(lv_obj_t* roller);
+static void    handle_resistance_test_confirmation_input(b6neo_keypad_action_t action);
+static void    resistance_test_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event);
 
 /* Stock v2.17 routines retained for porting review. */
 
@@ -773,6 +777,7 @@ bool stop_charging_from_console(void)
 }
 
 /* Handle the Cell Monitor keys. For normal lithium navigation, + advances the page, and - returns to the dashboard.
+ *
  * The last + also returns to the dashboard. */
 uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
 
@@ -790,6 +795,19 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
         }
         if (input_transition_state != INPUT_TRANSITION_BALANCE_MONITOR_ACTIVE)
         {
+            if (resistance_test_confirmation.message_box != NULL)
+            {
+                handle_resistance_test_confirmation_input(key_action);
+                return 1;
+            }
+            if (battery_meter_fault_dialog != NULL)
+            {
+                if (key_action == B6NEO_KEY_PC15_TAP || key_action == B6NEO_KEY_PC14_TAP)
+                {
+                    lv_event_send(battery_meter_fault_dialog, LV_EVENT_PRESSED, NULL);
+                }
+                return 1;
+            }
             if (is_stop_confirmation_open() && (key_action == B6NEO_KEY_PA10_TAP || key_action == B6NEO_KEY_PC15_HOLD ||
                                                 key_action == B6NEO_KEY_PC15_PA10_HOLD))
             {
@@ -851,6 +869,21 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
                 silence_completion_buzzer_sequence();
                 break;
             case B6NEO_KEY_PC15_HOLD:
+                if (cell_monitor_is_showing_resistance())
+                {
+                    if (!charger_outputs_are_idle())
+                    {
+                        battery_meter_fault_dialog =
+                            build_output_validation_fault_dialog(cell_monitor_screen_root,
+                                                                 CHARGER_FAULT_RESISTANCE_TEST_OUTPUT_BUSY);
+                        return 1;
+                    }
+                    build_yes_no_confirmation_mbox(cell_monitor_screen_root,
+                                                   &resistance_test_confirmation,
+                                                   "Start internal\nresistance test?",
+                                                   resistance_test_confirmation_event_cb);
+                    return 1;
+                }
                 break;
             case B6NEO_KEY_PC15_PA10_HOLD:
                 if ((runtime->balance_connected == 0) || (runtime->detected_series_cells != B6NEO_MAX_BALANCE_CELLS))
@@ -895,9 +928,8 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
 }
 
 /* 0x0800D1B4 - Dispatch physical keys on Charge Setting (screen 3). Forward navigation to the active list or roller.
- * Wrap at the first and Back rows, commit the active selection on Enter, and dismiss cutoff
- *
- * warnings. Hold actions can move a current picker by 500 mA. */
+ * Wrap at the first and Back rows, commit the active selection on Enter, and dismiss cutoff warnings. Hold actions can
+ * move a current picker by 500 mA. */
 void handle_charge_setting_keypad(void)
 {
     charge_setting_widgets_t* const focus        = &charge_setting_widgets;
@@ -1719,9 +1751,12 @@ void return_to_dashboard_for_dc_power(void)
 
 void show_dc_power_fault_dialog(void)
 {
-    dc_power_widgets_t* menu       = &dc_power_widgets;
-    lv_obj_t*           dialog     = build_output_validation_fault_dialog(dc_power_screen_root);
-    menu->output_validation_dialog = dialog;
+    dc_power_widgets_t*        menu   = &dc_power_widgets;
+    const charger_fault_code_t fault  = charger_input_state.fault_code != CHARGER_FAULT_NONE
+                                            ? charger_input_state.fault_code
+                                            : charger_control_state.fault_code;
+    lv_obj_t*                  dialog = build_output_validation_fault_dialog(dc_power_screen_root, fault);
+    menu->output_validation_dialog    = dialog;
     lv_mbox_stop_auto_close(dialog);
     menu->key_target  = dialog;
     menu->roller_open = 1;
@@ -2176,6 +2211,7 @@ void charge_current_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 }
 
 /* Use the same preset tables for editing and charging. The spinbox shows centivolts for voltage presets and signed
+ *
  * millivolts for nickel delta peak. */
 battery_condition_editor_t get_battery_condition_editor(void)
 {
@@ -2449,6 +2485,37 @@ void handle_system_info_input(void)
         active_screen_id = B6NEO_SCREEN_SYSTEM_SETTING;
     }
     return;
+}
+
+static void handle_resistance_test_confirmation_input(b6neo_keypad_action_t action)
+{
+    lv_obj_t* message_box = resistance_test_confirmation.message_box;
+    if (action == B6NEO_KEY_PA10_TAP || action == B6NEO_KEY_PC14_TAP)
+    {
+        char key = action == B6NEO_KEY_PA10_TAP ? LV_KEY_LEFT : LV_KEY_RIGHT;
+        lv_signal_send(lv_mbox_get_btnm(message_box), LV_SIGNAL_CONTROL, &key);
+    }
+    else if (action == B6NEO_KEY_PC15_TAP)
+    {
+        lv_event_send(message_box, LV_EVENT_PRESSED, NULL);
+    }
+}
+
+static void resistance_test_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event)
+{
+    if (event == LV_EVENT_DELETE)
+    {
+        resistance_test_confirmation.message_box = NULL;
+    }
+    else if (event == LV_EVENT_PRESSED)
+    {
+        const bool confirmed = lv_mbox_get_active_btn(message_box) == 0;
+        lv_obj_del(message_box);
+        if (confirmed && active_screen_id == B6NEO_SCREEN_CELL_MONITOR && cell_monitor_is_showing_resistance())
+        {
+            try_start_battery_meter_resistance_test(cell_monitor_screen_root, true);
+        }
+    }
 }
 
 void output_validation_fault_event_cb(lv_obj_t* message_box, lv_event_t event)

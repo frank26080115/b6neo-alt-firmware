@@ -1,11 +1,6 @@
-/*
- * Persistent user settings.
- *
- * Own settings defaults, record decoding and validation, version handling, and save timing. Coordinate recovery from
- * interrupted writes through middle/flash_nvm.c. Preserve the primary and
- *
- * secondary records together when working with their shared erase page. See docs/flash-memory-map.md.
- */
+/* Persistent user settings. Own settings defaults, record decoding and validation, version handling, and save timing.
+ * Coordinate recovery from interrupted writes through middle/flash_nvm.c. Preserve the primary and secondary records
+ * together when working with their shared erase page. See docs/flash-memory-map.md. */
 
 #include "nvm_config.h"
 

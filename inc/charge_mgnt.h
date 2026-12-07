@@ -58,6 +58,7 @@ typedef enum
     CHARGER_FAULT_SMOKE_STOPPER_BACKFEED_VOLTAGE = 34,
     CHARGER_FAULT_TEMPERATURE_SENSOR             = 35,
     CHARGER_FAULT_ADC2_TIMEOUT                   = 36,
+    CHARGER_FAULT_RESISTANCE_TEST_OUTPUT_BUSY    = 37,
 } charger_fault_code_t;
 
 /* Shared numeric latch for LCD power handling and automatic monitor entry. */
@@ -254,10 +255,11 @@ void                 adjust_task_power_limit(charger_runtime_measurements_t* run
 bool                 try_start_battery_task(volatile uint8_t*               fault_code,
                                             charger_runtime_measurements_t* runtime,
                                             primary_settings_record_t*      settings);
-void                 try_start_battery_meter_resistance_test(int show_fault_dialog);
-void                 reset_battery_task_cycle_history(void);
-void                 clamp_dc_power_settings_to_input_budget(void);
-bool                 request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode);
+struct _lv_obj_t;
+void try_start_battery_meter_resistance_test(struct _lv_obj_t* parent, bool report_missing_pack);
+void reset_battery_task_cycle_history(void);
+void clamp_dc_power_settings_to_input_budget(void);
+bool request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode);
 
 void estimate_lithium_charge_percentage(charger_runtime_measurements_t*  runtime,
                                         const primary_settings_record_t* settings);

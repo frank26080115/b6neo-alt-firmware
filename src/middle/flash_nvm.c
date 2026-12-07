@@ -1,14 +1,6 @@
-/*
- * Internal flash access on top of the STM32 HAL.
- *
- * Own bounds and alignment checks, erase-page handling, halfword programming, and operation status. Coordinate
- * partial-page updates with the caller because settings and calibration records may share erase pages. The settings,
- * calibration, and upgrade modules define
- *
- * record
- *
- * formats.
- */
+/* Internal flash access on top of the STM32 HAL. Own bounds and alignment checks, erase-page handling, halfword
+ * programming, and operation status. Coordinate partial-page updates with the caller because settings and calibration
+ * records may share erase pages. The settings, calibration, and upgrade modules define record formats. */
 
 #include "middle/flash_nvm.h"
 

@@ -412,11 +412,8 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef* timer_handle)
 }
 
 /* Reconfigure the TIM1 handle already initialized by board_init_tim1. The stock app uses PWM mode 2 on buck CH2 and
- *
- * boost CH1, in that order, with a dead-time setting of 5. Startup clears the compares
- *
- * before
- * start_output_pwm_channels enables the outputs. */
+ * boost CH1, in that order, with a dead-time setting of 5. Startup clears the compares before start_output_pwm_channels
+ * enables the outputs. */
 static void board_configure_power_stage_pwm(void)
 {
     TIM_OC_InitTypeDef pwm_channel = {

@@ -87,14 +87,11 @@
 #define B6NEO_USB_PD_I2C_CLOCK_HZ     100000u
 #define B6NEO_USB_PD_I2C_ADDRESS_7BIT 0x21u
 
-/*
- * Output stage. board_init_tim1 and HAL_TIM_MspPostInit configure both normal and complementary outputs.
+/* Output stage. board_init_tim1 and HAL_TIM_MspPostInit configure both normal and complementary outputs.
  * board_configure_power_stage_pwm (FUN_08023304) reconfigures the same TIM1 handle during application startup. The
- * stock Debug screen's Bo and Bu compare values are TIM1 CCR1 and CCR2. Rel_en drives PB5 high to enable the
- *
- * output. See start_output_pwm_channels, disable_pb5_and_clear_output_pwm (gpiob_brr_addr_0803f82c), and
- * stop_charger_output_and_clear_mode (gpiob_brr_addr_08025a04).
- */
+ * stock Debug screen's Bo and Bu compare values are TIM1 CCR1 and CCR2. Rel_en drives PB5 high to enable the output.
+ * See start_output_pwm_channels, disable_pb5_and_clear_output_pwm (gpiob_brr_addr_0803f82c), and
+ * stop_charger_output_and_clear_mode (gpiob_brr_addr_08025a04). */
 #define B6NEO_POWER_STAGE_PWM_TIMER     TIM1
 #define B6NEO_BOOST_PWM_CHANNEL         TIM_CHANNEL_1
 #define B6NEO_BOOST_PWM_PORT            GPIOA

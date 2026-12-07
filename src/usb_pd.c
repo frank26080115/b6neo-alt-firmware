@@ -1,14 +1,6 @@
-/*
- * USB-C Power Delivery input policy.
- *
- * Own the external PD controller's register protocol, capability
- *
- * negotiation, and input status and fault reporting.
- * Use middle/i2c.c for bus transactions. Publish the available
- *
- * input budget for charge management and review behavior
- * when the source disconnects or renegotiates.
- */
+/* USB-C Power Delivery input policy. Own the external PD controller's register protocol, capability negotiation, and
+ * input status and fault reporting. Use middle/i2c.c for bus transactions. Publish the available input budget for
+ * charge management and review behavior when the source disconnects or renegotiates. */
 
 #include "usb_pd.h"
 
@@ -58,21 +50,12 @@ static uint8_t           dc_input_out_of_range_count;                           
 static volatile usb_pd_simulation_t usb_pd_simulation;
 #endif
 
-/*
- * Stock v2.17 decompilation for porting review. The teardown suggests a Southchip SC2021A. The register behavior
- *
- * below comes from the stock image. See docs/reverse-engineering-notes.md.
- *
- * Read 33 bytes from register 0x00 at
- * I2C address 0x21 (HAL address 0x42). Both writes and the read use 8-bit register
- * addresses and a 1000 ms timeout.
- * After the 12-byte setup write succeeds, update cached raw_status[0x20] in place and
- * write that byte to register
- * 0x20. Keep the three bit updates in order and retain the other bits from the cache.
- *
- * The foreground polls the
- * controller. The 100 ms protection service uses its status and measured input voltage.
- */
+/* Stock v2.17 decompilation for porting review. The teardown suggests a Southchip SC2021A. The register behavior below
+ * comes from the stock image. See docs/reverse-engineering-notes.md. Read 33 bytes from register 0x00 at I2C address
+ * 0x21 (HAL address 0x42). Both writes and the read use 8-bit register addresses and a 1000 ms timeout. After the
+ * 12-byte setup write succeeds, update cached raw_status[0x20] in place and write that byte to register 0x20. Keep the
+ * three bit updates in order and retain the other bits from the cache. The foreground polls the controller. The 100 ms
+ * protection service uses its status and measured input voltage. */
 
 /* Exact setup payload at stock address 0x08040904. */
 static const uint8_t usb_pd_setup_bytes[12] = {0x7F, 0x3C, 0x3C, 0x3C, 0x3C, 0x3C, 0xC8, 0x32, 0x64, 0xC8, 0x32, 0x64};
@@ -253,8 +236,7 @@ static void poll_usb_pd_input_status(void)
 }
 
 /* 0x08018CA4 - Update the input path and debounce the DC input limits. The stock holdoff only advances while the main
-
- * * supply is above 8 V. */
+ * supply is above 8 V. */
 void refresh_input_source_and_voltage_status(volatile charger_input_status_t* input,
                                              secondary_settings_record_t*     settings)
 {
@@ -398,8 +380,7 @@ void usb_pd_set_simulation(usb_pd_simulation_t mode)
     }
 
     /* Use the normal source and budget logic with a synthetic controller report. Input voltage still comes from the
-
-     * * ADC. Leaving simulation requires a new hardware report. */
+     * ADC. Leaving simulation requires a new hardware report. */
     const uint8_t  ready          = simulated_contracts[mode].current_ma != 0 ? USB_PD_INPUT_STATUS_BIT : 0;
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();

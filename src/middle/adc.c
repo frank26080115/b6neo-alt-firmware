@@ -1,11 +1,6 @@
-/*
- * Board ADC acquisition on top of the STM32 HAL.
- *
- * Own board channel selection, sampling or DMA coordination, and delivery of coherent raw readings with status. Use
- * b6neo_hardware.h for channel mappings. Keep calibrated
- *
- * engineering units and charger policy in their application modules.
- */
+/* Board ADC acquisition on top of the STM32 HAL. Own board channel selection, sampling or DMA coordination, and
+ * delivery of coherent raw readings with status. Use b6neo_hardware.h for channel mappings. Keep calibrated engineering
+ * units and charger policy in their application modules. */
 
 #include "middle/adc.h"
 

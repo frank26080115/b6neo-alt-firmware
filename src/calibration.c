@@ -1,15 +1,7 @@
-/*
- * Calibration data and workflows.
- *
- * Load and validate the factory and active records, collect reference measurements, and publish calibration status for
- * the display. The ADC processing code applies the
- *
- * resulting coefficients. The flash layer handles erase and programming. The factory and active
- *
- * records share an erase page. See docs/flash-memory-map.md for their stock layout and the fallback
- *
- * behavior.
- */
+/* Calibration data and workflows. Load and validate the factory and active records, collect reference measurements, and
+ * publish calibration status for the display. The ADC processing code applies the resulting coefficients. The flash
+ * layer handles erase and programming. The factory and active records share an erase page. See docs/flash-memory-map.md
+ * for their stock layout and the fallback behavior. */
 
 #include "calibration.h"
 
