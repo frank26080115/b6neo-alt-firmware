@@ -3485,9 +3485,9 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
     lv_obj_set_size(lipo_notice_label, 150, 0);
     lv_label_set_align(lipo_notice_label, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(lipo_notice_label, &startup_warning_hint_style);
-    lv_label_set_text(lipo_notice_label,
-                      "LiPo batteries pose a severe risk of fire explosion, if not properly handled. Before use, read "
-                      "and follow instructions, and precautions.");
+    lv_label_set_text(
+        lipo_notice_label,
+        "Batteries pose a risk of fire & explosion if not properly handled. Follow instructions and precautions.");
     lv_obj_align(lipo_notice_label, notice_divider, LV_ALIGN_OUT_BOTTOM_MID, 0, 0);
     usb_cli_report_memory("dialog/startup-warning");
     return overlay;

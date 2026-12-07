@@ -337,13 +337,13 @@ static void refresh_telemetry(uint32_t now_ms)
     game.shown_centivolts        = centivolts;
     game.shown_centiamps         = centiamps;
     game.shown_target_centivolts = target_centivolts;
-    const int length = lv_snprintf(game.telemetry_text,
-                                   sizeof(game.telemetry_text),
-                                   "%u.%02uA  %u.%02uV",
-                                   centiamps / 100u,
-                                   centiamps % 100u,
-                                   centivolts / 100u,
-                                   centivolts % 100u);
+    const int length             = lv_snprintf(game.telemetry_text,
+                                               sizeof(game.telemetry_text),
+                                               "%u.%02uA  %u.%02uV",
+                                               centiamps / 100u,
+                                               centiamps % 100u,
+                                               centivolts / 100u,
+                                               centivolts % 100u);
     if (target_centivolts != 0 && length >= 0 && (size_t)length < sizeof(game.telemetry_text))
     {
         /* The small font has no right-arrow glyph. */
@@ -378,8 +378,8 @@ static bool is_game_charge_complete(void)
 
 static uint16_t charge_target_centivolts(void)
 {
-    const charger_output_mode_t output_mode = charger_runtime_state.output_mode;
-    const primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
+    const charger_output_mode_t            output_mode = charger_runtime_state.output_mode;
+    const primary_settings_record_t* const settings    = &STOCK_PRIMARY_SETTINGS;
     /* Nickel charging ends on voltage drop and has no fixed destination voltage. */
     if (settings->fields.task.active_mode != BATTERY_TASK_ACTIVE || is_nickel_chemistry_selected() ||
         (output_mode != CHARGER_OUTPUT_CHARGE && output_mode != CHARGER_OUTPUT_CHARGE_VARIANT_4))

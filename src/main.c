@@ -1,7 +1,8 @@
 /*
  * Firmware entry point and top-level application loop.
  *
- * Bring up the board, then run charger, display and USB console services.
+ * Bring up the board, then run charger, display and USB
+ * console services.
  */
 
 #include "main.h"
@@ -13,7 +14,6 @@
 #include "game.h"
 #include "init.h"
 #include "lvgl.h"
-#include "middle/i2c.h"
 #include "middle/lcd.h"
 #include "middle/lv_extras.h"
 #include "misc_io.h"
@@ -35,12 +35,6 @@ uint16_t                   active_session_systick_count; /* Stock 0x2000008A. */
 uint16_t                   input_supply_baseline_mv;     /* Stock 0x20000030. */
 static uint16_t            housekeeping_systick_count;   /* Stock 0x20000096. */
 static uint8_t             input_drift_second_count;     /* Stock 0x200000A0. */
-static uint32_t            last_usb_pd_poll_tick_ms;     /* Stock 0x20000188. */
-
-enum
-{
-    USB_PD_POLL_INTERVAL_MS = 300
-};
 
 static void firmware_main_loop(void);
 
@@ -78,25 +72,7 @@ static void firmware_main_loop(void)
 {
     for (;;)
     {
-        const int32_t poll_elapsed_ms = elapsed_hal_ticks(last_usb_pd_poll_tick_ms);
-        if (poll_elapsed_ms >= USB_PD_POLL_INTERVAL_MS)
-        {
-            bool poll_ready = usb_pd_setup_result == HAL_OK;
-#if B6NEO_DEBUG
-            poll_ready = poll_ready || usb_pd_simulation_is_active();
-#endif
-            if (poll_ready)
-            {
-                usb_pd_poll_result = (uint8_t)poll_usb_pd_input_status();
-            }
-            else
-            {
-                HAL_I2C_DeInit(&usb_pd_i2c_handle);
-                reinitialize_usb_pd_i2c();
-                usb_pd_setup_result = (uint8_t)configure_usb_pd_input_controller();
-            }
-            last_usb_pd_poll_tick_ms = HAL_GetTick();
-        }
+        service_usb_pd_input();
 
         service_pending_calibration_save();
         service_pending_settings();
@@ -243,7 +219,8 @@ void show_main_screen_fault_overlay_if_pending(lv_obj_t* parent)
 }
 
 /* 0x08027670 - Every 1001 SysTicks, update temperature and fan control, set the second flag and increment the seconds
- * field. */
+
+ * * field. */
 void service_one_second_housekeeping(void)
 
 {
@@ -252,6 +229,7 @@ void service_one_second_housekeeping(void)
     {
         update_temperature_and_fan_control();
         /* State machines consume this shared flag at 0x20000088. It is a single pending flag, so events can coalesce.
+
          */
         charger_second_pending = 1;
         charger_runtime_state.housekeeping_seconds += 1;
@@ -261,6 +239,7 @@ void service_one_second_housekeeping(void)
 }
 
 /* 0x08022FCC - Every 1000 active SysTicks, update power and session totals. Check input voltage drift every 20 such
+ *
  * updates. */
 void service_active_task_one_second_checks(void)
 
@@ -274,7 +253,8 @@ void service_active_task_one_second_checks(void)
             accumulate_session_time_and_capacity(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS);
             input_drift_second_count += 1;
             /* Check input drift every 20 active one-second passes. The comparisons below use the stored input voltage
-             * baseline. */
+
+             * * baseline. */
             if (input_drift_second_count >= 20)
             {
                 const uint16_t input_voltage_mv = charger_input_state.input_voltage_mv;
