@@ -8,6 +8,8 @@ Alternative firmware for the original SkyRC B6neo.
 - Smoke Stopper Mode, with an instant cutoff and soft-start for in-rush
 - A way to manually perform a battery internal resistance test
 - Way better number selection that actually makes sense
+- Fixed USB-PD unreliability
+- Fixed discharge current regulation not working
 - USB command line interface
 - Data logging over USB
 - Mini game

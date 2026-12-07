@@ -339,8 +339,10 @@ static uint16_t                 nickel_pre_cycle_output_voltage_mv; /* Stock 0x2
 static charger_fault_snapshot_t fault_snapshot;                     /* Stock 0x20000068/6A/6C. */
 static uint8_t                  overtemperature_sample_count;       /* Stock 0x20000182. */
 static volatile bool            temperature_sensor_fault_latched;
-static output_feedback_phase_t  charge_feedback_phase;               /* Stock 0x20000021. */
-static volatile uint32_t        charger_power_budget_mw;             /* Stock 0x20000028. */
+static output_feedback_phase_t  charge_feedback_phase;   /* Stock 0x20000021. */
+static volatile uint32_t        charger_power_budget_mw; /* Stock 0x20000028. */
+static volatile uint16_t        active_pd_contract_current_ma;
+static volatile uint16_t        active_pd_contract_voltage_mv;
 static uint32_t                 power_limited_discharge_current_ma;  /* Stock 0x200000BC. */
 static uint32_t                 balance_discharge_duty_boost;        /* Stock 0x200000C4. */
 static int32_t                  balance_discharge_threshold_trim;    /* Stock 0x200000B8. */
@@ -466,6 +468,7 @@ static void                 update_balance_discharge_duty(const volatile charger
                                                           charger_runtime_measurements_t*          runtime,
                                                           const primary_settings_record_t*         settings);
 static void                 update_charger_power_budget(void);
+static bool                 can_continue_on_pd_fallback(uint16_t input_mv);
 static bool                 task_uses_input_power(const charger_runtime_measurements_t* runtime);
 static uint32_t             active_task_power_budget_mw(const charger_runtime_measurements_t* runtime);
 static uint32_t available_output_power_mw(uint32_t budget_mw, const charger_runtime_measurements_t* runtime);
@@ -1136,6 +1139,7 @@ static void update_power_and_protection_state(void)
 
     refresh_input_source_and_voltage_status(input, settings);
     if (was_on_usb_pd && settings->fields.input_source_status != INPUT_SOURCE_USB_PD &&
+        !can_continue_on_pd_fallback(input->input_voltage_mv) &&
         STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE && task_uses_input_power(runtime) &&
         !is_smoke_stopper_mode() && !charger_fault_is_active())
     {
@@ -1168,6 +1172,8 @@ uint8_t stop_charger_output_and_clear_mode(void)
     const uint8_t previous_output_mode = charger_runtime_state.output_mode;
 
     STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
+    active_pd_contract_current_ma                  = 0;
+    active_pd_contract_voltage_mv                  = 0;
     disable_pb5_and_clear_output_pwm();
     if (previous_output_mode == CHARGER_OUTPUT_DC_POWER && dc_power_session_mode == DC_POWER_SMOKE_STOPPER)
     {
@@ -1265,6 +1271,16 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         return false;
     }
     request_three_tone_sequence();
+    if (!is_dc_power_mode() && usb_pd_reports_input_ready())
+    {
+        active_pd_contract_voltage_mv = usb_pd_input_status.contract_voltage_mv;
+        active_pd_contract_current_ma = usb_pd_input_status.contract_current_ma;
+    }
+    else
+    {
+        active_pd_contract_voltage_mv = 0;
+        active_pd_contract_current_ma = 0;
+    }
     task->active_mode = BATTERY_TASK_ACTIVE;
     return true;
 }
@@ -1360,7 +1376,8 @@ void process_adc1_scan_and_update_measurements(void)
             {
                 --input_overvoltage_scan_count;
             }
-            if (STOCK_SECONDARY_SETTINGS.fields.input_source_status == INPUT_SOURCE_DC_OR_UNDETECTED)
+            if (STOCK_SECONDARY_SETTINGS.fields.input_source_status == INPUT_SOURCE_DC_OR_UNDETECTED &&
+                !can_continue_on_pd_fallback(input_voltage_mv))
             {
                 board_write_output_pin(B6NEO_INPUT_PATH_CONTROL_PORT, B6NEO_INPUT_PATH_CONTROL_PIN, GPIO_PIN_RESET);
             }
@@ -1731,12 +1748,38 @@ static void dispatch_output_feedback(void)
 /* 0x0801E058 - Reserve 2 W for the charger, then scale and cap the output budget. */
 static void update_charger_power_budget(void)
 {
-    if (usb_pd_reports_input_ready())
+    const bool pd_ready           = usb_pd_reports_input_ready();
+    const bool battery_uses_input = STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE &&
+                                    !is_dc_power_mode() && task_uses_input_power(&charger_runtime_state);
+    if (!battery_uses_input)
     {
-        const uint32_t contract_microwatts =
-            (uint32_t)usb_pd_input_status.contract_voltage_mv * usb_pd_input_status.contract_current_ma;
-        usb_pd_contract_power_mw           = (int32_t)(contract_microwatts / 1000u);
-        const int32_t  net_input_mw        = usb_pd_contract_power_mw - INPUT_POWER_RESERVE_MW;
+        active_pd_contract_current_ma = 0;
+        active_pd_contract_voltage_mv = 0;
+    }
+    else if (pd_ready)
+    {
+        active_pd_contract_voltage_mv = usb_pd_input_status.contract_voltage_mv;
+        active_pd_contract_current_ma = usb_pd_input_status.contract_current_ma;
+    }
+
+    const uint16_t input_mv = charger_input_state.input_voltage_mv;
+    if (pd_ready || can_continue_on_pd_fallback(input_mv))
+    {
+        uint16_t budget_voltage_mv = usb_pd_input_status.contract_voltage_mv;
+        uint16_t budget_current_ma = usb_pd_input_status.contract_current_ma;
+        if (!pd_ready)
+        {
+            /* Keep the existing battery task on its last verified current limit, scaled down if input voltage drops. */
+            budget_voltage_mv = active_pd_contract_voltage_mv;
+            budget_current_ma = active_pd_contract_current_ma;
+            if (input_mv < budget_voltage_mv)
+            {
+                budget_voltage_mv = input_mv;
+            }
+        }
+        const int32_t input_power_mw       = (int32_t)((uint32_t)budget_voltage_mv * budget_current_ma / 1000u);
+        usb_pd_contract_power_mw           = pd_ready ? input_power_mw : 0;
+        const int32_t  net_input_mw        = input_power_mw - INPUT_POWER_RESERVE_MW;
         const uint32_t candidate_budget_mw = net_input_mw > 0 ? (uint32_t)((float)net_input_mw * 0.8f) : 0;
         charger_power_budget_mw =
             candidate_budget_mw > USB_PD_POWER_BUDGET_CEILING_MW ? USB_PD_POWER_BUDGET_CEILING_MW : candidate_budget_mw;
@@ -1744,7 +1787,6 @@ static void update_charger_power_budget(void)
     }
 
     usb_pd_contract_power_mw = 0;
-    const uint16_t input_mv  = charger_input_state.input_voltage_mv;
     if (!usb_pd_reports_dc_input() || input_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV ||
         input_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv || input_mv > B6NEO_DC_INPUT_MAXIMUM_MV)
     {
@@ -1757,6 +1799,14 @@ static void update_charger_power_budget(void)
     const uint32_t limited_budget_mw   = candidate_budget_mw > dc_limit_mw ? dc_limit_mw : candidate_budget_mw;
     charger_power_budget_mw =
         limited_budget_mw > DC_POWER_BUDGET_CEILING_MW ? DC_POWER_BUDGET_CEILING_MW : limited_budget_mw;
+}
+
+static bool can_continue_on_pd_fallback(uint16_t input_mv)
+{
+    return active_pd_contract_current_ma != 0 &&
+           STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE && !is_dc_power_mode() &&
+           task_uses_input_power(&charger_runtime_state) && input_mv >= B6NEO_INPUT_PRESENT_THRESHOLD_MV &&
+           input_mv >= STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv && input_mv <= B6NEO_DC_INPUT_MAXIMUM_MV;
 }
 
 static uint32_t active_task_power_budget_mw(const charger_runtime_measurements_t* runtime)
