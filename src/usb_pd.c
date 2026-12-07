@@ -9,6 +9,7 @@
 #include "b6neo_hardware.h"
 #include "middle/board_outputs.h"
 #include "middle/i2c.h"
+#include "src/lv_misc/lv_printf.h"
 #include "stm32f1xx_hal.h"
 
 enum
@@ -28,6 +29,27 @@ enum
     DC_INPUT_OUT_OF_RANGE_LIMIT   = 10,
     DC_INPUT_OUT_OF_RANGE_RELOAD  = 5,
 };
+
+enum
+{
+    PD_DIAGNOSTIC_DEPTH = 8
+};
+typedef struct
+{
+    const char* event;
+    const char* detail;
+    uint32_t    ms;
+    uint32_t    value;
+} pd_diagnostic_t;
+
+static pd_diagnostic_t diagnostics[PD_DIAGNOSTIC_DEPTH];
+static unsigned        diagnostic_head;
+static unsigned        diagnostic_count;
+static uint32_t        diagnostic_dropped;
+static bool            pd_stale_reported;
+
+static void report_pd_event(const char* event, const char* detail, uint32_t value);
+static void report_pd_i2c_error(const char* operation, HAL_StatusTypeDef result);
 
 /* Zero-initialized stock SRAM at 0x20003F5A. */
 usb_pd_input_status_t usb_pd_input_status;
@@ -100,6 +122,13 @@ void service_usb_pd_input(void)
         return;
     }
 
+    if (pd_status_received && !pd_status_is_fresh() && !pd_stale_reported)
+    {
+        pd_stale_reported = true;
+        report_pd_event("status_stale", "age_ms", HAL_GetTick() - last_pd_status_ms);
+    }
+    const bool checking_last_attempt = pd_attempts_remaining == 1;
+
     if (pd_setup_pending && charger_outputs_are_idle())
     {
         if (pd_setup_result != HAL_OK || !pd_status_received)
@@ -130,6 +159,22 @@ void service_usb_pd_input(void)
     }
     else if (pd_had_contract)
     {
+        if (!pd_status_is_fresh())
+        {
+            report_pd_event("contract_unverified", "no_fresh_status", 0);
+        }
+        else if (pd_status_reports_dc())
+        {
+            report_pd_event("contract_lost", "controller_ready_bits_cleared", 0);
+        }
+        else if (charger_input_state.input_voltage_mv < B6NEO_INPUT_ABSENT_THRESHOLD_MV)
+        {
+            report_pd_event("contract_unusable", "input_mv", charger_input_state.input_voltage_mv);
+        }
+        else
+        {
+            report_pd_event("contract_unverified", "incomplete_status", 0);
+        }
         /* The loss report starts recovery. It does not count as one of the three retries. */
         pd_had_contract  = false;
         pd_setup_pending = true;
@@ -145,6 +190,10 @@ void service_usb_pd_input(void)
             pd_status_reports_dc() &&
             charger_input_state.input_voltage_mv >= STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv &&
             charger_input_state.input_voltage_mv <= B6NEO_DC_INPUT_MAXIMUM_MV;
+        if (checking_last_attempt && !healthy_dc)
+        {
+            report_pd_event("negotiation_failed", "attempts", USB_PD_CONTRACT_ATTEMPTS);
+        }
         pd_setup_pending = pd_attempts_remaining != 0 && !healthy_dc;
     }
 }
@@ -174,6 +223,10 @@ static HAL_StatusTypeDef configure_usb_pd_input_controller(void)
                                        (uint8_t*)write_data,
                                        1,
                                        USB_PD_I2C_TIMEOUT_MS);
+    }
+    if (i2c_result != HAL_OK)
+    {
+        report_pd_i2c_error(write_data == usb_pd_setup_bytes ? "write_setup" : "write_control", i2c_result);
     }
     return i2c_result;
 }
@@ -233,6 +286,23 @@ static void poll_usb_pd_input_status(void)
     }
     pd_status_received = i2c_result == HAL_OK;
     __set_PRIMASK(interrupt_mask);
+    if (i2c_result != HAL_OK)
+    {
+        report_pd_i2c_error("read_status", i2c_result);
+        return;
+    }
+
+    pd_stale_reported       = false;
+    const unsigned ready_10 = status->status_reg_10 & USB_PD_INPUT_STATUS_BIT;
+    const unsigned ready_11 = status->status_reg_11 & USB_PD_INPUT_STATUS_BIT;
+    if (ready_10 != ready_11)
+    {
+        report_pd_event("status_incomplete", "ready_bits", ready_10 | (ready_11 << 1));
+    }
+    else if (ready_10 != 0 && (status->contract_voltage_mv == 0 || status->contract_current_ma == 0))
+    {
+        report_pd_event("status_invalid", status->contract_voltage_mv == 0 ? "zero_voltage" : "zero_current", 0);
+    }
 }
 
 /* 0x08018CA4 - Update the input path and debounce the DC input limits. The stock holdoff only advances while the main
@@ -403,3 +473,82 @@ bool usb_pd_simulation_is_active(void)
     return usb_pd_simulation != USB_PD_SIMULATION_OFF;
 }
 #endif
+
+/* Both the producer and consumer run in the foreground. Keep recent events if USB cannot drain them. */
+static void report_pd_event(const char* event, const char* detail, uint32_t value)
+{
+    if (diagnostic_count == PD_DIAGNOSTIC_DEPTH)
+    {
+        diagnostic_head = (diagnostic_head + 1) % PD_DIAGNOSTIC_DEPTH;
+        --diagnostic_count;
+        ++diagnostic_dropped;
+    }
+    const unsigned tail = (diagnostic_head + diagnostic_count++) % PD_DIAGNOSTIC_DEPTH;
+    diagnostics[tail]   = (pd_diagnostic_t){event, detail, HAL_GetTick(), value};
+}
+
+static void report_pd_i2c_error(const char* operation, HAL_StatusTypeDef result)
+{
+    const uint32_t errors = HAL_I2C_GetError(&usb_pd_i2c_handle);
+    const char*    event  = "i2c_error";
+    if (result == HAL_BUSY)
+    {
+        event = "i2c_busy";
+    }
+    else if (result == HAL_TIMEOUT || (errors & HAL_I2C_ERROR_TIMEOUT) != 0)
+    {
+        event = "i2c_timeout";
+    }
+    else if ((errors & HAL_I2C_ERROR_AF) != 0)
+    {
+        event = "i2c_nack";
+    }
+    else if ((errors & HAL_I2C_ERROR_BERR) != 0)
+    {
+        event = "i2c_bus_error";
+    }
+    else if ((errors & HAL_I2C_ERROR_ARLO) != 0)
+    {
+        event = "i2c_arbitration_lost";
+    }
+    else if ((errors & HAL_I2C_ERROR_OVR) != 0)
+    {
+        event = "i2c_overrun";
+    }
+    report_pd_event(event, operation, errors);
+}
+
+size_t usb_pd_read_diagnostic(char* output, size_t size)
+{
+    if (diagnostic_count == 0)
+    {
+        return 0;
+    }
+    const pd_diagnostic_t event = diagnostics[diagnostic_head];
+    const int length = diagnostic_dropped != 0 ? lv_snprintf(output,
+                                                             size,
+                                                             "#,%lu,USB_PD,diagnostics_dropped,count,%lu\r\n",
+                                                             (unsigned long)event.ms,
+                                                             (unsigned long)diagnostic_dropped)
+                                               : lv_snprintf(output,
+                                                             size,
+                                                             "#,%lu,USB_PD,%s,%s,%lu\r\n",
+                                                             (unsigned long)event.ms,
+                                                             event.event,
+                                                             event.detail,
+                                                             (unsigned long)event.value);
+    if (length < 0 || (size_t)length >= size)
+    {
+        return 0;
+    }
+    if (diagnostic_dropped != 0)
+    {
+        diagnostic_dropped = 0;
+    }
+    else
+    {
+        diagnostic_head = (diagnostic_head + 1) % PD_DIAGNOSTIC_DEPTH;
+        --diagnostic_count;
+    }
+    return (size_t)length;
+}

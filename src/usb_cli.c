@@ -22,13 +22,13 @@
 #include "ui_text.h"
 #include "data/language_string_tables.h"
 #include "usb_log.h"
+#include "usb_pd.h"
 #include "version.h"
 
 #if B6NEO_DEBUG
 #include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
 #include "ui_debug.h"
-#include "usb_pd.h"
 #endif
 
 #if B6NEO_MEMORY_TRACE
@@ -310,6 +310,19 @@ void usb_cli_service(void)
 
     if (read_input())
     {
+        return;
+    }
+
+    const size_t separator  = usb_log_is_streaming() ? 0 : 2;
+    const size_t diagnostic = usb_pd_read_diagnostic(output + separator, sizeof(output) - separator);
+    if (diagnostic != 0)
+    {
+        if (separator != 0)
+        {
+            output[0] = '\r';
+            output[1] = '\n';
+        }
+        output_length = separator + diagnostic;
         return;
     }
 

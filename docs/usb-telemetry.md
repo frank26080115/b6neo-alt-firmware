@@ -1,5 +1,10 @@
 # USB telemetry
 
+USB-PD diagnostics use `#,millis,USB_PD,event,detail,value` and appear between
+CSV rows. A line starting with `#,` can be excluded
+from measurement data. For I²C errors, the last field is the decimal HAL error
+bitmask, and the detail names the failed read or write.
+
 | Command | Result |
 | --- | --- |
 | `log_start` | Send the status header and log status every 500 ms. |
