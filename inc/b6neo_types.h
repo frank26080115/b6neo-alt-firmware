@@ -68,6 +68,7 @@ typedef enum
     UI_LANGUAGE_GERMAN,
     UI_LANGUAGE_FRENCH,
     UI_LANGUAGE_RUSSIAN,
+    UI_LANGUAGE_DOGLISH,
     UI_LANGUAGE_COUNT,
 } ui_language_t;
 

@@ -111,63 +111,66 @@ static const uint16_t discharge_condition_presets_mv[BATTERY_CHEMISTRY_COUNT][5]
 };
 
 /* Stock localized value labels from 0x20002898. */
-const char* const preference_level_labels[][4] = {
+const char* const preference_level_labels[UI_LANGUAGE_COUNT][4] = {
     {"OFF ", "Low ", "Middle ", "High "},
     {"关 ", "低 ", "中 ", "高 "},
     {"OFF ", "ロー ", "ミドル ", "ハイ "},
     {"OFF ", "schwach ", "mittel ", "hoch "},
     {"OFF ", "Faible ", "Moyen ", "Haut "},
     {"Выкл ", "Низкий ", "Средний ", "Высокий "},
+    {"WOFF ", "Lowk ", "Midark ", "Harf "},
 };
 
 /* Stock localized value labels from 0x20002550. */
-const char* const completion_signal_labels[][2] = {
+const char* const completion_signal_labels[UI_LANGUAGE_COUNT][2] = {
     {"Once ", "Repeat "},
     {"一次 ", "重复 "},
     {"一カイ ", "リピート "},
     {"Einmal ", "Wiederhol."},
     {"Une fois ", "Répéter "},
     {"Один раз ", "Повторить "},
+    {"Wonce ", "Repark "},
 };
 
 /* Stock localized value labels from 0x20002868. */
-const char* const on_off_labels[][2] = {
+const char* const on_off_labels[UI_LANGUAGE_COUNT][2] = {
     {"OFF ", "ON "},
     {"关 ", "开 "},
     {"OFF ", "ON "},
     {"OFF ", "ON "},
     {"OFF ", "ON "},
     {"Выкл ", "Вкл "},
+    {"WOFF ", "ARN "},
 };
 
 /* Stock DC input popup selection byte at 0x20002DBC. */
 uint8_t dc_input_editor = DC_INPUT_EDITOR_CLOSED;
 
 /* Stock localized disabled labels at 0x20002504. */
-static const char* const task_limit_disabled_labels[] = {
+static const char* const task_limit_disabled_labels[UI_LANGUAGE_COUNT] = {
     "OFF ",
     "关闭 ",
     "オフ",
     "AUS ",
     "Fermé",
     "Выкл",
+    "WOFF ",
 };
 
 // -----------------------------------------------------------------------------
 // Function Prototypes
 // -----------------------------------------------------------------------------
 
-static void    leave_dc_power_screen(void);
-static void    leave_dc_input_source_screen(void);
-static uint8_t preference_language_index(void);
-static void    handle_numeric_editor_key(lv_obj_t* spinbox, int32_t tap_step, int32_t hold_step, bool confirm_on_hold);
-static void    close_task_parameter_editor(lv_obj_t* editor, task_parameters_row_t row);
-static void    close_preference_roller(lv_obj_t* roller);
-static void    close_dc_power_editor(lv_obj_t* editor);
-static void    confirm_dc_input_profile(void);
-static void    close_dc_input_editor(lv_obj_t* roller);
-static void    handle_resistance_test_confirmation_input(b6neo_keypad_action_t action);
-static void    resistance_test_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event);
+static void leave_dc_power_screen(void);
+static void leave_dc_input_source_screen(void);
+static void handle_numeric_editor_key(lv_obj_t* spinbox, int32_t tap_step, int32_t hold_step, bool confirm_on_hold);
+static void close_task_parameter_editor(lv_obj_t* editor, task_parameters_row_t row);
+static void close_preference_roller(lv_obj_t* roller);
+static void close_dc_power_editor(lv_obj_t* editor);
+static void confirm_dc_input_profile(void);
+static void close_dc_input_editor(lv_obj_t* roller);
+static void handle_resistance_test_confirmation_input(b6neo_keypad_action_t action);
+static void resistance_test_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event);
 
 /* Stock v2.17 routines retained for porting review. */
 
@@ -1905,7 +1908,7 @@ void handle_factory_settings_input(void)
             {
                 build_yes_no_confirmation_mbox(factory_settings_prompt.content,
                                                &factory_settings_prompt.confirmation,
-                                               factory_reset_question[STOCK_SECONDARY_SETTINGS.fields.language_index],
+                                               UI_TEXT(factory_reset_question, ui_selected_language()),
                                                factory_settings_confirmation_event_cb);
                 lv_mbox_stop_auto_close(factory_settings_prompt.confirmation.message_box);
                 factory_settings_prompt.focused_widget = factory_settings_prompt.confirmation.message_box;
@@ -1955,7 +1958,13 @@ void language_roller_event_cb(lv_obj_t* roller, lv_event_t event)
         return;
     }
 
-    STOCK_SECONDARY_SETTINGS.fields.language_index = (uint8_t)lv_roller_get_selected(roller);
+    const uint16_t selection = lv_roller_get_selected(roller);
+    if (selection >= UI_LANGUAGE_COUNT)
+    {
+        return;
+    }
+    STOCK_SECONDARY_SETTINGS.fields.language_index = (uint8_t)selection;
+    settings_save_pending                          = 1;
     clear_system_settings_preference_screen();
     initialize_system_settings_screen();
     preference_widgets.editor_id   = PREFERENCE_EDITOR_NONE;
@@ -2058,7 +2067,7 @@ void lcd_backlight_spinbox_event_cb(lv_obj_t* editor, lv_event_t event)
     if (event == LV_EVENT_REFRESH)
     {
         const int32_t level = lv_spinbox_get_value(editor);
-        lv_ta_set_text(editor, preference_level_labels[preference_language_index()][level + 1]);
+        lv_ta_set_text(editor, UI_TEXT_OPTION(preference_level_labels, ui_selected_language(), level + 1));
         return;
     }
     if (event != LV_EVENT_PRESSED)
@@ -2069,7 +2078,7 @@ void lcd_backlight_spinbox_event_cb(lv_obj_t* editor, lv_event_t event)
     const uint8_t brightness                       = (uint8_t)lv_spinbox_get_value(editor);
     STOCK_SECONDARY_SETTINGS.fields.lcd_brightness = brightness;
     lv_label_set_text(preference_widgets.brightness_label,
-                      preference_level_labels[preference_language_index()][brightness + 1]);
+                      UI_TEXT_OPTION(preference_level_labels, ui_selected_language(), brightness + 1));
     close_preference_roller(editor);
     lcd_apply_saved_backlight_brightness();
 }
@@ -2098,7 +2107,7 @@ void buzzer_volume_spinbox_event_cb(lv_obj_t* editor, lv_event_t event)
     if (event == LV_EVENT_REFRESH)
     {
         const int32_t level = lv_spinbox_get_value(editor);
-        lv_ta_set_text(editor, preference_level_labels[preference_language_index()][level]);
+        lv_ta_set_text(editor, UI_TEXT_OPTION(preference_level_labels, ui_selected_language(), level));
         return;
     }
     if (event != LV_EVENT_PRESSED)
@@ -2109,7 +2118,7 @@ void buzzer_volume_spinbox_event_cb(lv_obj_t* editor, lv_event_t event)
     const uint8_t volume                          = (uint8_t)lv_spinbox_get_value(editor);
     STOCK_SECONDARY_SETTINGS.fields.buzzer_volume = volume;
     lv_label_set_text(preference_widgets.buzzer_volume_label,
-                      preference_level_labels[preference_language_index()][volume]);
+                      UI_TEXT_OPTION(preference_level_labels, ui_selected_language(), volume));
     close_preference_roller(editor);
 }
 
@@ -2123,7 +2132,7 @@ void completion_signal_roller_event_cb(lv_obj_t* roller, lv_event_t event)
     const uint8_t signal                                     = (uint8_t)lv_roller_get_selected(roller);
     STOCK_SECONDARY_SETTINGS.fields.repeat_completion_buzzer = signal;
     lv_label_set_text(preference_widgets.completion_signal_label,
-                      completion_signal_labels[preference_language_index()][signal]);
+                      UI_TEXT_OPTION(completion_signal_labels, ui_selected_language(), signal));
     close_preference_roller(roller);
 }
 
@@ -2137,7 +2146,7 @@ void startup_warning_roller_event_cb(lv_obj_t* roller, lv_event_t event)
     const bool warning_enabled                              = lv_roller_get_selected(roller) != 0;
     STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled = warning_enabled;
     lv_label_set_text(preference_widgets.startup_warning_label,
-                      on_off_labels[preference_language_index()][warning_enabled]);
+                      UI_TEXT_OPTION(on_off_labels, ui_selected_language(), warning_enabled));
     close_preference_roller(roller);
 }
 
@@ -2404,7 +2413,7 @@ void task_mode_roller_event_cb(lv_obj_t* task_mode_roller, lv_event_t event)
 
         lv_label_set_text_fmt(charge_setting_widgets.task_mode_label,
                               "%s",
-                              get_task_mode_label(preference_language_index(), task->chemistry, task->task_mode));
+                              get_task_mode_label(ui_selected_language(), task->chemistry, task->task_mode));
         charge_setting_widgets.key_target = charge_setting_widgets.list;
         lv_obj_set_event_cb(task_mode_roller, NULL);
         lv_obj_del(task_mode_roller);
@@ -2596,7 +2605,7 @@ void task_limit_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
         lv_obj_set_hidden(task_parameters_menu.limit_unit_label, value == 0);
         if (value == 0)
         {
-            lv_ta_set_text(spinbox, task_limit_disabled_labels[preference_language_index()]);
+            lv_ta_set_text(spinbox, UI_TEXT(task_limit_disabled_labels, ui_selected_language()));
         }
     }
     else if (task_parameters_menu.editor_id == TASK_PARAMETERS_EDITOR_SAFETY_TIMER)
@@ -2640,7 +2649,7 @@ void refresh_task_parameter_value_label(task_parameters_row_t row)
         return;
     }
     const secondary_settings_record_t* const settings = &STOCK_SECONDARY_SETTINGS;
-    const uint8_t                            language = preference_language_index();
+    const uint8_t                            language = ui_selected_language();
     lv_obj_t* const                          label    = task_parameters_menu.value_labels[row];
 
     switch (row)
@@ -2655,7 +2664,7 @@ void refresh_task_parameter_value_label(task_parameters_row_t row)
         }
         else
         {
-            lv_label_set_text(label, task_limit_disabled_labels[language]);
+            lv_label_set_text(label, UI_TEXT(task_limit_disabled_labels, language));
         }
         break;
     case TASK_PARAMETERS_ROW_CAPACITY:
@@ -2665,14 +2674,16 @@ void refresh_task_parameter_value_label(task_parameters_row_t row)
         }
         else
         {
-            lv_label_set_text(label, task_limit_disabled_labels[language]);
+            lv_label_set_text(label, UI_TEXT(task_limit_disabled_labels, language));
         }
         break;
     case TASK_PARAMETERS_ROW_TRICKLE_CHARGE:
-        lv_label_set_text(label, on_off_labels[language][settings->fields.trickle_charge_current_ma != 0]);
+        lv_label_set_text(label,
+                          UI_TEXT_OPTION(on_off_labels, language, settings->fields.trickle_charge_current_ma != 0));
         break;
     case TASK_PARAMETERS_ROW_HOLDING_VOLTAGE:
-        lv_label_set_text(label, on_off_labels[language][settings->fields.holding_voltage_enabled != 0]);
+        lv_label_set_text(label,
+                          UI_TEXT_OPTION(on_off_labels, language, settings->fields.holding_voltage_enabled != 0));
         break;
     default:
         break;
@@ -2687,13 +2698,6 @@ static void close_task_parameter_editor(lv_obj_t* editor, task_parameters_row_t 
     lv_obj_set_event_cb(editor, NULL);
     lv_obj_del(editor);
     task_parameters_menu.editor_id = TASK_PARAMETERS_EDITOR_NONE;
-}
-
-static uint8_t preference_language_index(void)
-{
-    uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
-    return language < sizeof(preference_level_labels) / sizeof(preference_level_labels[0]) ? language
-                                                                                           : UI_LANGUAGE_ENGLISH;
 }
 
 static void close_preference_roller(lv_obj_t* roller)
@@ -2731,8 +2735,9 @@ static void confirm_dc_input_profile(void)
         settings->fields.input_cutoff_mv     = 10000;
         settings->fields.input_power_limit_w = default_secondary_settings.fields.input_power_limit_w;
     }
-    lv_label_set_text(menu->profile_label,
-                      dc_input_profile_labels[preference_language_index()][settings->fields.dc_input_profile]);
+    lv_label_set_text(
+        menu->profile_label,
+        UI_TEXT_OPTION(dc_input_profile_labels, ui_selected_language(), settings->fields.dc_input_profile));
     menu->key_target = menu->list;
     lv_obj_del(menu->profile_list);
     menu->profile_list = NULL;

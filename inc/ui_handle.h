@@ -214,9 +214,9 @@ extern lv_obj_t*                dc_power_rows[DC_POWER_ROW_COUNT];
 extern lv_obj_t*                dc_input_rows[DC_INPUT_ROW_COUNT];
 extern lv_obj_t*                system_setting_rows[SYSTEM_SETTING_ROW_COUNT];
 extern lv_obj_t*                dc_input_profile_buttons[3];
-extern const char* const        preference_level_labels[6][4];
-extern const char* const        completion_signal_labels[6][2];
-extern const char* const        on_off_labels[6][2];
+extern const char* const        preference_level_labels[UI_LANGUAGE_COUNT][4];
+extern const char* const        completion_signal_labels[UI_LANGUAGE_COUNT][2];
+extern const char* const        on_off_labels[UI_LANGUAGE_COUNT][2];
 
 void handle_task_parameters_input(void);
 void handle_system_settings_menu_input(void);

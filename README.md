@@ -11,6 +11,7 @@ Alternative firmware for the original SkyRC B6neo.
 - USB command line interface
 - Data logging over USB
 - Mini game
+- New language: Doglish
 
 See the [bug fixes](docs/other-fw-engineering-notes.md#bug-fixes) for changes to
 charger protection, settings, and the display.

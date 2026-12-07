@@ -121,7 +121,7 @@ void handle_system_upgrade_input(void)
                 /* YES on screen 13 opens a second "System Upgrade?" prompt. */
                 build_yes_no_confirmation_mbox(system_upgrade_prompt.content,
                                                &system_upgrade_prompt.confirmation,
-                                               system_upgrade_question[STOCK_SECONDARY_SETTINGS.fields.language_index],
+                                               UI_TEXT(system_upgrade_question, ui_selected_language()),
                                                system_upgrade_confirmation_event_cb);
                 lv_mbox_stop_auto_close(system_upgrade_prompt.confirmation.message_box);
                 system_upgrade_prompt.focused_widget = system_upgrade_prompt.confirmation.message_box;

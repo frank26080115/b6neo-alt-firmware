@@ -101,10 +101,9 @@
 /* Stock 0x20001FDC has 24 indexed messages for each language. */
 enum
 {
-    FAULT_MESSAGE_LANGUAGE_COUNT = 6,
-    FAULT_MESSAGE_COUNT          = 24
+    FAULT_MESSAGE_COUNT = 24
 };
-static const char* const charger_fault_messages[FAULT_MESSAGE_LANGUAGE_COUNT][FAULT_MESSAGE_COUNT] = {
+static const char* const charger_fault_messages[UI_LANGUAGE_COUNT][FAULT_MESSAGE_COUNT] = {
     {
         "DC In Too Low!",
         "DC In Too High!",
@@ -241,6 +240,33 @@ static const char* const charger_fault_messages[FAULT_MESSAGE_LANGUAGE_COUNT][FA
         "Мин.вход.напр:",
         "Макс.вход.напр:",
     },
+    [UI_LANGUAGE_DOGLISH] =
+        {
+            "Woof In Too Low!",
+            "Bark In Too High!",
+            "Arf Arf Break!",
+            "Cell Bark Woof!",
+            "Batt Type Woof!",
+            "Capa Lim Arf!",
+            "Time Arf Arf!",
+            "Too Hot Arf Woof!",
+            "Not",
+            "Over Woof Load!",
+            "Rev Pol Woof Bark!",
+            "Fully Charged Bark Bark!",
+            "AC Power Woof!",
+            "Outlet Volt. Bark Low!",
+            "Outlet OverBark!",
+            "Bal Conn Ark Bark!",
+            "DC Mode Arf Arf!",
+            "Cell Volt Bark Woof!",
+            "AC-DC Too Arf Woof!",
+            "Set Pwr Woof Woof!",
+            "No current arf woof!",
+            "Offline",
+            "Min. Input Voltarf:",
+            "Max. Input Voltarf:",
+        },
 };
 
 /* Stock menu availability is computed from the live supply when the menu is built. */
@@ -271,7 +297,6 @@ enum
     STARTUP_PANEL_DURATION_MS       = 2000,
     STARTUP_BACKLIGHT_WAIT_LIMIT_MS = 4000,
     BATTERY_METER_MIN_PACK_MV       = 550,
-    BATTERY_METER_LANGUAGE_COUNT    = 6,
 };
 
 typedef enum
@@ -411,29 +436,32 @@ typedef struct
 } battery_gauge_t;
 
 static const lv_color_t  dc_input_highlight_rgb565[] = {LV_COLOR_FROM16(0xC618u), LV_COLOR_FROM16(0x3BCCu)};
-static const char* const hardware_version_caption[]  = {
+static const char* const hardware_version_caption[UI_LANGUAGE_COUNT] = {
     "Hardware Version",
     "硬件版本",
     "ハードウエアVer",
     "HW Vers.",
     "Version matériel",
     "Версия оборуд",
+    "Harfware Woofsion",
 };
-static const char* const firmware_version_caption[] = {
+static const char* const firmware_version_caption[UI_LANGUAGE_COUNT] = {
     "Firmware Version",
     "软件版本",
     "ソフトウエアVer",
     "SW Vers.",
     "Version logiciel",
     "Версия прошивки",
+    "Firmwarf Woofsion",
 };
-static const char* const input_source_caption[] = {
+static const char* const input_source_caption[UI_LANGUAGE_COUNT] = {
     "Input:",
     "输入:",
     "ニュウリョク:",
     "Eingang:",
     "Entrée:",
     "Вход:",
+    "InWoof:",
 };
 
 static dashboard_readouts_t dashboard = {0};
@@ -442,95 +470,106 @@ static uint8_t              dashboard_charge_percent  = 0;
 static uint8_t              dashboard_dc_view_latched = 0;
 static lv_obj_t*            dc_power_regulation_badge;
 static lv_obj_t*            dashboard_title_label;
-static const char* const    task_parameters_title[] = {
+static const char* const    task_parameters_title[UI_LANGUAGE_COUNT] = {
     ">Task Parameters",
     ">任务设置",
     ">タスクコウモク ",
     ">Funktionseinstellung",
     ">Paramètres de tâche",
     ">Параметры задачи",
+    ">Tarf Barkmeters",
 };
-static const char* const safety_timer_row_title[] = {
+static const char* const safety_timer_row_title[UI_LANGUAGE_COUNT] = {
     "Safety Timer:",
     "时间保护:",
     "Maxタイマ :",
     "Schutz Timer:",
     "Minuterie:",
     "Таймер сохр:",
+    "Arfety Timewoof:",
 };
-static const char* const max_capacity_row_title[] = {
+static const char* const max_capacity_row_title[UI_LANGUAGE_COUNT] = {
     "Max.Capacity:",
     "容量保护:",
     "mAhタイマ :",
     "Max Kapazität:",
     "Capacité Max.:",
     "Макс.емкость:",
+    "Max.Arfacity:",
 };
-static const char* const trickle_charge_row_title[] = {
+static const char* const trickle_charge_row_title[UI_LANGUAGE_COUNT] = {
     "Trickle Charge:",
     "涓流充电:",
     "トリクル:",
     "Erhaltungsladung:",
     "Charge d'entretien:",
     "Капель.заряд:",
+    "Trickle Charf:",
 };
-static const char* const holding_voltage_row_title[] = {
+static const char* const holding_voltage_row_title[UI_LANGUAGE_COUNT] = {
     "Holding Voltage:",
     "锂电池电压保持:",
     "電圧を維持:",
     "Haltespannung:",
     "Maintien Tension:",
     "Удерж.напр:",
+    "Woofing Voltarf:",
 };
-static const char* const system_settings_title[] = {
+static const char* const system_settings_title[UI_LANGUAGE_COUNT] = {
     ">System Settings",
     ">系统设置",
     ">システムセット ",
     ">Systemeinst.",
     ">Réglage système",
     ">Сист.настройки",
+    ">Sysarf Barkings",
 };
-static const char* const factory_settings_title[] = {
+static const char* const factory_settings_title[UI_LANGUAGE_COUNT] = {
     ">Factory Settings",
     ">恢复出厂设置",
     ">ショキカスル",
     ">Werkseinst.",
     ">Réglages d'usine",
     ">Заводские настройки",
+    ">Farftory Barkings",
 };
-static const char* const system_info_title[] = {
+static const char* const system_info_title[UI_LANGUAGE_COUNT] = {
     ">System Info.",
     ">系统信息",
     ">システムインフォ",
     ">Sys. Info",
     ">Infos système",
     ">Сист.инфо",
+    ">Sysarf iWoof.",
 };
-static const char* const system_upgrade_title[] = {
+static const char* const system_upgrade_title[UI_LANGUAGE_COUNT] = {
     ">System Upgrade",
     ">系统升级",
     ">システムコウシン",
     "Sys. Upgrade",
     ">Mise à jour système",
     ">Обновление системы",
+    ">Sysarf Upbark",
 };
 #if B6NEO_ENABLE_REGULATORY
-static const char* const regulatory_title[] = {
+static const char* const regulatory_title[UI_LANGUAGE_COUNT] = {
     ">Regulatory",
     ">认证",
     ">規制ラベル ",
     ">Zertifizierung",
     ">Réglementation",
     ">Сертификация",
+    ">Barkatory",
 };
 #endif
-static const char* const dc_input_source_title[] = {
+static const char* const dc_input_source_title[UI_LANGUAGE_COUNT] = {
     "DC Input Source",
     "直流输入源 ",
     "DC入力ソース ",
     "DC-Quelle",
     "Source d’entrée CC",
     "Источник DC-входа",
+    "DC In Woofrce",
 };
 /* Stock title pairs at 0x20002820, indexed by UI language and measurement page. */
 static const char* const cell_monitor_titles[UI_LANGUAGE_COUNT][CELL_MONITOR_INPUT_SUPPLY] = {
@@ -540,86 +579,97 @@ static const char* const cell_monitor_titles[UI_LANGUAGE_COUNT][CELL_MONITOR_INP
     [UI_LANGUAGE_GERMAN]   = {"Volt / Zelle", "Innenwiderst"},
     [UI_LANGUAGE_FRENCH]   = {"Tension élem.", "Res. Int."},
     [UI_LANGUAGE_RUSSIAN]  = {"Напряж.ячеек", "Внутр.сопр.аккум"},
+    [UI_LANGUAGE_DOGLISH]  = {"Cwoof Voltarf", "Bark IR"},
 };
-static const char* const charge_setting_title[] = {
+static const char* const charge_setting_title[UI_LANGUAGE_COUNT] = {
     "Charge Setting",
     "充电设置",
     "チャージセット ",
     "LADE-EINST",
     "Réglage de charge",
     "Настройка зарядки",
+    "Charf Setbark",
 };
-static const char* const dc_power_menu_title[] = {
+static const char* const dc_power_menu_title[UI_LANGUAGE_COUNT] = {
     ">DC Power  ",
     ">DC电源 ",
     ">DCパワー  ",
     ">Gleichstrom  ",
     ">Puiss DC  ",
     ">DС питание",
+    ">DC Woofer",
 };
-static const char* const dc_warning_title[] = {
+static const char* const dc_warning_title[UI_LANGUAGE_COUNT] = {
     "Warning",
     "警告 ",
     "警告 ",
     "WARNUNG",
     "Attention",
     "Предупреждение",
+    "Bark Bark Bark",
 };
-static const char* const dc_warning_message[] = {
+static const char* const dc_warning_message[UI_LANGUAGE_COUNT] = {
     "DO NOT use DC mode to charge the battery!",
     "请勿使用DC模式为 \n电池充电! ",
     "DC Powerモードでは, 充電は禁止です! ",
     "Im DC-Power-Modus ist das Laden verboten!",
     "En mode DC Power, la charge est interdite !",
     "DO NOT use DC mode to charge the battery!",
+    "DO NOT use DC mode to charf the barkery!",
 };
-static const char* const dashboard_rest_status[] = {
+static const char* const dashboard_rest_status[UI_LANGUAGE_COUNT] = {
     "Rest",
     "休息",
     "休み",
     "Pause",
     "Repos",
     "Отдых",
+    "Snooze",
 };
-static const char* const dashboard_done_status[] = {
+static const char* const dashboard_done_status[UI_LANGUAGE_COUNT] = {
     "Done",
     "完成",
     "終了",
     "Fertig",
     "Fait",
     "Завершено",
+    "Arf",
 };
-static const char* const input_power_caption[] = {
+static const char* const input_power_caption[UI_LANGUAGE_COUNT] = {
     "Power:",
     "功率:",
     "パワー:",
     "Leistung:",
     "Puissance:",
     "Мощность:",
+    "Powoof:",
 };
-static const char* const input_cutoff_caption[] = {
+static const char* const input_cutoff_caption[UI_LANGUAGE_COUNT] = {
     "Cut off:",
     "低压保护:",
     "カットオフ:",
     "Cut-off:",
     "Coupure:",
     "Низков.отключ:",
+    "Cut-woff:",
 };
-static const char* const dashboard_dc_power_titles[] = {
+static const char* const dashboard_dc_power_titles[UI_LANGUAGE_COUNT] = {
     "DC Power",
     "DC电源",
     "DCパワー ",
     "Gleichstrom",
     "Puiss DC",
     "DС питание",
+    "DC Powoof",
 };
-static const char* const dashboard_dc_power_setpoint_captions[] = {
+static const char* const dashboard_dc_power_setpoint_captions[UI_LANGUAGE_COUNT] = {
     "Set:",
     "设置:",
     "Set:",
     "Einst:",
     "Réglé:",
     "Установить:",
+    "Soof:",
 };
 
 static const lv_style_t master_header_panel_style =
@@ -794,7 +844,7 @@ typedef struct
 } cutoff_warning_text_t;
 
 /* Stock translations are stored in four parallel tables at 0x200029B8-0x20002A17. */
-static const cutoff_warning_text_t cutoff_warning_text_by_language[] = {
+static const cutoff_warning_text_t cutoff_warning_text_by_language[UI_LANGUAGE_COUNT] = {
     {
         "Warning",
         "Cutoff above %s risks",
@@ -831,25 +881,34 @@ static const cutoff_warning_text_t cutoff_warning_text_by_language[] = {
         "пожара или взрыва. ",
         "Продолжить?",
     },
+    [UI_LANGUAGE_DOGLISH] =
+        {
+            "Woof Woof Woof",
+            "Cutwoof above %s risks",
+            "overheating, fire, or explosion.",
+            "Continwoof?",
+        },
 };
 
 static stop_confirmation_dialog_t stop_confirmation_dialog;
-static main_fault_labels_t        main_fault_labels           = {0};
-static const char* const          stop_question_by_language[] = {
+static main_fault_labels_t        main_fault_labels                            = {0};
+static const char* const          stop_question_by_language[UI_LANGUAGE_COUNT] = {
     "Stop?",
     "停止工作?",
     "中断する?",
     "Stopp?",
     "STOP?",
     "Остановить?",
+    "Stoof?",
 };
-static const char* const press_caption_by_language[] = {
+static const char* const press_caption_by_language[UI_LANGUAGE_COUNT] = {
     "Press",
     "按 ",
     "押す",
     "Drücken",
     "Pressez",
     "Нажмите",
+    "Pressss",
 };
 
 static lv_style_t charge_setting_highlight_styles[CHARGE_SETTING_ROW_BACK];
@@ -857,231 +916,259 @@ lv_obj_t*         charge_setting_highlights[CHARGE_SETTING_ROW_BACK];
 uint8_t           charge_setting_row_visible[CHARGE_SETTING_ROW_BACK];
 
 /* Menus read these stock localization tables and style slots. */
-static const char* const dc_power_voltage_row_titles[] = {
+static const char* const dc_power_voltage_row_titles[UI_LANGUAGE_COUNT] = {
     "Voltage:",
     "电压:",
     "デンアツ:",
     "Spannung:",
     "Tension:",
     "Напряжение:",
+    "Voltarf:",
 };
-static const char* const current_row_titles[] = {
+static const char* const current_row_titles[UI_LANGUAGE_COUNT] = {
     "Current:",
     "电流:",
     "デンリュウ:",
     "Strom:",
     "Courant:",
     "Ток:",
+    "Currarf:",
 };
-static const char* const back_row_titles[] = {
+static const char* const back_row_titles[UI_LANGUAGE_COUNT] = {
     "Back",
     " 返回 ",
     "戻る",
     "Zurück",
     "Retour",
     "Назад",
+    "Bark",
 };
-static const char* const language_row_titles[] = {
+static const char* const language_row_titles[UI_LANGUAGE_COUNT] = {
     "Language:",
     "语言:",
     "ゲンゴ:",
     "Sprache:",
     "Langue:",
     "Язык:",
+    "Languarf:",
 };
-static const char* const backlight_row_titles[] = {
+static const char* const backlight_row_titles[UI_LANGUAGE_COUNT] = {
     "LCD BackLight:",
     "屏幕背光亮度:",
     "バックライト:",
     "LCD Licht:",
     "Eclairage LCD:",
     "Свет.экрана:",
+    "LCD BarkLight:",
 };
-static const char* const buzzer_row_titles[] = {
+static const char* const buzzer_row_titles[UI_LANGUAGE_COUNT] = {
     "Volume:",
     "音量:",
     "オンリョウ:",
     "Lautstärke:",
     "Volume:",
     "Громкость:",
+    "Volwoof:",
 };
-static const char* const completion_signal_row_titles[] = {
+static const char* const completion_signal_row_titles[UI_LANGUAGE_COUNT] = {
     "Completion Signal:",
     "完成信号:",
     "オト:",
     "Signalton Ende:",
     "Signal de fin:",
     "Сиг.заверш:",
+    "Barkletion Sigwoof:",
 };
-static const char* const startup_warning_row_titles[] = {
+static const char* const startup_warning_row_titles[UI_LANGUAGE_COUNT] = {
     "Warning:",
     "警示:",
     "警告:",
     "Warnmeldung:",
     "Attention:",
     "Предупреждение:",
+    "Warnarf:",
 };
-static const char* const language_names[] = {
+static const char* const language_names[UI_LANGUAGE_COUNT] = {
     "English ",
     "简体中文 ",
     "日本語 ",
     "Deutsch ",
     "Français ",
     "Русский",
+    [UI_LANGUAGE_DOGLISH] = "Doglish",
 };
-static const char* const lithium_task_picker_text[] = {
+static const char* const lithium_task_picker_text[UI_LANGUAGE_COUNT] = {
     "Balance CHG\nCharge\nStorage\nDischarge",
     "平衡充 \n充电 \n存储 \n放电 ",
     "バランスCHG \nチャージ \nストレージ \nホウデン ",
     "Balance CHG\nLaden\nLagern\nEntladen",
     "CHG-Equil.\nCharge\nStockage\nDécharge",
     "Заряд баланс\nЗарядка\nХранение\nРазрядка",
+    [UI_LANGUAGE_DOGLISH] = "Barklance CHG\nCharf\nStoraf\nDischarf",
 };
-static const char* const nickel_task_picker_text[] = {
+static const char* const nickel_task_picker_text[UI_LANGUAGE_COUNT] = {
     "Charge\nRe-Peak\nCYCLE_C_D\nCYCLE_D_C\nDischarge",
     "充电 \n再次充饱 \n循环充-放 \n循环放-充 \n放电 ",
     "チャージ \nリピーク \nサイクルC_D \nサイクルD_C \nホウデン ",
     "Laden\nRe-Peak\nZyklus L-E\nZyklus E-L\nEntladen",
     "Charge\nRe-Peak\nCycle-C-D\nCycle-D-C\nDécharge",
     "Зарядка\nПовт. CHG\nЗаряд-разряд\nРазряд-заряд\nРазрядка",
+    [UI_LANGUAGE_DOGLISH] = "Charf\nRe-Bark\nCycle_C_D\nCycle_D_C\nDischarf",
 };
-static const char* const lead_acid_task_picker_text[] = {
+static const char* const lead_acid_task_picker_text[UI_LANGUAGE_COUNT] = {
     "Normal\nAGM Charge\nCold Charge\nDischarge",
     "标准充电 \nAGM充电 \n低温充电 \n放电 ",
     "ノーマル \nAGMチャージ \nコールドC \nホウデン ",
     "Normal\nLaden AGM\nKalt Laden\nEntladen",
     "Normal\nCharge AGM\nCh. Froid\nDécharge",
     "Стандартный\nЗарядка AGM\nЗаряд.низк.темп\nРазрядка",
+    [UI_LANGUAGE_DOGLISH] = "Norwoof\nAGM Charf\nCold Charf\nDischarf",
 };
-static const char* const on_off_picker_text[] = {
+static const char* const on_off_picker_text[UI_LANGUAGE_COUNT] = {
     "OFF\nON",
     " 关 \n 开 ",
     "OFF\nON",
     "OFF\nON",
     "OFF\nON",
     "Выкл\nВкл",
+    [UI_LANGUAGE_DOGLISH] = "WOFF\nARN",
 };
-static const char* const completion_signal_picker_text[] = {
+static const char* const completion_signal_picker_text[UI_LANGUAGE_COUNT] = {
     "Once\nRepeat",
     "一次 \n重复 ",
     "一カイ \nリピート ",
     "Einmal\nWiederhol.",
     "Une fois\nRépéter",
     " Один раз\n  Повторить",
+    [UI_LANGUAGE_DOGLISH] = "Wonce\nRepark",
 };
-static const char* const start_row_titles[] = {
+static const char* const start_row_titles[UI_LANGUAGE_COUNT] = {
     "Start",
     "启动",
     "スタート ",
     "Start",
     "Démarrage",
     "Запуск",
+    "Starf",
 };
-static const char* const battery_type_row_titles[] = {
+static const char* const battery_type_row_titles[UI_LANGUAGE_COUNT] = {
     "Battery Type:",
     "电池类型:",
     "バッテリーTYP:",
     "Akku Type:",
     "Type batterie:",
     "Тип аккумулят:",
+    "Barkery Tarf:",
 };
-static const char* const cell_count_row_titles[] = {
+static const char* const cell_count_row_titles[UI_LANGUAGE_COUNT] = {
     "Battery Cell:",
     "电池节数:",
     "セルスウ:",
     "Zellen:",
     "Nb. Elements:",
     "Ячейка аккум:",
+    "Barkery Carf:",
 };
-static const char* const task_mode_row_titles[] = {
+static const char* const task_mode_row_titles[UI_LANGUAGE_COUNT] = {
     "Task:",
     "任务:",
     "タスク:",
     "Funktion:",
     "Tâche:",
     "Задача:",
+    "Tark:",
 };
-static const char* const condition_row_titles[] = {
+static const char* const condition_row_titles[UI_LANGUAGE_COUNT] = {
     "Condition:",
     "条件:",
     "ドウサ:",
     "Abschaltung:",
     "Condition:",
     "Условие:",
+    "Condibark:",
 };
-static const char* const charge_current_row_titles[] = {
+static const char* const charge_current_row_titles[UI_LANGUAGE_COUNT] = {
     "Charge Current:",
     "充电电流:",
     "ジュウデンA:",
     "Ladestrom:",
     "Courant charge:",
     "Ток зарядки:",
+    "Charf Curbark:",
 };
-static const char* const discharge_current_row_titles[] = {
+static const char* const discharge_current_row_titles[UI_LANGUAGE_COUNT] = {
     "Discharge Current:",
     "放电电流:",
     "ホウデンA:",
     "Entladestrom:",
     "Courant décharge:",
     "Ток разрядки:",
+    "Discharf Curbark:",
 };
-static const char* const cycle_count_row_titles[] = {
+static const char* const cycle_count_row_titles[UI_LANGUAGE_COUNT] = {
     "Cycle:",
     "循环:",
     "サイクル:",
     "Zyklus:",
     "Cycle:",
     "Цикл:",
+    "Barkcle:",
 };
-static const char* const cycle_delay_row_titles[] = {
+static const char* const cycle_delay_row_titles[UI_LANGUAGE_COUNT] = {
     "Rest Time:",
     "休息时间:",
     "タイキジカン:",
     "Pause:",
     "T. repos:",
     "Время отдыха:",
+    "Woof Time:",
 };
-static const char* const temperature_cutoff_row_titles[] = {
+static const char* const temperature_cutoff_row_titles[UI_LANGUAGE_COUNT] = {
     "Temp Cut-off:",
     "截止温度:",
     "オンドカット:",
     "Abschalttemp:",
     "Température de coupure:",
     "Темп.отключ:",
+    "Temp Cutwoff:",
 };
-static const char* const dc_input_profile_row_titles[] = {
+static const char* const dc_input_profile_row_titles[UI_LANGUAGE_COUNT] = {
     "DC Input",
     "DC类型 ",
     "DCタイプ ",
     "DC-Typ",
     "Type CC",
     "Тип DC",
+    "DC Inbark",
 };
-static const char* const dc_input_power_limit_row_titles[] = {
+static const char* const dc_input_power_limit_row_titles[UI_LANGUAGE_COUNT] = {
     "Max Power",
     "最大功率 ",
     "最大出力 ",
     "Max. Leistung",
     "Puissance max.",
     "Макс. мощность",
+    "Max Powoof",
 };
-static const char* const dc_input_cutoff_row_titles[] = {
+static const char* const dc_input_cutoff_row_titles[UI_LANGUAGE_COUNT] = {
     "Cut-off Voltage",
     "截止电压 ",
     "カット電圧 ",
     "Abschaltspannung",
     "Coupure",
     "Отсечка",
+    "Cutwoff Voltarf",
 };
-static const char* const dc_input_back_row_titles[] = {
+static const char* const dc_input_back_row_titles[UI_LANGUAGE_COUNT] = {
     "Back",
     "返回 ",
     "戻る ",
     "Zurück",
     "RETOUR",
     "Назад",
+    "Bark",
 };
-static const char language_picker_text[] = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский ";
+static const char language_picker_text[] = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский \nDoglish";
 /* Stock 0x0805855C holds five RGB565 values, each in a 32-bit word. The separate palette at 0x08058554 uses the same
  * final two colors. */
 static const system_setting_palette_t system_setting_palette = {
@@ -1095,15 +1182,16 @@ static lv_style_t system_setting_heading_style;
 static lv_style_t system_setting_heading_label_style;
 static lv_obj_t*  system_setting_chevrons[SYSTEM_SETTING_ROW_BACK];
 
-static const char* const system_setting_titles[] = {
+static const char* const system_setting_titles[UI_LANGUAGE_COUNT] = {
     "System Setting",
     "系统设置 ",
     "システムセット ",
     "Systemeinst",
     "Réglage système",
     "Сист.настройки",
+    "Sysarf Barking",
 };
-static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] = {
+static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAGE_COUNT] = {
     [SYSTEM_SETTING_ROW_DC_INPUT_SOURCE] =
         {
             "DC Input Source",
@@ -1112,6 +1200,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "DC-Quelle",
             "Source d’entrée CC",
             "Источник DC-входа",
+            "DC Inwoof Sourff",
         },
     [SYSTEM_SETTING_ROW_TASK_PARAMETERS] =
         {
@@ -1121,6 +1210,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Funktionseinst",
             "Paramètres de tâche",
             "Параметры задачи",
+            "Tarf Barkmeters",
         },
     [SYSTEM_SETTING_ROW_PREFERENCE] =
         {
@@ -1130,6 +1220,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Systemeinst",
             "Réglage système",
             "Сист.настройки",
+            "Prefwoofrence",
         },
     [SYSTEM_SETTING_ROW_DC_POWER] =
         {
@@ -1139,9 +1230,15 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Gleichstrom",
             "Puiss DC",
             "DС питание",
+            "DC Powoof",
         },
-    [SYSTEM_SETTING_ROW_SMOKE_STOPPER] =
-        {"Smoke Stopper", "Smoke Stopper", "Smoke Stopper", "Smoke Stopper", "Smoke Stopper", "Smoke Stopper"},
+    [SYSTEM_SETTING_ROW_SMOKE_STOPPER] = {"Smoke Stopper",
+                                          "Smoke Stopper",
+                                          "Smoke Stopper",
+                                          "Smoke Stopper",
+                                          "Smoke Stopper",
+                                          "Smoke Stopper",
+                                          "Smoof Stobarker"},
     [SYSTEM_SETTING_ROW_BATTERY_METER] =
         {
             "Battery Meter",
@@ -1150,6 +1247,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Akku-Meter",
             "Mesures",
             "Измер.аккум",
+            "Barkery Metarf",
         },
     [SYSTEM_SETTING_ROW_FACTORY_SETTINGS] =
         {
@@ -1159,6 +1257,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Werkseinst.",
             "Réglages d'usine",
             "Заводские настройки",
+            "Woofory Barkings",
         },
     [SYSTEM_SETTING_ROW_SYSTEM_INFO] =
         {
@@ -1168,6 +1267,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Sys. Info",
             "Infos système",
             "Сист.инфо",
+            "Sysarf iWoof",
         },
     [SYSTEM_SETTING_ROW_SYSTEM_UPGRADE] =
         {
@@ -1177,6 +1277,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Sys. Upgrade",
             "Mise à jour système",
             "Обновление системы",
+            "Sysarf Upbark",
         },
 #if B6NEO_ENABLE_REGULATORY
     [SYSTEM_SETTING_ROW_REGULATORY] =
@@ -1187,6 +1288,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Zertifizierung",
             "Réglementation",
             "Сертификация",
+            "Barkatory",
         },
 #endif
     [SYSTEM_SETTING_ROW_BACK] =
@@ -1197,6 +1299,7 @@ static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][6] 
             "Zurück",
             "Retour",
             "Назад",
+            "Bark",
         },
 };
 
@@ -1262,31 +1365,35 @@ static const char* const cell_number_text[B6NEO_MAX_BALANCE_CELLS] = {
 };
 
 /* Stock minute labels from the initialized table at 0x2000251C. */
-static const char* const minute_unit_by_language[] = {
+static const char* const minute_unit_by_language[UI_LANGUAGE_COUNT] = {
     "Minute ",
     "分钟 ",
     "分   ",
     "Minute ",
     "Minute ",
     "Минута",
+    "Minbark ",
 };
 
 /* Localized tables at stock RW addresses 0x20002790 and 0x200027A8. */
-static const char* const battery_meter_titles[BATTERY_METER_LANGUAGE_COUNT] = {
+static const char* const battery_meter_titles[UI_LANGUAGE_COUNT] = {
     ">Battery Meter",
     ">电池测量 ",
     ">セルデンアツ ",
     ">Akku-Meter",
     ">Mesures",
     ">Измер.аккум",
+    [UI_LANGUAGE_DOGLISH] = ">Barkery Metarf",
 };
-static const char* const battery_meter_test_messages[BATTERY_METER_LANGUAGE_COUNT][BATTERY_METER_TEST_STATUS_COUNT] = {
+
+static const char* const battery_meter_test_messages[UI_LANGUAGE_COUNT][BATTERY_METER_TEST_STATUS_COUNT] = {
     {"Wait ", "Checking", "End"},
     {"等待 ", "检查中 ", "检查结束 "},
     {"等待 ", "チェック ", "エンド "},
     {"Wait", "Prüfung", "Ende"},
     {"Wait", "Contrôle", "Fin"},
     {"Wait ", "Проверка... ", "Завершение "},
+    {"Woofait", "Barking", "Woofend"},
 };
 
 /* Stock style templates and the font shared with the other screens. */
@@ -1887,7 +1994,7 @@ void initialize_dc_input_source_screen(void)
     lv_obj_align(menu_panel, dc_input_source_screen_root, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     label = lv_label_create(panel, 0);
     lv_obj_set_style(label, &dc_input_title_style);
-    lv_label_set_text_fmt(label, ">%s", dc_input_source_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text_fmt(label, ">%s", UI_TEXT(dc_input_source_title, ui_selected_language()));
     lv_obj_align(label, panel, LV_ALIGN_IN_LEFT_MID, 5, 0);
     build_dc_input_source_menu(menu_panel);
     initialize_menu_roller_styles(B6NEO_MENU_FONT);
@@ -1914,7 +2021,7 @@ static void initialize_regulatory_screen(void)
     lv_obj_align(panel, regulatory_screen_root, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     label = lv_label_create(content_widget, 0);
     lv_obj_set_style(label, &regulatory_title_style);
-    lv_label_set_text(label, regulatory_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(label, UI_TEXT(regulatory_title, ui_selected_language()));
     lv_obj_align(label, content_widget, LV_ALIGN_IN_LEFT_MID, 5, 0);
     content_widget = lv_label_create(panel, 0);
     lv_obj_set_style(content_widget, &regulatory_label_style);
@@ -1964,11 +2071,11 @@ static void initialize_system_upgrade_screen(void)
     lv_obj_align((lv_obj_t*)(system_upgrade_prompt.content), screen, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     title_label = lv_label_create(header, 0);
     lv_obj_set_style(title_label, &system_upgrade_caption_style);
-    lv_label_set_text(title_label, system_upgrade_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(title_label, UI_TEXT(system_upgrade_title, ui_selected_language()));
     lv_obj_align(title_label, header, LV_ALIGN_IN_LEFT_MID, 5, 0);
     question_label = lv_label_create((lv_obj_t*)(system_upgrade_prompt.content), 0);
     lv_obj_set_style(question_label, &system_upgrade_caption_style);
-    lv_label_set_text(question_label, system_upgrade_question[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(question_label, UI_TEXT(system_upgrade_question, ui_selected_language()));
     lv_obj_align(question_label, (lv_obj_t*)(system_upgrade_prompt.content), LV_ALIGN_IN_TOP_MID, 0, 10);
     lv_obj_set_auto_realign(question_label, 1);
     build_yes_no_prompt_buttons((lv_obj_t*)(system_upgrade_prompt.content), &system_upgrade_prompt.choices);
@@ -1996,11 +2103,11 @@ static void initialize_factory_settings_screen(void)
     lv_obj_align(factory_settings_prompt.content, screen, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     title = lv_label_create(header, 0);
     lv_obj_set_style(title, &factory_settings_label_style);
-    lv_label_set_text(title, factory_settings_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(title, UI_TEXT(factory_settings_title, ui_selected_language()));
     lv_obj_align(title, header, LV_ALIGN_IN_LEFT_MID, 5, 0);
     question = lv_label_create(factory_settings_prompt.content, 0);
     lv_obj_set_style(question, &factory_settings_label_style);
-    lv_label_set_text(question, factory_reset_question[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(question, UI_TEXT(factory_reset_question, ui_selected_language()));
     lv_obj_align(question, factory_settings_prompt.content, LV_ALIGN_IN_TOP_MID, 0, 10);
     lv_obj_set_auto_realign(question, 1);
     build_yes_no_prompt_buttons(factory_settings_prompt.content, &factory_settings_prompt.choices);
@@ -2020,19 +2127,25 @@ static void initialize_system_info_screen(void)
     lv_obj_set_size(details_panel, 160, 100);
     lv_obj_align(details_panel, system_info_screen_root, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
 
-    const uint8_t language     = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    const uint8_t language     = ui_selected_language();
     lv_obj_t*     screen_title = lv_label_create(header, NULL);
     lv_obj_set_style(screen_title, &system_info_title_style);
-    lv_label_set_text(screen_title, system_info_title[language]);
+    lv_label_set_text(screen_title, UI_TEXT(system_info_title, language));
     lv_obj_align(screen_title, header, LV_ALIGN_IN_LEFT_MID, 5, 0);
 
     lv_obj_t* hardware_version_label = lv_label_create(details_panel, NULL);
     lv_obj_set_style(hardware_version_label, &system_info_title_style);
-    lv_label_set_text_fmt(hardware_version_label, "%s: %s", hardware_version_caption[language], B6NEO_HARDWARE_VERSION);
+    lv_label_set_text_fmt(hardware_version_label,
+                          "%s: %s",
+                          UI_TEXT(hardware_version_caption, language),
+                          B6NEO_HARDWARE_VERSION);
     lv_obj_align(hardware_version_label, details_panel, LV_ALIGN_IN_TOP_LEFT, 3, 10);
 
     lv_obj_t* firmware_version_label = lv_label_create(details_panel, hardware_version_label);
-    lv_label_set_text_fmt(firmware_version_label, "%s: %s", firmware_version_caption[language], firmware_version);
+    lv_label_set_text_fmt(firmware_version_label,
+                          "%s: %s",
+                          UI_TEXT(firmware_version_caption, language),
+                          firmware_version);
     lv_obj_align(firmware_version_label, hardware_version_label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 6);
 
     enum
@@ -2081,9 +2194,10 @@ static void initialize_dc_power_screen(void)
     lv_obj_align(menu_panel, dc_power_screen_root, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     label = lv_label_create(panel, 0);
     lv_obj_set_style(label, &dc_power_title_style);
-    lv_label_set_text(
-        label,
-        smoke_stopper ? "Smoke Stopper" : dc_power_menu_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(label,
+                      smoke_stopper
+                          ? UI_TEXT(system_setting_row_titles[SYSTEM_SETTING_ROW_SMOKE_STOPPER], ui_selected_language())
+                          : UI_TEXT(dc_power_menu_title, ui_selected_language()));
     lv_obj_align(label, panel, LV_ALIGN_IN_LEFT_MID, 5, 0);
     build_dc_power_menu(menu_panel, smoke_stopper);
     initialize_menu_roller_styles(B6NEO_MENU_FONT);
@@ -2107,7 +2221,7 @@ void initialize_system_settings_screen(void)
     lv_obj_align(menu_panel, system_settings_screen_root, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     label = lv_label_create(panel, 0);
     lv_obj_set_style(label, &preference_text_style);
-    lv_label_set_text(label, system_settings_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(label, UI_TEXT(system_settings_title, ui_selected_language()));
     lv_obj_align(label, panel, LV_ALIGN_IN_LEFT_MID, 5, 0);
     initialize_menu_roller_styles(B6NEO_MENU_FONT);
     build_preference_menu(menu_panel);
@@ -2136,7 +2250,7 @@ static void initialize_task_parameters_screen(void)
     lv_obj_align(content, screen, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     title = lv_label_create(header, 0);
     lv_obj_set_style(title, &task_parameters_title_style);
-    lv_label_set_text(title, task_parameters_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(title, UI_TEXT(task_parameters_title, ui_selected_language()));
     lv_obj_align(title, header, LV_ALIGN_IN_LEFT_MID, 5, 0);
     update_endofchg_screen(content);
     return;
@@ -2162,7 +2276,7 @@ static void initialize_system_setting_screen(void)
 
     lv_obj_t* title = lv_label_create(heading, NULL);
     lv_obj_set_style(title, &system_setting_heading_label_style);
-    lv_label_set_text(title, system_setting_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(title, UI_TEXT(system_setting_titles, ui_selected_language()));
     lv_obj_align(title, heading, LV_ALIGN_IN_LEFT_MID, 5, 0);
     build_system_settings_menu(menu_panel);
 
@@ -2392,7 +2506,7 @@ lv_obj_t* build_output_validation_fault_dialog(lv_obj_t* parent, charger_fault_c
 /* 0x08025F98 - Build the 160 x 100 System Setting navigation list. */
 static void build_system_settings_menu(lv_obj_t* content_parent)
 {
-    const uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    const uint8_t language = ui_selected_language();
     init_shared_menu_list_styles(B6NEO_MENU_FONT);
     lv_obj_t* list              = lv_list_create(content_parent, NULL);
     system_setting_widgets.list = list;
@@ -2406,7 +2520,7 @@ static void build_system_settings_menu(lv_obj_t* content_parent)
     for (unsigned row = SYSTEM_SETTING_ROW_DC_INPUT_SOURCE; row < SYSTEM_SETTING_ROW_COUNT; ++row)
     {
         const char* icon         = row == SYSTEM_SETTING_ROW_BACK ? LV_SYMBOL_LEFT : NULL;
-        system_setting_rows[row] = lv_list_add_btn(list, icon, system_setting_row_titles[row][language]);
+        system_setting_rows[row] = lv_list_add_btn(list, icon, UI_TEXT(system_setting_row_titles[row], language));
     }
     lv_list_set_btn_selected(list, system_setting_rows[SYSTEM_SETTING_ROW_DC_INPUT_SOURCE]);
     lv_page_set_anim_time(list, 0);
@@ -2660,11 +2774,11 @@ static void build_cell_monitor_input_supply_labels(lv_obj_t* monitor_panel)
 
     cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY] = lv_label_create(monitor_panel, NULL);
     lv_label_set_long_mode(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], LV_LABEL_LONG_CROP);
-    if (STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_JAPANESE)
+    if (ui_selected_language() == UI_LANGUAGE_JAPANESE)
     {
         lv_obj_set_size(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], 90, 22);
     }
-    else if (STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_RUSSIAN)
+    else if (ui_selected_language() == UI_LANGUAGE_RUSSIAN)
     {
         lv_obj_set_size(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], 98, 22);
     }
@@ -2739,35 +2853,25 @@ static void build_preference_menu(lv_obj_t* menu_panel)
     lv_list_set_style(preference_widgets.list, LV_LIST_STYLE_BTN_PR, &shared_menu_list_styles.pressed_row);
     lv_list_set_style(preference_widgets.list, LV_LIST_STYLE_BG, &shared_menu_list_styles.background);
     lv_list_set_style(preference_widgets.list, LV_LIST_STYLE_SCRL, &shared_menu_list_styles.scrollable);
-    menu_widget = lv_list_add_btn(preference_widgets.list,
-                                  0,
-                                  language_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget = lv_list_add_btn(preference_widgets.list, 0, UI_TEXT(language_row_titles, ui_selected_language()));
     preference_rows[PREFERENCE_ROW_LANGUAGE] = menu_widget;
-    menu_widget = lv_list_add_btn(preference_widgets.list,
-                                  0,
-                                  backlight_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget = lv_list_add_btn(preference_widgets.list, 0, UI_TEXT(backlight_row_titles, ui_selected_language()));
     preference_rows[PREFERENCE_ROW_BRIGHTNESS] = menu_widget;
-    menu_widget =
-        lv_list_add_btn(preference_widgets.list, 0, buzzer_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget = lv_list_add_btn(preference_widgets.list, 0, UI_TEXT(buzzer_row_titles, ui_selected_language()));
     preference_rows[PREFERENCE_ROW_BUZZER_VOLUME] = menu_widget;
-    menu_widget = lv_list_add_btn(preference_widgets.list,
-                                  0,
-                                  completion_signal_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(preference_widgets.list, 0, UI_TEXT(completion_signal_row_titles, ui_selected_language()));
     preference_rows[PREFERENCE_ROW_COMPLETION_SIGNAL] = menu_widget;
-    menu_widget = lv_list_add_btn(preference_widgets.list,
-                                  0,
-                                  startup_warning_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(preference_widgets.list, 0, UI_TEXT(startup_warning_row_titles, ui_selected_language()));
     preference_rows[PREFERENCE_ROW_STARTUP_WARNING] = menu_widget;
-    menu_widget = lv_list_add_btn(preference_widgets.list,
-                                  LV_SYMBOL_LEFT,
-                                  back_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(preference_widgets.list, LV_SYMBOL_LEFT, UI_TEXT(back_row_titles, ui_selected_language()));
     preference_rows[PREFERENCE_ROW_BACK] = menu_widget;
     menu_widget                          = lv_label_create(menu_panel, 0);
     preference_widgets.language_label    = menu_widget;
     lv_obj_set_style(preference_widgets.language_label, &preference_text_style);
-    lv_label_set_text_fmt(preference_widgets.language_label,
-                          "%s",
-                          language_names[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text_fmt(preference_widgets.language_label, "%s", UI_TEXT(language_names, ui_selected_language()));
     lv_obj_align(preference_widgets.language_label,
                  preference_rows[PREFERENCE_ROW_LANGUAGE],
                  LV_ALIGN_IN_RIGHT_MID,
@@ -2778,8 +2882,9 @@ static void build_preference_menu(lv_obj_t* menu_panel)
     preference_widgets.brightness_label = menu_widget;
     lv_label_set_text_fmt(preference_widgets.brightness_label,
                           "%s",
-                          preference_level_labels[STOCK_SECONDARY_SETTINGS.fields.language_index]
-                                                 [(STOCK_SECONDARY_SETTINGS.fields.lcd_brightness + 1)]);
+                          UI_TEXT_OPTION(preference_level_labels,
+                                         ui_selected_language(),
+                                         (STOCK_SECONDARY_SETTINGS.fields.lcd_brightness + 1)));
     lv_obj_align(preference_widgets.brightness_label,
                  preference_rows[PREFERENCE_ROW_BRIGHTNESS],
                  LV_ALIGN_IN_RIGHT_MID,
@@ -2788,10 +2893,10 @@ static void build_preference_menu(lv_obj_t* menu_panel)
     lv_obj_set_auto_realign(preference_widgets.brightness_label, 1);
     menu_widget                            = lv_label_create(menu_panel, preference_widgets.language_label);
     preference_widgets.buzzer_volume_label = menu_widget;
-    lv_label_set_text_fmt(preference_widgets.buzzer_volume_label,
-                          "%s",
-                          preference_level_labels[STOCK_SECONDARY_SETTINGS.fields.language_index]
-                                                 [STOCK_SECONDARY_SETTINGS.fields.buzzer_volume]);
+    lv_label_set_text_fmt(
+        preference_widgets.buzzer_volume_label,
+        "%s",
+        UI_TEXT_OPTION(preference_level_labels, ui_selected_language(), STOCK_SECONDARY_SETTINGS.fields.buzzer_volume));
     lv_obj_align(preference_widgets.buzzer_volume_label,
                  preference_rows[PREFERENCE_ROW_BUZZER_VOLUME],
                  LV_ALIGN_IN_RIGHT_MID,
@@ -2801,8 +2906,9 @@ static void build_preference_menu(lv_obj_t* menu_panel)
     menu_widget                                = lv_label_create(menu_panel, preference_widgets.language_label);
     preference_widgets.completion_signal_label = menu_widget;
     lv_label_set_text_fmt(preference_widgets.completion_signal_label,
-                          completion_signal_labels[STOCK_SECONDARY_SETTINGS.fields.language_index]
-                                                  [STOCK_SECONDARY_SETTINGS.fields.repeat_completion_buzzer]);
+                          UI_TEXT_OPTION(completion_signal_labels,
+                                         ui_selected_language(),
+                                         STOCK_SECONDARY_SETTINGS.fields.repeat_completion_buzzer));
     lv_obj_align(preference_widgets.completion_signal_label,
                  preference_rows[PREFERENCE_ROW_COMPLETION_SIGNAL],
                  LV_ALIGN_IN_RIGHT_MID,
@@ -2811,10 +2917,10 @@ static void build_preference_menu(lv_obj_t* menu_panel)
     lv_obj_set_auto_realign(preference_widgets.completion_signal_label, 1);
     menu_widget                              = lv_label_create(menu_panel, preference_widgets.language_label);
     preference_widgets.startup_warning_label = menu_widget;
-    lv_label_set_text_fmt(preference_widgets.startup_warning_label,
-                          "%s",
-                          on_off_labels[STOCK_SECONDARY_SETTINGS.fields.language_index]
-                                       [STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled]);
+    lv_label_set_text_fmt(
+        preference_widgets.startup_warning_label,
+        "%s",
+        UI_TEXT_OPTION(on_off_labels, ui_selected_language(), STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled));
     lv_obj_align(preference_widgets.startup_warning_label,
                  preference_rows[PREFERENCE_ROW_STARTUP_WARNING],
                  LV_ALIGN_IN_RIGHT_MID,
@@ -2866,7 +2972,7 @@ lv_obj_t* build_main_screen_fault_overlay(lv_obj_t* parent, lv_color_t accent_co
     lv_obj_set_style(warning_text, &main_fault_text_style);
     if (fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE || fault_code == CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE)
     {
-        const uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+        const uint8_t language = ui_selected_language();
         const bool    separate_line =
             language == UI_LANGUAGE_ENGLISH || (fault_code == CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE &&
                                                 (language == UI_LANGUAGE_FRENCH || language == UI_LANGUAGE_RUSSIAN));
@@ -2965,13 +3071,13 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
         {
             lv_label_set_text_fmt(cell_monitor_header.title_label,
                                   "DC %s",
-                                  input_source_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(input_source_caption, ui_selected_language()));
             lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY],
                                   "%s",
-                                  dc_power_voltage_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(dc_power_voltage_row_titles, ui_selected_language()));
             lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
                                   "%s",
-                                  input_cutoff_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(input_cutoff_caption, ui_selected_language()));
             lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], " ");
             lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY],
                                   "%0.2fV",
@@ -2983,7 +3089,7 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
         }
         else
         {
-            if (STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_JAPANESE)
+            if (ui_selected_language() == UI_LANGUAGE_JAPANESE)
             {
                 lv_label_set_text_fmt(cell_monitor_header.title_label, "USB-C PD:");
             }
@@ -2991,7 +3097,7 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
             {
                 lv_label_set_text_fmt(cell_monitor_header.title_label,
                                       "USB-C PD %s",
-                                      input_source_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                      UI_TEXT(input_source_caption, ui_selected_language()));
             }
             refresh_usb_pd_contract_display();
         }
@@ -3052,7 +3158,7 @@ static void build_charge_setting_screen(lv_obj_t* screen)
     lv_obj_align(menu_panel, screen, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     label = lv_label_create(panel, 0);
     lv_obj_set_style(label, &charge_setting_text_style);
-    lv_label_set_text(label, charge_setting_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(label, UI_TEXT(charge_setting_title, ui_selected_language()));
     lv_obj_align(label, panel, LV_ALIGN_IN_LEFT_MID, 5, 0);
     build_charge_setting_menu(menu_panel);
     refresh_charge_setting_row_opacity();
@@ -3162,10 +3268,13 @@ static void build_main_charger_screen(lv_obj_t* screen)
                           "%s/%dS/%s",
                           battery_type_names[STOCK_PRIMARY_SETTINGS.fields.task.chemistry],
                           STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells,
-                          get_task_mode_label(STOCK_SECONDARY_SETTINGS.fields.language_index,
+                          get_task_mode_label(ui_selected_language(),
                                               STOCK_PRIMARY_SETTINGS.fields.task.chemistry,
                                               STOCK_PRIMARY_SETTINGS.fields.task.task_mode));
-    const lv_coord_t title_inset = STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_JAPANESE ? 2 : 10;
+    const ui_language_t title_language = ui_selected_language();
+    const lv_coord_t    title_inset    = title_language == UI_LANGUAGE_JAPANESE  ? 2
+                                         : title_language == UI_LANGUAGE_DOGLISH ? 5
+                                                                                 : 10;
     lv_obj_align(dashboard_title_label, header, LV_ALIGN_IN_LEFT_MID, title_inset, 0);
     dashboard.voltage_current_panel = battery_gauge.panel;
     const bool dc_view              = is_dc_power_mode();
@@ -3180,10 +3289,11 @@ static void build_main_charger_screen(lv_obj_t* screen)
     dashboard_refresh_timer           = dashboard_refresh_task;
     if (dc_view)
     {
-        lv_label_set_text(dashboard_title_label,
-                          dc_power_session_mode == DC_POWER_SMOKE_STOPPER
-                              ? "Smoke Stopper"
-                              : dashboard_dc_power_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+        lv_label_set_text(
+            dashboard_title_label,
+            dc_power_session_mode == DC_POWER_SMOKE_STOPPER
+                ? UI_TEXT(system_setting_row_titles[SYSTEM_SETTING_ROW_SMOKE_STOPPER], ui_selected_language())
+                : UI_TEXT(dashboard_dc_power_titles, ui_selected_language()));
         set_dashboard_battery_widgets_hidden(true);
         lv_obj_set_hidden(dc_power_regulation_badge, dc_power_session_mode == DC_POWER_SMOKE_STOPPER);
     }
@@ -3358,7 +3468,7 @@ lv_obj_t* build_dc_power_battery_warning_dialog(lv_obj_t* parent)
     lv_obj_set_style(warning_panel, &cutoff_warning_panel_style);
     lv_obj_align(warning_panel, parent, LV_ALIGN_CENTER, 0, 0);
     title_label = lv_label_create(warning_panel, 0);
-    lv_label_set_text_fmt(title_label, "%s", dc_warning_title[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text_fmt(title_label, "%s", UI_TEXT(dc_warning_title, ui_selected_language()));
     lv_obj_set_style(title_label, &cutoff_warning_title_style);
     lv_obj_align(title_label, warning_panel, LV_ALIGN_IN_TOP_MID, 0, 4);
     warning_body_label = lv_label_create(warning_panel, 0);
@@ -3372,7 +3482,7 @@ lv_obj_t* build_dc_power_battery_warning_dialog(lv_obj_t* parent)
                       smoke_stopper ? (smoke_stopper_output_voltage_mv == SMOKE_STOPPER_PASSTHRU_MV
                                            ? "Output follows input.\nDo not connect a battery."
                                            : "Do not connect a battery.")
-                                    : dc_warning_message[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                    : UI_TEXT(dc_warning_message, ui_selected_language()));
     lv_obj_align(warning_body_label, warning_panel, LV_ALIGN_IN_TOP_LEFT, 4, 22);
     ok_button = lv_btn_create(warning_panel, 0);
     lv_obj_set_size(ok_button, 60, 16);
@@ -3390,7 +3500,7 @@ static void build_dc_power_menu(lv_obj_t* menu_panel, bool smoke_stopper)
 
 {
     lv_obj_t*     menu_widget;
-    const uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    const uint8_t language = ui_selected_language();
 
     init_shared_menu_list_styles(B6NEO_MENU_FONT);
     menu_widget           = lv_list_create(menu_panel, 0);
@@ -3402,12 +3512,13 @@ static void build_dc_power_menu(lv_obj_t* menu_panel, bool smoke_stopper)
     lv_list_set_style(dc_power_widgets.list, LV_LIST_STYLE_BG, &shared_menu_list_styles.background);
     lv_list_set_style(dc_power_widgets.list, LV_LIST_STYLE_SCRL, &shared_menu_list_styles.scrollable);
     dc_power_rows[DC_POWER_ROW_VOLTAGE] =
-        lv_list_add_btn(dc_power_widgets.list, NULL, dc_power_voltage_row_titles[language]);
-    dc_power_rows[DC_POWER_ROW_CURRENT] = lv_list_add_btn(dc_power_widgets.list, NULL, current_row_titles[language]);
+        lv_list_add_btn(dc_power_widgets.list, NULL, UI_TEXT(dc_power_voltage_row_titles, language));
+    dc_power_rows[DC_POWER_ROW_CURRENT] =
+        lv_list_add_btn(dc_power_widgets.list, NULL, UI_TEXT(current_row_titles, language));
     dc_power_rows[DC_POWER_ROW_START] =
-        lv_list_add_btn(dc_power_widgets.list, LV_SYMBOL_PLAY, start_row_titles[language]);
+        lv_list_add_btn(dc_power_widgets.list, LV_SYMBOL_PLAY, UI_TEXT(start_row_titles, language));
     dc_power_rows[DC_POWER_ROW_BACK] =
-        lv_list_add_btn(dc_power_widgets.list, LV_SYMBOL_LEFT, back_row_titles[language]);
+        lv_list_add_btn(dc_power_widgets.list, LV_SYMBOL_LEFT, UI_TEXT(back_row_titles, language));
     if (!smoke_stopper)
     {
         if (STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w != dc_power_widgets.last_input_limit_w)
@@ -3687,7 +3798,7 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
 
     lv_label_set_text_fmt(charge_setting_widgets.task_mode_label,
                           "%s",
-                          get_task_mode_label(STOCK_SECONDARY_SETTINGS.fields.language_index,
+                          get_task_mode_label(ui_selected_language(),
                                               STOCK_PRIMARY_SETTINGS.fields.task.chemistry,
                                               STOCK_PRIMARY_SETTINGS.fields.task.task_mode));
     lv_obj_align(charge_setting_widgets.task_mode_label,
@@ -3798,23 +3909,19 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
         charge_setting_row_visible[row_index] =
             row_index <= CHARGE_SETTING_ROW_CONDITION || row_index == CHARGE_SETTING_ROW_START;
     }
-    menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                  0,
-                                  battery_type_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(charge_setting_widgets.list, 0, UI_TEXT(battery_type_row_titles, ui_selected_language()));
     charge_setting_rows[CHARGE_SETTING_ROW_BATTERY_TYPE] = menu_widget;
     menu_widget                                          = lv_list_get_btn_label(menu_widget);
     lv_label_set_long_mode(menu_widget, LV_LABEL_LONG_CROP);
-    menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                  0,
-                                  cell_count_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(charge_setting_widgets.list, 0, UI_TEXT(cell_count_row_titles, ui_selected_language()));
     charge_setting_rows[CHARGE_SETTING_ROW_CELL_COUNT] = menu_widget;
-    menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                  0,
-                                  task_mode_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(charge_setting_widgets.list, 0, UI_TEXT(task_mode_row_titles, ui_selected_language()));
     charge_setting_rows[CHARGE_SETTING_ROW_TASK_MODE] = menu_widget;
-    menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                  0,
-                                  condition_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(charge_setting_widgets.list, 0, UI_TEXT(condition_row_titles, ui_selected_language()));
     charge_setting_rows[CHARGE_SETTING_ROW_CONDITION] = menu_widget;
     build_battery_type_value_label(menu_panel);
     build_battery_cell_value_label(menu_panel);
@@ -3828,9 +3935,8 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
     update_charge_setting_row_visibility();
     if (charge_setting_row_visible[CHARGE_SETTING_ROW_CHARGE_CURRENT] == 1)
     {
-        menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                      0,
-                                      charge_current_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+        menu_widget =
+            lv_list_add_btn(charge_setting_widgets.list, 0, UI_TEXT(charge_current_row_titles, ui_selected_language()));
         charge_setting_rows[CHARGE_SETTING_ROW_CHARGE_CURRENT] = menu_widget;
         build_charge_current_value_label(menu_panel, charge_setting_rows[CHARGE_SETTING_ROW_CHARGE_CURRENT]);
         lv_obj_set_event_cb(charge_setting_rows[CHARGE_SETTING_ROW_CHARGE_CURRENT], charge_setting_menu_event_cb);
@@ -3839,16 +3945,15 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
     {
         menu_widget = lv_list_add_btn(charge_setting_widgets.list,
                                       0,
-                                      discharge_current_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                      UI_TEXT(discharge_current_row_titles, ui_selected_language()));
         charge_setting_rows[CHARGE_SETTING_ROW_DISCHARGE_CURRENT] = menu_widget;
         build_discharge_current_value_label(menu_panel, charge_setting_rows[CHARGE_SETTING_ROW_DISCHARGE_CURRENT]);
         lv_obj_set_event_cb(charge_setting_rows[CHARGE_SETTING_ROW_DISCHARGE_CURRENT], charge_setting_menu_event_cb);
     }
     if (charge_setting_row_visible[CHARGE_SETTING_ROW_CYCLE_COUNT] == 1)
     {
-        menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                      0,
-                                      cycle_count_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+        menu_widget =
+            lv_list_add_btn(charge_setting_widgets.list, 0, UI_TEXT(cycle_count_row_titles, ui_selected_language()));
         charge_setting_rows[CHARGE_SETTING_ROW_CYCLE_COUNT] = menu_widget;
         menu_widget = lv_label_create(menu_panel, charge_setting_widgets.battery_type_label);
         charge_setting_widgets.cycle_count_label = menu_widget;
@@ -3869,9 +3974,8 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
     }
     if (charge_setting_row_visible[CHARGE_SETTING_ROW_CYCLE_DELAY] == 1)
     {
-        menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                      0,
-                                      cycle_delay_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+        menu_widget =
+            lv_list_add_btn(charge_setting_widgets.list, 0, UI_TEXT(cycle_delay_row_titles, ui_selected_language()));
         charge_setting_rows[CHARGE_SETTING_ROW_CYCLE_DELAY] = menu_widget;
         menu_widget = lv_label_create(menu_panel, charge_setting_widgets.battery_type_label);
         charge_setting_widgets.cycle_delay_label = menu_widget;
@@ -3882,7 +3986,7 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
         lv_label_set_text_fmt(menu_widget,
                               "%d %s",
                               (int)STOCK_PRIMARY_SETTINGS.fields.cycle_delay_minutes,
-                              localized_minute_unit(STOCK_SECONDARY_SETTINGS.fields.language_index));
+                              localized_minute_unit(ui_selected_language()));
         lv_obj_align(charge_setting_widgets.cycle_delay_label,
                      charge_setting_rows[CHARGE_SETTING_ROW_CYCLE_DELAY],
                      LV_ALIGN_IN_RIGHT_MID,
@@ -3895,7 +3999,7 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
     {
         menu_widget = lv_list_add_btn(charge_setting_widgets.list,
                                       0,
-                                      temperature_cutoff_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                      UI_TEXT(temperature_cutoff_row_titles, ui_selected_language()));
         charge_setting_rows[CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF] = menu_widget;
         menu_widget = lv_label_create(menu_panel, charge_setting_widgets.battery_type_label);
         charge_setting_widgets.temperature_cutoff_label = menu_widget;
@@ -3914,13 +4018,11 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
         lv_obj_set_auto_realign(charge_setting_widgets.temperature_cutoff_label, 1);
         lv_obj_set_event_cb(charge_setting_rows[CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF], charge_setting_menu_event_cb);
     }
-    menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                  LV_SYMBOL_PLAY,
-                                  start_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(charge_setting_widgets.list, LV_SYMBOL_PLAY, UI_TEXT(start_row_titles, ui_selected_language()));
     charge_setting_rows[CHARGE_SETTING_ROW_START] = menu_widget;
-    menu_widget = lv_list_add_btn(charge_setting_widgets.list,
-                                  LV_SYMBOL_LEFT,
-                                  back_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(charge_setting_widgets.list, LV_SYMBOL_LEFT, UI_TEXT(back_row_titles, ui_selected_language()));
     charge_setting_rows[CHARGE_SETTING_ROW_BACK] = menu_widget;
     lv_obj_set_event_cb(charge_setting_rows[CHARGE_SETTING_ROW_START], charge_setting_menu_event_cb);
     lv_obj_set_event_cb(charge_setting_rows[CHARGE_SETTING_ROW_BACK], charge_setting_menu_event_cb);
@@ -3999,32 +4101,30 @@ static void build_dc_input_source_menu(lv_obj_t* menu_panel)
     lv_list_set_style(dc_input_widgets.list, LV_LIST_STYLE_BTN_PR, &shared_menu_list_styles.pressed_row);
     lv_list_set_style(dc_input_widgets.list, LV_LIST_STYLE_BG, &shared_menu_list_styles.background);
     lv_list_set_style(dc_input_widgets.list, LV_LIST_STYLE_SCRL, &shared_menu_list_styles.scrollable);
-    menu_widget = lv_list_add_btn(dc_input_widgets.list,
-                                  0,
-                                  dc_input_profile_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(dc_input_widgets.list, 0, UI_TEXT(dc_input_profile_row_titles, ui_selected_language()));
     dc_input_rows[DC_INPUT_ROW_PROFILE] = menu_widget;
-    menu_widget = lv_list_add_btn(dc_input_widgets.list,
-                                  0,
-                                  dc_input_power_limit_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget =
+        lv_list_add_btn(dc_input_widgets.list, 0, UI_TEXT(dc_input_power_limit_row_titles, ui_selected_language()));
     dc_input_rows[DC_INPUT_ROW_POWER_LIMIT] = menu_widget;
     if (STOCK_SECONDARY_SETTINGS.fields.dc_input_profile == DC_INPUT_PROFILE_BATTERY)
     {
-        menu_widget = lv_list_add_btn(dc_input_widgets.list,
-                                      0,
-                                      dc_input_cutoff_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+        menu_widget =
+            lv_list_add_btn(dc_input_widgets.list, 0, UI_TEXT(dc_input_cutoff_row_titles, ui_selected_language()));
         dc_input_rows[DC_INPUT_ROW_VOLTAGE_CUTOFF] = menu_widget;
     }
-    menu_widget = lv_list_add_btn(dc_input_widgets.list,
-                                  LV_SYMBOL_LEFT,
-                                  dc_input_back_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    menu_widget                      = lv_list_add_btn(dc_input_widgets.list,
+                                                       LV_SYMBOL_LEFT,
+                                                       UI_TEXT(dc_input_back_row_titles, ui_selected_language()));
     dc_input_rows[DC_INPUT_ROW_BACK] = menu_widget;
     menu_widget                      = lv_label_create(menu_panel, 0);
     dc_input_widgets.profile_label   = menu_widget;
     lv_obj_set_style(dc_input_widgets.profile_label, &dc_input_value_style);
     lv_label_set_text_fmt(dc_input_widgets.profile_label,
                           "%s",
-                          dc_input_profile_labels[STOCK_SECONDARY_SETTINGS.fields.language_index]
-                                                 [STOCK_SECONDARY_SETTINGS.fields.dc_input_profile]);
+                          UI_TEXT_OPTION(dc_input_profile_labels,
+                                         ui_selected_language(),
+                                         STOCK_SECONDARY_SETTINGS.fields.dc_input_profile));
     lv_obj_align(dc_input_widgets.profile_label, dc_input_rows[DC_INPUT_ROW_PROFILE], LV_ALIGN_IN_RIGHT_MID, -6, 0);
     lv_obj_set_auto_realign(dc_input_widgets.profile_label, 1);
     menu_widget                      = lv_label_create(menu_panel, dc_input_widgets.profile_label);
@@ -4102,8 +4202,8 @@ static void build_battery_meter_screen(lv_obj_t* screen)
     battery_meter_widgets.title_label = lv_label_create(battery_meter_widgets.header, NULL);
     lv_obj_set_style(battery_meter_widgets.title_label, &battery_meter_title_style);
 
-    uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
-    lv_label_set_text_fmt(battery_meter_widgets.title_label, "%s", battery_meter_titles[language]);
+    uint8_t language = ui_selected_language();
+    lv_label_set_text_fmt(battery_meter_widgets.title_label, "%s", UI_TEXT(battery_meter_titles, language));
     lv_obj_align(battery_meter_widgets.title_label, battery_meter_widgets.header, LV_ALIGN_IN_LEFT_MID, 10, 0);
     battery_meter_widgets.units_label =
         lv_label_create(battery_meter_widgets.header, battery_meter_widgets.title_label);
@@ -4200,10 +4300,8 @@ void refresh_preference_menu_highlight(void)
 /* 0x08029DC8 - Build a warning for the selected cutoff setting. */
 lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_setting)
 {
-    const unsigned language_count =
-        sizeof(cutoff_warning_text_by_language) / sizeof(cutoff_warning_text_by_language[0]);
-    const uint8_t                language = STOCK_SECONDARY_SETTINGS.fields.language_index;
-    const cutoff_warning_text_t* text     = &cutoff_warning_text_by_language[language < language_count ? language : 0];
+    const cutoff_warning_text_t* text    = &cutoff_warning_text_by_language[ui_selected_language()];
+    const cutoff_warning_text_t* english = &cutoff_warning_text_by_language[UI_LANGUAGE_ENGLISH];
 
     lv_obj_t* dialog = lv_obj_create(parent, NULL);
     lv_obj_set_size(dialog, 154, 100);
@@ -4211,7 +4309,7 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
     lv_obj_align(dialog, parent, LV_ALIGN_CENTER, 0, 0);
 
     lv_obj_t* warning_title = lv_label_create(dialog, NULL);
-    lv_label_set_text(warning_title, text->title);
+    lv_label_set_text(warning_title, ui_text_or_english(text->title, english->title));
     lv_obj_set_style(warning_title, &cutoff_warning_title_style);
     lv_obj_align(warning_title, dialog, LV_ALIGN_IN_TOP_MID, 0, 4);
 
@@ -4232,21 +4330,23 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
     lv_obj_set_size(cutoff_threshold, 146, 0);
     lv_label_set_align(cutoff_threshold, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(cutoff_threshold, &cutoff_warning_body_style);
-    lv_label_set_text_fmt(cutoff_threshold, text->threshold_format, cutoff_text);
+    lv_label_set_text_fmt(cutoff_threshold,
+                          ui_text_or_english(text->threshold_format, english->threshold_format),
+                          cutoff_text);
     lv_obj_align(cutoff_threshold, dialog, LV_ALIGN_IN_TOP_LEFT, 4, 22);
 
     lv_obj_t* hazard_label = lv_label_create(dialog, NULL);
     lv_obj_set_size(hazard_label, 146, 0);
     lv_label_set_align(hazard_label, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(hazard_label, &cutoff_warning_body_style);
-    lv_label_set_text(hazard_label, text->hazard);
+    lv_label_set_text(hazard_label, ui_text_or_english(text->hazard, english->hazard));
     lv_obj_align(hazard_label, cutoff_threshold, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 0);
 
     lv_obj_t* continue_prompt = lv_label_create(dialog, NULL);
     lv_obj_set_size(continue_prompt, 146, 0);
     lv_label_set_align(continue_prompt, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(continue_prompt, &cutoff_warning_body_style);
-    lv_label_set_text(continue_prompt, text->continue_prompt);
+    lv_label_set_text(continue_prompt, ui_text_or_english(text->continue_prompt, english->continue_prompt));
     lv_obj_align(continue_prompt, hazard_label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 0);
 
     lv_obj_t* ok_button = lv_btn_create(dialog, NULL);
@@ -4342,11 +4442,11 @@ void refresh_voltage_calibration_selection_styles(void)
 void refresh_usb_pd_contract_display(void)
 {
     const usb_pd_input_status_t* status   = &usb_pd_input_status;
-    const uint8_t                language = STOCK_SECONDARY_SETTINGS.fields.language_index;
-    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], input_power_caption[language]);
+    const uint8_t                language = ui_selected_language();
+    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], UI_TEXT(input_power_caption, language));
     lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
-                      dc_power_voltage_row_titles[language]);
-    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], current_row_titles[language]);
+                      UI_TEXT(dc_power_voltage_row_titles, language));
+    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], UI_TEXT(current_row_titles, language));
     lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY],
                           "%0.2fW",
                           (double)usb_pd_contract_power_mw / 1000.0);
@@ -4572,7 +4672,7 @@ void update_endofchg_screen(lv_obj_t* screen)
 
 {
     task_parameters_menu_t* const menu     = &task_parameters_menu;
-    const uint8_t                 language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    const uint8_t                 language = ui_selected_language();
     lv_obj_t*                     new_widget;
 
     init_shared_menu_list_styles(B6NEO_MENU_FONT);
@@ -4586,15 +4686,15 @@ void update_endofchg_screen(lv_obj_t* screen)
     lv_list_set_style(menu->list, LV_LIST_STYLE_SCRL, &shared_menu_list_styles.scrollable);
     /* Menu rows in order are "Safety Timer:", "Max.Capacity:", "Trickle Charge:", "Holding Voltage:" and "Back". Titles
      * come from the active language. */
-    new_widget = lv_list_add_btn(menu->list, 0, safety_timer_row_title[language]);
+    new_widget = lv_list_add_btn(menu->list, 0, UI_TEXT(safety_timer_row_title, language));
     task_parameters_rows[TASK_PARAMETERS_ROW_SAFETY_TIMER] = new_widget;
-    new_widget = lv_list_add_btn(menu->list, 0, max_capacity_row_title[language]);
+    new_widget = lv_list_add_btn(menu->list, 0, UI_TEXT(max_capacity_row_title, language));
     task_parameters_rows[TASK_PARAMETERS_ROW_CAPACITY] = new_widget;
-    new_widget = lv_list_add_btn(menu->list, 0, trickle_charge_row_title[language]);
+    new_widget = lv_list_add_btn(menu->list, 0, UI_TEXT(trickle_charge_row_title, language));
     task_parameters_rows[TASK_PARAMETERS_ROW_TRICKLE_CHARGE] = new_widget;
-    new_widget = lv_list_add_btn(menu->list, 0, holding_voltage_row_title[language]);
+    new_widget = lv_list_add_btn(menu->list, 0, UI_TEXT(holding_voltage_row_title, language));
     task_parameters_rows[TASK_PARAMETERS_ROW_HOLDING_VOLTAGE] = new_widget;
-    new_widget = lv_list_add_btn(menu->list, LV_SYMBOL_LEFT, back_row_titles[language]);
+    new_widget = lv_list_add_btn(menu->list, LV_SYMBOL_LEFT, UI_TEXT(back_row_titles, language));
     task_parameters_rows[TASK_PARAMETERS_ROW_BACK] = new_widget;
     new_widget                                     = lv_label_create(screen, 0);
     /* Safety Timer shows "OFF" or a duration in minutes. Settings +0x0a enables it. */
@@ -4690,7 +4790,7 @@ void refresh_system_settings_menu_highlight(void)
 /* 0x08025744 - Build the localized Stop? confirmation dialog. */
 void update_stop_confirm_dialog(lv_obj_t* parent)
 {
-    const uint8_t                     language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    const uint8_t                     language = ui_selected_language();
     stop_confirmation_dialog_t* const dialog   = &stop_confirmation_dialog;
 
     lv_obj_t* root         = lv_obj_create(parent, NULL);
@@ -4700,7 +4800,7 @@ void update_stop_confirm_dialog(lv_obj_t* parent)
     lv_obj_align(root, parent, LV_ALIGN_CENTER, 0, 0);
     lv_label_set_align(dialog->question_label, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(dialog->question_label, &stop_confirmation_question_style);
-    lv_label_set_text(dialog->question_label, stop_question_by_language[language]);
+    lv_label_set_text(dialog->question_label, UI_TEXT(stop_question_by_language, language));
     lv_obj_align(dialog->question_label, root, LV_ALIGN_IN_TOP_MID, 0, 5);
 
     dialog->ok_label = lv_label_create(root, NULL);
@@ -4717,10 +4817,10 @@ void update_stop_confirm_dialog(lv_obj_t* parent)
     lv_label_set_text(dialog->key_icon_label, LV_SYMBOL_OK);
     lv_obj_align(dialog->key_icon_label, root, LV_ALIGN_IN_BOTTOM_MID, 0, -5);
     dialog->press_label = lv_label_create(root, dialog->question_label);
-    lv_label_set_text(dialog->press_label, press_caption_by_language[language]);
+    lv_label_set_text(dialog->press_label, UI_TEXT(press_caption_by_language, language));
     lv_obj_align(dialog->press_label, dialog->key_icon_label, LV_ALIGN_OUT_LEFT_MID, 0, 0);
     dialog->back_label = lv_label_create(root, dialog->question_label);
-    lv_label_set_text(dialog->back_label, back_row_titles[language]);
+    lv_label_set_text(dialog->back_label, UI_TEXT(back_row_titles, language));
     lv_obj_align(dialog->back_label, dialog->key_icon_label, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
 
     dialog->root = root;
@@ -4851,7 +4951,7 @@ static void update_charging_screen(lv_obj_t* charging_panel, bool dc_view)
     /* Localized status text. The English entry is "Rest" and starts hidden. */
     dashboard.status_label = lv_label_create(charging_panel, 0);
     lv_obj_set_style(dashboard.status_label, &dashboard_status_style);
-    lv_label_set_text(dashboard.status_label, dashboard_rest_status[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+    lv_label_set_text(dashboard.status_label, UI_TEXT(dashboard_rest_status, ui_selected_language()));
     lv_obj_align(dashboard.status_label, voltage_current_panel, LV_ALIGN_IN_RIGHT_MID, -15, 0);
     lv_obj_set_hidden(dashboard.status_label, 1);
     /* Rest countdown starts blank and hidden. */
@@ -4899,17 +4999,15 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
             lv_obj_set_hidden(dashboard.current_unit_label, 1);
             lv_obj_set_hidden(dashboard.voltage_unit_label, 1);
             lv_obj_set_hidden(dashboard.status_label, 0);
-            if (STOCK_SECONDARY_SETTINGS.fields.language_index < UI_LANGUAGE_RUSSIAN)
+            if (ui_selected_language() != UI_LANGUAGE_RUSSIAN)
             {
                 lv_obj_align(dashboard.status_label, dashboard.voltage_current_panel, LV_ALIGN_IN_RIGHT_MID, -15, -2);
-                lv_label_set_text(dashboard.status_label,
-                                  dashboard_rest_status[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                lv_label_set_text(dashboard.status_label, UI_TEXT(dashboard_rest_status, ui_selected_language()));
             }
-            else if (STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_RUSSIAN)
+            else if (ui_selected_language() == UI_LANGUAGE_RUSSIAN)
             {
                 lv_obj_align(dashboard.status_label, dashboard.voltage_current_panel, LV_ALIGN_IN_RIGHT_MID, -15, -2);
-                lv_label_set_text(dashboard.status_label,
-                                  dashboard_rest_status[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                lv_label_set_text(dashboard.status_label, UI_TEXT(dashboard_rest_status, ui_selected_language()));
             }
             lv_obj_set_hidden(rest_countdown_label, 0);
             const int32_t remaining_rest_seconds = STOCK_PRIMARY_SETTINGS.fields.cycle_delay_minutes * 60 -
@@ -4929,18 +5027,16 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
         lv_obj_set_hidden(dashboard.current_unit_label, 1);
         lv_obj_set_hidden(dashboard.voltage_unit_label, 1);
         lv_obj_set_hidden(dashboard.status_label, 0);
-        if (STOCK_SECONDARY_SETTINGS.fields.language_index < UI_LANGUAGE_RUSSIAN)
+        if (ui_selected_language() != UI_LANGUAGE_RUSSIAN)
         {
             lv_obj_align(dashboard.status_label, dashboard.voltage_current_panel, LV_ALIGN_IN_RIGHT_MID, -15, 0);
-            lv_label_set_text(dashboard.status_label,
-                              dashboard_done_status[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+            lv_label_set_text(dashboard.status_label, UI_TEXT(dashboard_done_status, ui_selected_language()));
         }
-        else if (STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_RUSSIAN)
+        else if (ui_selected_language() == UI_LANGUAGE_RUSSIAN)
         {
             lv_obj_align(dashboard.status_label, dashboard.voltage_current_panel, LV_ALIGN_IN_RIGHT_MID, -15, 0);
             lv_obj_set_style(dashboard.status_label, &dashboard_units_style);
-            lv_label_set_text(dashboard.status_label,
-                              dashboard_done_status[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+            lv_label_set_text(dashboard.status_label, UI_TEXT(dashboard_done_status, ui_selected_language()));
         }
         lv_obj_set_hidden(rest_countdown_label, 1);
     }
@@ -4966,7 +5062,7 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
                           "%s/%dS/%s",
                           battery_type_names[STOCK_PRIMARY_SETTINGS.fields.task.chemistry],
                           STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells,
-                          get_task_mode_label(STOCK_SECONDARY_SETTINGS.fields.language_index,
+                          get_task_mode_label(ui_selected_language(),
                                               STOCK_PRIMARY_SETTINGS.fields.task.chemistry,
                                               STOCK_PRIMARY_SETTINGS.fields.task.task_mode));
     return;
@@ -5249,9 +5345,9 @@ static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
     {
         if (runtime->output_mode == CHARGER_OUTPUT_RESISTANCE_TEST)
         {
-            lv_label_set_text(cell_monitor_total_label,
-                              battery_meter_test_messages[STOCK_SECONDARY_SETTINGS.fields.language_index]
-                                                         [BATTERY_METER_TEST_RUNNING]);
+            lv_label_set_text(
+                cell_monitor_total_label,
+                UI_TEXT_OPTION(battery_meter_test_messages, ui_selected_language(), BATTERY_METER_TEST_RUNNING));
         }
         else
         {
@@ -5311,9 +5407,9 @@ static void refresh_cell_monitor_measurements_or_input_view(void)
     refresh_cell_voltage_or_ir_values(display_pack_mv);
     if (cell_monitor_page < CELL_MONITOR_INPUT_SUPPLY)
     {
-        const uint8_t       language_index = STOCK_SECONDARY_SETTINGS.fields.language_index;
-        const ui_language_t language       = language_index < UI_LANGUAGE_COUNT ? language_index : UI_LANGUAGE_ENGLISH;
-        lv_label_set_text(cell_monitor_header.title_label, cell_monitor_titles[language][cell_monitor_page]);
+        const ui_language_t language = ui_selected_language();
+        lv_label_set_text(cell_monitor_header.title_label,
+                          UI_TEXT_OPTION(cell_monitor_titles, language, cell_monitor_page));
         lv_label_set_text(cell_monitor_header.units_label,
                           cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY ? "V" : "mΩ");
         lv_obj_align(cell_monitor_header.units_label, cell_monitor_header.panel, LV_ALIGN_IN_RIGHT_MID, -10, 0);
@@ -5330,13 +5426,13 @@ static void refresh_cell_monitor_measurements_or_input_view(void)
         {
             lv_label_set_text_fmt(cell_monitor_header.title_label,
                                   "DC %s",
-                                  input_source_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(input_source_caption, ui_selected_language()));
             lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY],
                                   "%s",
-                                  dc_power_voltage_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(dc_power_voltage_row_titles, ui_selected_language()));
             lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
                                   "%s",
-                                  input_cutoff_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(input_cutoff_caption, ui_selected_language()));
             lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], " ");
             lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY],
                                   "%0.2fV",
@@ -5348,7 +5444,7 @@ static void refresh_cell_monitor_measurements_or_input_view(void)
         }
         else
         {
-            if (STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_JAPANESE)
+            if (ui_selected_language() == UI_LANGUAGE_JAPANESE)
             {
                 lv_label_set_text_fmt(cell_monitor_header.title_label, "USB-C PD:");
             }
@@ -5356,7 +5452,7 @@ static void refresh_cell_monitor_measurements_or_input_view(void)
             {
                 lv_label_set_text_fmt(cell_monitor_header.title_label,
                                       "USB-C PD %s",
-                                      input_source_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                      UI_TEXT(input_source_caption, ui_selected_language()));
             }
             refresh_usb_pd_contract_display();
         }
@@ -5463,13 +5559,13 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
         {
             lv_label_set_text_fmt(cell_monitor_header.title_label,
                                   "DC %s",
-                                  input_source_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(input_source_caption, ui_selected_language()));
             lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY],
                                   "%s",
-                                  dc_power_voltage_row_titles[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(dc_power_voltage_row_titles, ui_selected_language()));
             lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
                                   "%s",
-                                  input_cutoff_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                  UI_TEXT(input_cutoff_caption, ui_selected_language()));
             lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], " ");
             /* PA5/IN5 input measurement and the saved DC low-voltage cutoff. */
             measured_input_volts = charger_input_state.input_voltage_mv / 1000.0f;
@@ -5484,7 +5580,7 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
         }
         else
         {
-            if (STOCK_SECONDARY_SETTINGS.fields.language_index == UI_LANGUAGE_JAPANESE)
+            if (ui_selected_language() == UI_LANGUAGE_JAPANESE)
             {
                 lv_label_set_text_fmt(cell_monitor_header.title_label, "USB-C PD:");
             }
@@ -5492,7 +5588,7 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
             {
                 lv_label_set_text_fmt(cell_monitor_header.title_label,
                                       "USB-C PD %s",
-                                      input_source_caption[STOCK_SECONDARY_SETTINGS.fields.language_index]);
+                                      UI_TEXT(input_source_caption, ui_selected_language()));
             }
             refresh_usb_pd_contract_display();
         }
@@ -5527,8 +5623,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
 static void refresh_battery_meter_screen(void)
 {
     refresh_battery_meter_readouts();
-    uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
-    lv_label_set_text_fmt(battery_meter_widgets.title_label, "%s", battery_meter_titles[language]);
+    uint8_t language = ui_selected_language();
+    lv_label_set_text_fmt(battery_meter_widgets.title_label, "%s", UI_TEXT(battery_meter_titles, language));
     refresh_battery_meter_units();
 }
 
@@ -5754,7 +5850,7 @@ static void refresh_dc_power_dashboard(void)
 {
     uint16_t      display_voltage_mv = charger_runtime_state.displayed_pack_voltage_mv;
     uint16_t      display_current_ma = charger_runtime_state.displayed_output_current_ma;
-    const uint8_t language           = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    const uint8_t language           = ui_selected_language();
     const bool    constant_voltage   = dc_power_regulation_mode != DC_POWER_CONSTANT_CURRENT;
     const bool    smoke_stopper      = dc_power_session_mode == DC_POWER_SMOKE_STOPPER;
 
@@ -5776,7 +5872,9 @@ static void refresh_dc_power_dashboard(void)
     dc_power_regulation_badge_style.body.grad_color = dc_power_regulation_badge_style.body.main_color;
     lv_obj_refresh_style(dc_power_regulation_badge);
     lv_label_set_text(dc_power_regulation_badge, constant_voltage ? "CV" : "CC");
-    lv_label_set_text(dashboard_title_label, smoke_stopper ? "Smoke Stopper" : dashboard_dc_power_titles[language]);
+    lv_label_set_text(dashboard_title_label,
+                      smoke_stopper ? UI_TEXT(system_setting_row_titles[SYSTEM_SETTING_ROW_SMOKE_STOPPER], language)
+                                    : UI_TEXT(dashboard_dc_power_titles, language));
     lv_label_set_text_fmt(dashboard.voltage_label, "%0.2f", display_voltage_mv / 1000.0f);
     lv_label_set_text_fmt(dashboard.current_label, "%0.2f", display_current_ma / 1000.0f);
     if (dashboard.power_label != NULL)
@@ -5803,7 +5901,7 @@ static void refresh_dc_power_dashboard(void)
     {
         lv_label_set_text_fmt(dashboard.elapsed_or_cycle_label,
                               "%s %0.2fV  %0.2fA",
-                              dashboard_dc_power_setpoint_captions[language],
+                              UI_TEXT(dashboard_dc_power_setpoint_captions, language),
                               STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv / 1000.0f,
                               STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma / 1000.0f);
     }
@@ -5855,9 +5953,9 @@ static void refresh_battery_meter_readouts(void)
         }
         lv_label_set_text_fmt(battery_meter_widgets.total_label, "Σ: %0.2fV", (double)(pack_mv / 1000.0f));
     }
-    uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    uint8_t language = ui_selected_language();
     lv_label_set_text(battery_meter_widgets.test_status_label,
-                      battery_meter_test_messages[language][battery_meter_test_status]);
+                      UI_TEXT_OPTION(battery_meter_test_messages, language, battery_meter_test_status));
     lv_obj_align(battery_meter_widgets.test_status_label,
                  battery_meter_widgets.measurement_panel,
                  LV_ALIGN_IN_BOTTOM_RIGHT,
@@ -6149,7 +6247,7 @@ bool open_charge_setting_editor(int row_index)
                                        120,
                                        settings->fields.cycle_delay_minutes,
                                        0,
-                                       localized_minute_unit(STOCK_SECONDARY_SETTINGS.fields.language_index),
+                                       localized_minute_unit(ui_selected_language()),
                                        cycle_delay_spinbox_event_cb,
                                        NULL);
         break;
@@ -6195,17 +6293,15 @@ bool open_charge_setting_editor(int row_index)
         menu_roller_background_style.body.padding.left = 0;
         if (chemistry <= BATTERY_CHEMISTRY_LIHV)
         {
-            lv_roller_set_options(roller, lithium_task_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
+            lv_roller_set_options(roller, UI_TEXT(lithium_task_picker_text, ui_selected_language()), 0);
         }
         else if (chemistry < BATTERY_CHEMISTRY_LEAD_ACID)
         {
-            lv_roller_set_options(roller, nickel_task_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
+            lv_roller_set_options(roller, UI_TEXT(nickel_task_picker_text, ui_selected_language()), 0);
         }
         else
         {
-            lv_roller_set_options(roller,
-                                  lead_acid_task_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index],
-                                  0);
+            lv_roller_set_options(roller, UI_TEXT(lead_acid_task_picker_text, ui_selected_language()), 0);
         }
         STOCK_PRIMARY_SETTINGS.fields.task.task_mode =
             STOCK_PRIMARY_SETTINGS.fields.task.remembered_task_modes[chemistry];
@@ -6231,7 +6327,7 @@ bool open_charge_setting_editor(int row_index)
 bool open_task_parameter_editor(int row_index)
 {
     const secondary_settings_record_t* settings = &STOCK_SECONDARY_SETTINGS;
-    const uint8_t                      language = settings->fields.language_index;
+    const uint8_t                      language = ui_selected_language();
     if (row_index == TASK_PARAMETERS_ROW_SAFETY_TIMER || row_index == TASK_PARAMETERS_ROW_CAPACITY)
     {
         const bool    is_timer     = row_index == TASK_PARAMETERS_ROW_SAFETY_TIMER;
@@ -6268,7 +6364,7 @@ bool open_task_parameter_editor(int row_index)
     }
 
     menu_roller_background_style.body.padding.left = 30;
-    lv_roller_set_options(roller, on_off_picker_text[language], LV_ROLLER_MODE_NORMAL);
+    lv_roller_set_options(roller, UI_TEXT(on_off_picker_text, language), LV_ROLLER_MODE_NORMAL);
     lv_roller_set_selected(roller,
                            is_trickle_charge ? settings->fields.trickle_charge_current_ma != 0
                                              : settings->fields.holding_voltage_enabled != 0,
@@ -6316,19 +6412,19 @@ bool open_system_settings_editor(preference_row_t row_index)
     case PREFERENCE_ROW_LANGUAGE:
         menu_roller_background_style.body.padding.left = 0;
         lv_roller_set_options(roller, language_picker_text, 0);
-        lv_roller_set_selected(roller, STOCK_SECONDARY_SETTINGS.fields.language_index, 1);
+        lv_roller_set_selected(roller, ui_selected_language(), 1);
         lv_obj_set_event_cb(roller, language_roller_event_cb);
         break;
     case PREFERENCE_ROW_COMPLETION_SIGNAL:
         menu_roller_background_style.body.padding.left = 15;
-        lv_roller_set_options(roller, completion_signal_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
+        lv_roller_set_options(roller, UI_TEXT(completion_signal_picker_text, ui_selected_language()), 0);
         lv_roller_set_selected(roller, STOCK_SECONDARY_SETTINGS.fields.repeat_completion_buzzer, 1);
         lv_obj_set_event_cb(roller, completion_signal_roller_event_cb);
         break;
     case PREFERENCE_ROW_STARTUP_WARNING:
         menu_roller_background_style.body.padding.left = 15;
         menu_roller_background_style.body.padding.left = 0;
-        lv_roller_set_options(roller, on_off_picker_text[STOCK_SECONDARY_SETTINGS.fields.language_index], 0);
+        lv_roller_set_options(roller, UI_TEXT(on_off_picker_text, ui_selected_language()), 0);
         lv_roller_set_selected(roller, STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled, 1);
         lv_obj_set_event_cb(roller, startup_warning_roller_event_cb);
         break;
@@ -6438,9 +6534,7 @@ void open_dc_input_source_setting_popup(dc_input_row_t popup_index)
         for (unsigned profile = DC_INPUT_PROFILE_ADAPTER; profile <= DC_INPUT_PROFILE_PSA100; ++profile)
         {
             lv_obj_t* const button =
-                lv_list_add_btn(list,
-                                NULL,
-                                dc_input_profile_labels[STOCK_SECONDARY_SETTINGS.fields.language_index][profile]);
+                lv_list_add_btn(list, NULL, UI_TEXT_OPTION(dc_input_profile_labels, ui_selected_language(), profile));
             if (button == NULL)
             {
                 lv_obj_del(popup);
@@ -6695,7 +6789,7 @@ static const char* get_charger_fault_message(charger_fault_code_t fault)
     {
         return "Output is active.\nStop it before\nstarting a test.";
     }
-    const uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    const uint8_t language = ui_selected_language();
     if (fault == CHARGER_FAULT_ADC_ACQUISITION)
     {
         return "ADC fault. Power cycle.";
@@ -6724,7 +6818,7 @@ static const char* get_charger_fault_message(charger_fault_code_t fault)
     {
         return "";
     }
-    return charger_fault_messages[language < FAULT_MESSAGE_LANGUAGE_COUNT ? language : 0][fault - 1];
+    return UI_TEXT_OPTION(charger_fault_messages, language, fault - 1);
 }
 
 static charger_output_mode_t get_dashboard_output_direction(void)
@@ -6861,7 +6955,7 @@ const char* localized_minute_unit(uint8_t language_index)
     {
         language_index = UI_LANGUAGE_ENGLISH;
     }
-    return minute_unit_by_language[language_index];
+    return UI_TEXT(minute_unit_by_language, language_index);
 }
 
 static lv_obj_t* create_numeric_editor(lv_obj_t*     parent,

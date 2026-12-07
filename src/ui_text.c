@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#include "nvm_config.h"
+
 const char* const battery_type_names[BATTERY_CHEMISTRY_COUNT] = {
     [BATTERY_CHEMISTRY_LIPO]      = "LiPo",
     [BATTERY_CHEMISTRY_LI_ION]    = "Li-ion",
@@ -13,32 +15,35 @@ const char* const battery_type_names[BATTERY_CHEMISTRY_COUNT] = {
     [BATTERY_CHEMISTRY_LEAD_ACID] = "PB",
 };
 
-const char* const factory_reset_question[6] = {
+const char* const factory_reset_question[UI_LANGUAGE_COUNT] = {
     "Restore Factory Settings?",
     "恢复出厂设置?",
     "ショキカスル?",
     "Werkseinst. Reset?",
     "Réglages d'usine?",
     "Сброс к завод.наст?",
+    "Restore Farftory Barkings?",
 };
 
-const char* const system_upgrade_question[6] = {
+const char* const system_upgrade_question[UI_LANGUAGE_COUNT] = {
     "System Upgrade?",
     "系统升级?",
     "システムコウシン?",
     "Sys. Upgrade?",
     "Mise à jour système?",
     "Обновление системы?",
+    "Sysarf Upbark?",
 };
 
 /* PSA100 is a SkyRC 20 V power supply. */
-const char* const dc_input_profile_labels[6][3] = {
+const char* const dc_input_profile_labels[UI_LANGUAGE_COUNT][3] = {
     {"Adapter", "Battery", "PSA100"},
     {"适配器 ", "电池 ", "PSA100 "},
     {"アダプタ ", "バッテリ ", "PSA100 "},
     {"Adapter", "Batterie", "PSA100"},
     {"Adaptateur", "Batterie", "PSA100"},
     {"Адаптер", "Батарея", "PSA100"},
+    {"Adarker", "Barkery", "PSA100"},
 };
 
 /* Lithium and nickel use all five slots. Lead-acid uses four. */
@@ -101,7 +106,23 @@ static const char* const task_mode_labels[UI_LANGUAGE_COUNT][BATTERY_CHEMISTRY_C
         [BATTERY_CHEMISTRY_NICD]      = {"Зарядка", "Повт. CHG", "Заряд-разряд", "Разряд-заряд", "Разрядка"},
         [BATTERY_CHEMISTRY_LEAD_ACID] = {"Стандартный", "Зарядка AGM", "Хол.Зарядка", "Разрядка", NULL},
     },
+    [UI_LANGUAGE_DOGLISH] =
+        {
+            [BATTERY_CHEMISTRY_LIPO]      = {"Barklance CHG", "Charf", "Storaf", "Discharf", "Pararf"},
+            [BATTERY_CHEMISTRY_LI_ION]    = {"Barklance CHG", "Charf", "Storaf", "Discharf", "Pararf"},
+            [BATTERY_CHEMISTRY_LIFE]      = {"Barklance CHG", "Charf", "Storaf", "Discharf", "Pararf"},
+            [BATTERY_CHEMISTRY_LIHV]      = {"Barklance CHG", "Charf", "Storaf", "Discharf", "Pararf"},
+            [BATTERY_CHEMISTRY_NIMH]      = {"Charf", "Re-Bark", "Cycle_C_D", "Cycle_D_C", "Discharf"},
+            [BATTERY_CHEMISTRY_NICD]      = {"Charf", "Re-Bark", "Cycle_C_D", "Cycle_D_C", "Discharf"},
+            [BATTERY_CHEMISTRY_LEAD_ACID] = {"Norwoof", "AGM Charf", "Cold Charf", "Discharf", NULL},
+        },
 };
+
+ui_language_t ui_selected_language(void)
+{
+    const uint8_t language = STOCK_SECONDARY_SETTINGS.fields.language_index;
+    return language < UI_LANGUAGE_COUNT ? (ui_language_t)language : UI_LANGUAGE_ENGLISH;
+}
 
 const char* get_task_mode_label(uint8_t language, battery_chemistry_t chemistry, uint8_t task_mode)
 {
@@ -109,7 +130,8 @@ const char* get_task_mode_label(uint8_t language, battery_chemistry_t chemistry,
     {
         return "";
     }
-    const char* label =
-        task_mode_labels[language < UI_LANGUAGE_COUNT ? language : UI_LANGUAGE_ENGLISH][chemistry][task_mode];
+    const ui_language_t selected = language < UI_LANGUAGE_COUNT ? (ui_language_t)language : UI_LANGUAGE_ENGLISH;
+    const char*         label    = ui_text_or_english(task_mode_labels[selected][chemistry][task_mode],
+                                                      task_mode_labels[UI_LANGUAGE_ENGLISH][chemistry][task_mode]);
     return label != NULL ? label : "";
 }
