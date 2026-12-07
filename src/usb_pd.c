@@ -65,11 +65,13 @@ static uint32_t          last_pd_service_ms;
 static HAL_StatusTypeDef pd_setup_result;
 static bool              pd_setup_pending;
 static bool              pd_had_contract;
+static usb_pd_contract_t last_pd_contract;
 static uint8_t           dc_input_startup_samples_remaining = DC_INPUT_STARTUP_SAMPLE_COUNT; /* 0x20000170 */
 static uint8_t           dc_input_out_of_range_count;                                        /* 0x20000183 */
 
 #if B6NEO_DEBUG
 static volatile usb_pd_simulation_t usb_pd_simulation;
+static usb_pd_contract_t            last_simulated_contract;
 #endif
 
 /* Stock v2.17 decompilation for porting review. The teardown suggests a Southchip SC2021A. The register behavior below
@@ -96,6 +98,7 @@ _Static_assert(offsetof(usb_pd_input_status_t, control_reg_20) == 0x36, "stock P
 static HAL_StatusTypeDef configure_usb_pd_input_controller(void);
 static void              poll_usb_pd_input_status(void);
 static bool              pd_status_is_fresh(void);
+static bool              pd_report_has_contract(void);
 static bool              pd_status_reports_dc(void);
 static bool              pd_contract_attempts_finished(void);
 
@@ -292,7 +295,11 @@ static void poll_usb_pd_input_status(void)
         return;
     }
 
-    pd_stale_reported       = false;
+    pd_stale_reported = false;
+    if (pd_report_has_contract())
+    {
+        last_pd_contract = (usb_pd_contract_t){status->contract_voltage_mv, status->contract_current_ma};
+    }
     const unsigned ready_10 = status->status_reg_10 & USB_PD_INPUT_STATUS_BIT;
     const unsigned ready_11 = status->status_reg_11 & USB_PD_INPUT_STATUS_BIT;
     if (ready_10 != ready_11)
@@ -393,7 +400,23 @@ void restart_dc_input_startup_window(void)
 bool usb_pd_reports_input_ready(void)
 {
     return pd_status_is_fresh() && charger_input_state.input_voltage_mv >= B6NEO_INPUT_ABSENT_THRESHOLD_MV &&
-           (usb_pd_input_status.status_reg_10 & USB_PD_INPUT_STATUS_BIT) != 0 &&
+           pd_report_has_contract();
+}
+
+usb_pd_contract_t usb_pd_last_contract(void)
+{
+#if B6NEO_DEBUG
+    if (usb_pd_simulation_is_active())
+    {
+        return last_simulated_contract;
+    }
+#endif
+    return last_pd_contract;
+}
+
+static bool pd_report_has_contract(void)
+{
+    return (usb_pd_input_status.status_reg_10 & USB_PD_INPUT_STATUS_BIT) != 0 &&
            (usb_pd_input_status.status_reg_11 & USB_PD_INPUT_STATUS_BIT) != 0 &&
            usb_pd_input_status.contract_voltage_mv != 0 && usb_pd_input_status.contract_current_ma != 0;
 }
@@ -447,6 +470,16 @@ void usb_pd_set_simulation(usb_pd_simulation_t mode)
     if ((unsigned)mode >= sizeof(simulated_contracts) / sizeof(simulated_contracts[0]) || mode == usb_pd_simulation)
     {
         return;
+    }
+
+    if (mode == USB_PD_SIMULATION_OFF)
+    {
+        last_simulated_contract = (usb_pd_contract_t){0};
+    }
+    else if (simulated_contracts[mode].current_ma != 0)
+    {
+        last_simulated_contract =
+            (usb_pd_contract_t){simulated_contracts[mode].voltage_mv, simulated_contracts[mode].current_ma};
     }
 
     /* Use the normal source and budget logic with a synthetic controller report. Input voltage still comes from the

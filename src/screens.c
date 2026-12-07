@@ -131,9 +131,11 @@ enum
 
 typedef enum
 {
-    CELL_MONITOR_SUPPLY_PRIMARY,
-    CELL_MONITOR_SUPPLY_SECONDARY,
-    CELL_MONITOR_SUPPLY_CURRENT,
+    CELL_MONITOR_SUPPLY_MEASURED,
+    CELL_MONITOR_SUPPLY_CUTOFF,
+    CELL_MONITOR_SUPPLY_PD_TITLE,
+    CELL_MONITOR_SUPPLY_PD_CONTRACT,
+    CELL_MONITOR_SUPPLY_PD_ERROR,
     CELL_MONITOR_SUPPLY_ROW_COUNT,
 } cell_monitor_supply_row_t;
 
@@ -322,7 +324,11 @@ static const lv_style_t master_warning_panel_style = {
 };
 static const lv_style_t master_warning_title_style = MASTER_TRANSPARENT_LABEL(B6NEO_MENU_FONT, LV_COLOR_RED, 2);
 static const lv_style_t master_warning_body_style  = MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_WHITE, 2);
-static const lv_style_t dashboard_detail_style     = MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_WHITE, -1);
+static const lv_style_t input_supply_pd_lost_title_style =
+    MASTER_TRANSPARENT_LABEL(B6NEO_MENU_FONT, LV_COLOR_FROM16(0xB800), 0);
+static const lv_style_t input_supply_pd_lost_detail_style =
+    MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_FROM16(0xB800), 0);
+static const lv_style_t dashboard_detail_style = MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_WHITE, -1);
 static const lv_style_t master_dc_power_warning_body_style =
     MASTER_TRANSPARENT_LABEL(B6NEO_MENU_FONT, LV_COLOR_WHITE, 2);
 static const lv_style_t master_warning_ok_button_style =
@@ -519,8 +525,8 @@ static battery_meter_widgets_t battery_meter_widgets = {0};
 
 static cell_monitor_header_t        cell_monitor_header        = {0};
 static voltage_calibration_header_t voltage_calibration_header = {0}; /* Stock 0x20002D50. */
-static lv_obj_t*                    cell_monitor_input_captions[CELL_MONITOR_SUPPLY_ROW_COUNT];
-static lv_obj_t*                    cell_monitor_input_values[CELL_MONITOR_SUPPLY_ROW_COUNT];
+static lv_obj_t*                    cell_monitor_input_panel;
+static lv_obj_t*                    cell_monitor_input_rows[CELL_MONITOR_SUPPLY_ROW_COUNT];
 static lv_obj_t*                    cell_monitor_charge_cycle_labels[NICKEL_CYCLE_HISTORY_LENGTH];
 static lv_obj_t*                    cell_monitor_discharge_cycle_labels[NICKEL_CYCLE_HISTORY_LENGTH];
 static lv_task_t*                   voltage_calibration_refresh_timer; /* Stock 0x20002D6C. */
@@ -693,10 +699,11 @@ static void        cell_monitor_refresh_task(lv_task_t* task);
 static void        main_charger_screen_refresh_task(lv_task_t* task);
 static void        update_charging_screen(lv_obj_t* charging_panel, bool dc_view);
 
-void build_voltage_calibration_screen(lv_obj_t* screen);
-void refresh_usb_pd_contract_display(void);
-void update_endofchg_screen(lv_obj_t* screen);
-void update_charge_setting_row_visibility(void);
+void        build_voltage_calibration_screen(lv_obj_t* screen);
+static void refresh_cell_monitor_input_supply(void);
+static bool cell_monitor_input_loss_visible(void);
+void        update_endofchg_screen(lv_obj_t* screen);
+void        update_charge_setting_row_visibility(void);
 
 // -----------------------------------------------------------------------------
 // Screen Management
@@ -1883,75 +1890,32 @@ static void build_cell_monitor_cycle_columns(lv_obj_t*  panel,
     return;
 }
 
-/* 0x0801F7DC - Create three caption/value pairs for the DC/USB-C input page of Cell Monitor. */
+/* Build the five lines shared by both Cell Monitor layouts. */
 static void build_cell_monitor_input_supply_labels(lv_obj_t* monitor_panel)
-
 {
+    static const lv_coord_t row_y[CELL_MONITOR_SUPPLY_ROW_COUNT] = {4, 25, 44, 66, 81};
+    cell_monitor_input_panel                                     = lv_obj_create(monitor_panel, NULL);
+    lv_obj_set_style(cell_monitor_input_panel, &lv_style_transp_tight);
+    lv_obj_set_size(cell_monitor_input_panel, lv_obj_get_width(monitor_panel), lv_obj_get_height(monitor_panel));
+    lv_obj_set_pos(cell_monitor_input_panel, 0, 0);
 
-    cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY] = lv_label_create(monitor_panel, NULL);
-    lv_label_set_long_mode(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], LV_LABEL_LONG_CROP);
-    if (ui_selected_language() == UI_LANGUAGE_JAPANESE)
+    for (unsigned row = 0; row < CELL_MONITOR_SUPPLY_ROW_COUNT; ++row)
     {
-        lv_obj_set_size(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], 90, 22);
+        const bool       normal_font = row == CELL_MONITOR_SUPPLY_MEASURED || row == CELL_MONITOR_SUPPLY_PD_TITLE;
+        const bool       centered    = row >= CELL_MONITOR_SUPPLY_PD_TITLE;
+        const lv_coord_t inset       = centered ? 0 : 8;
+        lv_obj_t*        label       = lv_label_create(cell_monitor_input_panel, NULL);
+        cell_monitor_input_rows[row] = label;
+        lv_obj_set_style(label, normal_font ? &cell_monitor_caption_style : &dashboard_detail_style);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_CROP);
+        lv_obj_set_size(label, lv_obj_get_width(cell_monitor_input_panel) - 2 * inset, normal_font ? 21 : 15);
+        lv_label_set_align(label, centered ? LV_LABEL_ALIGN_CENTER : LV_LABEL_ALIGN_LEFT);
+        lv_obj_set_pos(label, inset, row_y[row]);
+        lv_label_set_text(label, "");
     }
-    else if (ui_selected_language() == UI_LANGUAGE_RUSSIAN)
-    {
-        lv_obj_set_size(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], 98, 22);
-    }
-    else
-    {
-        lv_obj_set_size(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], 70, 22);
-    }
-    lv_obj_set_style(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], &cell_monitor_caption_style);
-    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], " ");
-    lv_label_set_align(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], LV_LABEL_ALIGN_RIGHT);
-    lv_obj_align(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], monitor_panel, LV_ALIGN_IN_TOP_LEFT, 0, 10);
-    cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY] =
-        lv_label_create(monitor_panel, cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY]);
-    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY], " ");
-    lv_obj_align(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
-                 cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY],
-                 LV_ALIGN_OUT_BOTTOM_RIGHT,
-                 0,
-                 0);
-    cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT] =
-        lv_label_create(monitor_panel, cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY]);
-    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], " ");
-    lv_obj_align(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT],
-                 cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
-                 LV_ALIGN_OUT_BOTTOM_RIGHT,
-                 0,
-                 0);
-    cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY] =
-        lv_label_create(monitor_panel, cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY]);
-    lv_obj_set_size(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY], 80, 22);
-    lv_obj_set_style(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY], &cell_monitor_caption_style);
-    lv_label_set_text(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY], " ");
-    lv_label_set_align(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY], LV_LABEL_ALIGN_LEFT);
-    lv_obj_align(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY],
-                 cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY],
-                 LV_ALIGN_OUT_RIGHT_MID,
-                 10,
-                 0);
-    cell_monitor_input_values[CELL_MONITOR_SUPPLY_SECONDARY] =
-        lv_label_create(monitor_panel, cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY]);
-    lv_label_set_text(cell_monitor_input_values[CELL_MONITOR_SUPPLY_SECONDARY], " ");
-    lv_label_set_align(cell_monitor_input_values[CELL_MONITOR_SUPPLY_SECONDARY], LV_LABEL_ALIGN_LEFT);
-    lv_obj_align(cell_monitor_input_values[CELL_MONITOR_SUPPLY_SECONDARY],
-                 cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
-                 LV_ALIGN_OUT_RIGHT_MID,
-                 10,
-                 0);
-    cell_monitor_input_values[CELL_MONITOR_SUPPLY_CURRENT] =
-        lv_label_create(monitor_panel, cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY]);
-    lv_label_set_text(cell_monitor_input_values[CELL_MONITOR_SUPPLY_CURRENT], " ");
-    lv_label_set_align(cell_monitor_input_values[CELL_MONITOR_SUPPLY_CURRENT], LV_LABEL_ALIGN_LEFT);
-    lv_obj_align(cell_monitor_input_values[CELL_MONITOR_SUPPLY_CURRENT],
-                 cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT],
-                 LV_ALIGN_OUT_RIGHT_MID,
-                 10,
-                 0);
-    return;
+    lv_label_set_text(cell_monitor_input_rows[CELL_MONITOR_SUPPLY_PD_TITLE], "USB-C PD");
+    lv_label_set_text(cell_monitor_input_rows[CELL_MONITOR_SUPPLY_PD_ERROR], "(error)");
+    lv_obj_set_hidden(cell_monitor_input_panel, true);
 }
 
 /* 0x0801F2B0 - Build the Preference list and its current-value labels. */
@@ -2182,54 +2146,11 @@ static void build_cell_monitor_screen(lv_obj_t* screen)
             lv_label_set_text(cell_monitor_charge_cycle_labels[cycle_row], "");
             lv_label_set_text(cell_monitor_discharge_cycle_labels[cycle_row], "");
         }
-        lv_label_set_text(cell_monitor_header.units_label, " ");
-        if (usb_pd_source_active == 0)
-        {
-            lv_label_set_text_fmt(cell_monitor_header.title_label,
-                                  "DC %s",
-                                  UI_TEXT(input_source_caption, ui_selected_language()));
-            lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY],
-                                  "%s",
-                                  UI_TEXT(dc_power_voltage_row_titles, ui_selected_language()));
-            lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
-                                  "%s",
-                                  UI_TEXT(input_cutoff_caption, ui_selected_language()));
-            lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], " ");
-            lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY],
-                                  "%0.2fV",
-                                  (double)charger_input_state.input_voltage_mv / 1000.0);
-            lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_SECONDARY],
-                                  "%0.2fV",
-                                  (double)STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv / 1000.0);
-            lv_label_set_text(cell_monitor_input_values[CELL_MONITOR_SUPPLY_CURRENT], " ");
-        }
-        else
-        {
-            if (ui_selected_language() == UI_LANGUAGE_JAPANESE)
-            {
-                lv_label_set_text_fmt(cell_monitor_header.title_label, "USB-C PD:");
-            }
-            else
-            {
-                lv_label_set_text_fmt(cell_monitor_header.title_label,
-                                      "USB-C PD %s",
-                                      UI_TEXT(input_source_caption, ui_selected_language()));
-            }
-            refresh_usb_pd_contract_display();
-        }
     }
     dc_power_mode = is_dc_power_mode();
     if (dc_power_mode != 0)
     {
         cell_monitor_page = CELL_MONITOR_INPUT_SUPPLY;
-        if (cell_monitor_cycle_layout == 0)
-        {
-            refresh_cell_monitor_measurements_or_input_view();
-        }
-        else
-        {
-            refresh_cell_monitor_cycle_or_input_view();
-        }
     }
     cell_monitor_update_task =
         lv_task_create(cell_monitor_refresh_task, TELEMETRY_REFRESH_PERIOD_MS, LV_TASK_PRIO_MID, NULL);
@@ -3551,25 +3472,61 @@ void refresh_voltage_calibration_selection_styles(void)
     lv_obj_refresh_style(previous_label);
 }
 
-/* 0x08029750 - Refresh the USB-C contract power, voltage and current labels. The current is the reported contract
- * limit. Live current comes from a separate sense path. */
-void refresh_usb_pd_contract_display(void)
+static void refresh_cell_monitor_input_supply(void)
 {
-    const usb_pd_input_status_t* status   = &usb_pd_input_status;
-    const uint8_t                language = ui_selected_language();
-    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY], UI_TEXT(input_power_caption, language));
-    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
-                      UI_TEXT(dc_power_voltage_row_titles, language));
-    lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], UI_TEXT(current_row_titles, language));
-    lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY],
-                          "%0.2fW",
-                          (double)usb_pd_contract_power_mw / 1000.0);
-    lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_SECONDARY],
-                          "%0.2fV",
-                          (double)status->contract_voltage_mv / 1000.0);
-    lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_CURRENT],
-                          "%0.2fA",
-                          (double)status->contract_current_ma / 1000.0);
+    const ui_language_t language = ui_selected_language();
+    const char* const   caption  = UI_TEXT(input_source_caption, language);
+    if (language == UI_LANGUAGE_ENGLISH || language == UI_LANGUAGE_DOGLISH)
+    {
+        lv_label_set_text(cell_monitor_header.title_label, caption);
+    }
+    else
+    {
+        lv_label_set_text_fmt(cell_monitor_header.title_label, "Pwr %s", caption);
+    }
+    lv_label_set_text(cell_monitor_header.units_label, "");
+    lv_obj_set_hidden(cell_monitor_input_panel, false);
+    lv_label_set_text_fmt(cell_monitor_input_rows[CELL_MONITOR_SUPPLY_MEASURED],
+                          "%s %0.2fV",
+                          UI_TEXT(dc_power_voltage_row_titles, language),
+                          charger_input_state.input_voltage_mv / 1000.0);
+    lv_label_set_text_fmt(cell_monitor_input_rows[CELL_MONITOR_SUPPLY_CUTOFF],
+                          "%s %0.2fV",
+                          UI_TEXT(input_cutoff_caption, language),
+                          STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv / 1000.0);
+
+    const usb_pd_contract_t contract      = usb_pd_last_contract();
+    const bool              seen_contract = contract.voltage_mv != 0;
+    const bool              lost_contract = seen_contract && !usb_pd_reports_input_ready();
+    lv_obj_t* const         title         = cell_monitor_input_rows[CELL_MONITOR_SUPPLY_PD_TITLE];
+    lv_obj_t* const         data          = cell_monitor_input_rows[CELL_MONITOR_SUPPLY_PD_CONTRACT];
+    lv_obj_t* const         error         = cell_monitor_input_rows[CELL_MONITOR_SUPPLY_PD_ERROR];
+    lv_obj_set_hidden(title, !seen_contract);
+    lv_obj_set_hidden(data, !seen_contract);
+    lv_obj_set_hidden(error, !lost_contract);
+    if (seen_contract)
+    {
+        lv_obj_set_style(title, lost_contract ? &input_supply_pd_lost_title_style : &cell_monitor_caption_style);
+        lv_obj_set_style(data, lost_contract ? &input_supply_pd_lost_detail_style : &dashboard_detail_style);
+        lv_obj_set_style(error, &input_supply_pd_lost_detail_style);
+
+        const uint32_t power_uw = (uint32_t)contract.voltage_mv * contract.current_ma;
+        lv_label_set_text_fmt(data,
+                              "%uW/%uV/%uA",
+                              (unsigned)(power_uw / 1000000u + (power_uw % 1000000u >= 500000u)),
+                              (contract.voltage_mv + 500u) / 1000u,
+                              (contract.current_ma + 500u) / 1000u);
+    }
+}
+
+/* Keep the loss visible if the idle input rail subsequently falls below its DC cutoff. */
+static bool cell_monitor_input_loss_visible(void)
+{
+    return cell_monitor_page == CELL_MONITOR_INPUT_SUPPLY &&
+           STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE &&
+           charger_input_state.fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE &&
+           charger_control_state.fault_code == CHARGER_FAULT_NONE && usb_pd_last_contract().voltage_mv != 0 &&
+           !usb_pd_reports_input_ready();
 }
 
 /* 0x08024D4C - Refresh the factory calibration measurements and status banner. */
@@ -4515,7 +4472,6 @@ void update_condition_preset_label_color(void)
 static void refresh_cell_monitor_measurements_or_input_view(void)
 
 {
-    unsigned widget_index;
     uint16_t display_pack_mv;
     get_dashboard_pack_voltage(&display_pack_mv);
     refresh_cell_voltage_or_ir_values(display_pack_mv);
@@ -4527,51 +4483,14 @@ static void refresh_cell_monitor_measurements_or_input_view(void)
         lv_label_set_text(cell_monitor_header.units_label,
                           cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY ? "V" : "mΩ");
         lv_obj_align(cell_monitor_header.units_label, cell_monitor_header.panel, LV_ALIGN_IN_RIGHT_MID, -10, 0);
-        for (widget_index = 0; widget_index < CELL_MONITOR_SUPPLY_ROW_COUNT; widget_index = widget_index + 1 & 0xff)
-        {
-            lv_label_set_text(cell_monitor_input_captions[widget_index], " ");
-            lv_label_set_text(cell_monitor_input_values[widget_index], " ");
-        }
+        lv_obj_set_hidden(cell_monitor_input_panel, true);
     }
     else if (cell_monitor_page == CELL_MONITOR_INPUT_SUPPLY)
     {
-        lv_label_set_text(cell_monitor_header.units_label, " ");
-        if (usb_pd_source_active == 0)
-        {
-            lv_label_set_text_fmt(cell_monitor_header.title_label,
-                                  "DC %s",
-                                  UI_TEXT(input_source_caption, ui_selected_language()));
-            lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY],
-                                  "%s",
-                                  UI_TEXT(dc_power_voltage_row_titles, ui_selected_language()));
-            lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
-                                  "%s",
-                                  UI_TEXT(input_cutoff_caption, ui_selected_language()));
-            lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], " ");
-            lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY],
-                                  "%0.2fV",
-                                  (double)charger_input_state.input_voltage_mv / 1000.0);
-            lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_SECONDARY],
-                                  "%0.2fV",
-                                  (double)STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv / 1000.0);
-            lv_label_set_text(cell_monitor_input_values[CELL_MONITOR_SUPPLY_CURRENT], " ");
-        }
-        else
-        {
-            if (ui_selected_language() == UI_LANGUAGE_JAPANESE)
-            {
-                lv_label_set_text_fmt(cell_monitor_header.title_label, "USB-C PD:");
-            }
-            else
-            {
-                lv_label_set_text_fmt(cell_monitor_header.title_label,
-                                      "USB-C PD %s",
-                                      UI_TEXT(input_source_caption, ui_selected_language()));
-            }
-            refresh_usb_pd_contract_display();
-        }
+        refresh_cell_monitor_input_supply();
     }
-    if (((input_transition_state == INPUT_TRANSITION_UNOBSERVED) ||
+    if (!cell_monitor_input_loss_visible() &&
+        ((input_transition_state == INPUT_TRANSITION_UNOBSERVED) ||
          (input_transition_state == INPUT_TRANSITION_MAIN_SUPPLY_PRESENT)) &&
         ((charger_input_state.fault_code != CHARGER_FAULT_NONE ||
           (charger_control_state.fault_code != CHARGER_FAULT_NONE))))
@@ -4598,12 +4517,15 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     unsigned history_slot;
     unsigned charge_seconds;
     unsigned discharge_seconds;
-    float    measured_input_volts;
-    float    input_cutoff_volts;
 
     const uint8_t task_mode = STOCK_PRIMARY_SETTINGS.fields.task.task_mode;
     const bool    shows_cycle_history =
         task_mode == NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE || task_mode == NICKEL_TASK_CYCLE_DISCHARGE_THEN_CHARGE;
+
+    if (cell_monitor_page < CELL_MONITOR_INPUT_SUPPLY)
+    {
+        lv_obj_set_hidden(cell_monitor_input_panel, true);
+    }
 
     /* Page 0 shows capacity and page 1 shows time for Cycle-C-D or Cycle-D-C. Settings +0x14 holds the cycle count.
      * Blank unused rows through slot 5. */
@@ -4666,46 +4588,7 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     }
     else
     {
-        lv_label_set_text(cell_monitor_header.units_label, " ");
-        /* Input page. DC shows Voltage and Cut off. USB-C shows the negotiated power, voltage and current via
-         * refresh_usb_pd_contract_display. */
-        if (usb_pd_source_active == 0)
-        {
-            lv_label_set_text_fmt(cell_monitor_header.title_label,
-                                  "DC %s",
-                                  UI_TEXT(input_source_caption, ui_selected_language()));
-            lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_PRIMARY],
-                                  "%s",
-                                  UI_TEXT(dc_power_voltage_row_titles, ui_selected_language()));
-            lv_label_set_text_fmt(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_SECONDARY],
-                                  "%s",
-                                  UI_TEXT(input_cutoff_caption, ui_selected_language()));
-            lv_label_set_text(cell_monitor_input_captions[CELL_MONITOR_SUPPLY_CURRENT], " ");
-            /* PA5/IN5 input measurement and the saved DC low-voltage cutoff. */
-            measured_input_volts = charger_input_state.input_voltage_mv / 1000.0f;
-            lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_PRIMARY],
-                                  "%0.2fV",
-                                  (double)measured_input_volts);
-            input_cutoff_volts = STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv / 1000.0f;
-            lv_label_set_text_fmt(cell_monitor_input_values[CELL_MONITOR_SUPPLY_SECONDARY],
-                                  "%0.2fV",
-                                  (double)input_cutoff_volts);
-            lv_label_set_text(cell_monitor_input_values[CELL_MONITOR_SUPPLY_CURRENT], " ");
-        }
-        else
-        {
-            if (ui_selected_language() == UI_LANGUAGE_JAPANESE)
-            {
-                lv_label_set_text_fmt(cell_monitor_header.title_label, "USB-C PD:");
-            }
-            else
-            {
-                lv_label_set_text_fmt(cell_monitor_header.title_label,
-                                      "USB-C PD %s",
-                                      UI_TEXT(input_source_caption, ui_selected_language()));
-            }
-            refresh_usb_pd_contract_display();
-        }
+        refresh_cell_monitor_input_supply();
         for (cycle_number = 0; cycle_number < 5; cycle_number = cycle_number + 1 & 0xff)
         {
             lv_label_set_text(cell_monitor_charge_cycle_labels[cycle_number], "");
@@ -4714,7 +4597,8 @@ static void refresh_cell_monitor_cycle_or_input_view(void)
     }
     /* Exit back to screen 1 on a qualifying input fault. Runtime +1 == 0xFE also requests exit once per error using the
      * latch below. */
-    if (((input_transition_state == INPUT_TRANSITION_UNOBSERVED) ||
+    if (!cell_monitor_input_loss_visible() &&
+        ((input_transition_state == INPUT_TRANSITION_UNOBSERVED) ||
          (input_transition_state == INPUT_TRANSITION_MAIN_SUPPLY_PRESENT)) &&
         ((charger_input_state.fault_code != CHARGER_FAULT_NONE ||
           (charger_control_state.fault_code != CHARGER_FAULT_NONE))))

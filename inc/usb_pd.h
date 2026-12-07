@@ -16,6 +16,15 @@
 extern usb_pd_input_status_t usb_pd_input_status;
 extern uint8_t               usb_pd_source_active;
 
+typedef struct
+{
+    uint16_t voltage_mv;
+    uint16_t current_ma;
+} usb_pd_contract_t;
+
+/* Last complete controller contract since boot. Zero voltage means none seen. */
+usb_pd_contract_t usb_pd_last_contract(void);
+
 #if B6NEO_DEBUG
 typedef enum
 {

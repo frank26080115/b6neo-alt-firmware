@@ -11,7 +11,7 @@
  * Leave at 0 for periodic gate-drive
  * refresh. Continuous high-side drive is unverified on this board. */
 #ifndef B6NEO_SMOKE_STOPPER_STATIC_PWM
-#define B6NEO_SMOKE_STOPPER_STATIC_PWM 1
+#define B6NEO_SMOKE_STOPPER_STATIC_PWM 0
 #endif
 
 #endif /* B6NEO_CONFIG_H */

@@ -191,13 +191,13 @@ const char* const firmware_version_caption[UI_LANGUAGE_COUNT] = {
 };
 
 const char* const input_source_caption[UI_LANGUAGE_COUNT] = {
-    "Input:",
-    "输入:",
-    "ニュウリョク:",
-    "Eingang:",
-    "Entrée:",
-    "Вход:",
-    "Inpawt:",
+    "Input",
+    "输入",
+    "ニュウリョク",
+    "Eingang",
+    "Entrée",
+    "Вход",
+    "Inpawt",
 };
 
 const char* const task_parameters_title[UI_LANGUAGE_COUNT] = {

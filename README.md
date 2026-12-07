@@ -5,7 +5,7 @@ Alternative firmware for the original SkyRC B6neo.
 ## Added New Features
 
 - Redesigned main dashboard display, shows cell voltages
-- Smoke Stopper Mode, with an instant cutoff and in-rush limiting
+- Smoke Stopper Mode, with an instant cutoff and soft-start for in-rush
 - A way to manually perform a battery internal resistance test
 - Way better number selection that actually makes sense
 - USB command line interface
