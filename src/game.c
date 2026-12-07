@@ -7,6 +7,7 @@
 
 #include "charge_mgnt.h"
 #include "game_conf.h"
+#include "nvm_config.h"
 #include "screens.h"
 #include "stm32f1xx_hal.h"
 #include "ui_color.h"
@@ -20,6 +21,13 @@ static const lv_style_t game_style = {
     .body  = {.main_color = LV_COLOR_FROM16(0x8C51), .grad_color = LV_COLOR_FROM16(0x8C51), .opa = LV_OPA_COVER},
     .text  = {.color = LV_COLOR_RED, .font = B6NEO_SMALL_FONT, .opa = LV_OPA_COVER},
     .image = {.opa = LV_OPA_COVER},
+};
+
+static const lv_style_t charge_complete_style = {
+#if LV_USE_DEBUG && LV_USE_ASSERT_STYLE
+    .debug_sentinel = LV_STYLE_DEGUG_SENTINEL_VALUE,
+#endif
+    .text = {.color = LV_COLOR_FROM16(0x0220), .font = B6NEO_SMALL_FONT, .opa = LV_OPA_COVER},
 };
 
 _Static_assert(GAME_ENTRY_TAPS >= 2u && GAME_ENTRY_TAPS <= UINT8_MAX, "Game entry requires consecutive taps");
@@ -48,11 +56,13 @@ typedef struct
     uint16_t    observed_faults;
     uint16_t    shown_centivolts;
     uint16_t    shown_centiamps;
+    uint16_t    shown_target_centivolts;
     lv_coord_t  play_top;
     game_lane_t battery_lane;
     bool        shot_visible;
     bool        lost;
-    char        telemetry_text[24];
+    bool        shown_charge_complete;
+    char        telemetry_text[32];
 } game_state_t;
 
 LV_IMG_DECLARE(game_battery);
@@ -72,6 +82,8 @@ static void      show_explosion(uint32_t now_ms);
 static bool      battery_collides(int32_t next_x);
 static void      position_extinguisher(lv_coord_t y);
 static void      refresh_telemetry(uint32_t now_ms);
+static bool      is_game_charge_complete(void);
+static uint16_t  charge_target_centivolts(void);
 static uint16_t  read_charger_faults(void);
 
 bool game_check_entry_gesture(b6neo_keypad_action_t action, bool on_dashboard)
@@ -129,6 +141,8 @@ void game_open(void)
     }
 
     lv_obj_set_style(game.telemetry, &game_style);
+    lv_label_set_align(game.telemetry, LV_LABEL_ALIGN_LEFT);
+    lv_obj_set_pos(game.telemetry, 3, 1);
     game.play_top         = B6NEO_SMALL_FONT->line_height + 2;
     game.observed_faults  = read_charger_faults();
     const uint32_t now_ms = HAL_GetTick();
@@ -305,24 +319,75 @@ static lv_obj_t* create_sprite(const lv_img_dsc_t* sprite)
 
 static void refresh_telemetry(uint32_t now_ms)
 {
-    game.last_telemetry_ms    = now_ms;
-    const uint16_t centivolts = charger_runtime_state.output_voltage_mv / 10u;
-    const uint16_t centiamps  = charger_runtime_state.displayed_output_current_ma / 10u;
-    if (game.telemetry_text[0] != '\0' && centivolts == game.shown_centivolts && centiamps == game.shown_centiamps)
+    game.last_telemetry_ms           = now_ms;
+    const uint16_t centivolts        = charger_runtime_state.output_voltage_mv / 10u;
+    const uint16_t centiamps         = charger_runtime_state.displayed_output_current_ma / 10u;
+    const bool     charge_complete   = is_game_charge_complete();
+    const uint16_t target_centivolts = charge_complete ? 0 : charge_target_centivolts();
+    if (charge_complete != game.shown_charge_complete)
+    {
+        game.shown_charge_complete = charge_complete;
+        lv_obj_set_style(game.telemetry, charge_complete ? &charge_complete_style : &game_style);
+    }
+    if (game.telemetry_text[0] != '\0' && centivolts == game.shown_centivolts && centiamps == game.shown_centiamps &&
+        target_centivolts == game.shown_target_centivolts)
     {
         return;
     }
-    game.shown_centivolts = centivolts;
-    game.shown_centiamps  = centiamps;
-    lv_snprintf(game.telemetry_text,
-                sizeof(game.telemetry_text),
-                "%u.%02uV  %u.%02uA",
-                centivolts / 100u,
-                centivolts % 100u,
-                centiamps / 100u,
-                centiamps % 100u);
+    game.shown_centivolts        = centivolts;
+    game.shown_centiamps         = centiamps;
+    game.shown_target_centivolts = target_centivolts;
+    const int length = lv_snprintf(game.telemetry_text,
+                                   sizeof(game.telemetry_text),
+                                   "%u.%02uA  %u.%02uV",
+                                   centiamps / 100u,
+                                   centiamps % 100u,
+                                   centivolts / 100u,
+                                   centivolts % 100u);
+    if (target_centivolts != 0 && length >= 0 && (size_t)length < sizeof(game.telemetry_text))
+    {
+        /* The small font has no right-arrow glyph. */
+        lv_snprintf(game.telemetry_text + length,
+                    sizeof(game.telemetry_text) - (size_t)length,
+                    " > %u.%02uV",
+                    target_centivolts / 100u,
+                    target_centivolts % 100u);
+    }
     lv_label_set_static_text(game.telemetry, game.telemetry_text);
-    lv_obj_align(game.telemetry, game.board, LV_ALIGN_IN_TOP_MID, 0, 1);
+}
+
+static bool is_game_charge_complete(void)
+{
+    const uint8_t status = charger_runtime_state.task_status;
+    if (status != CHARGER_TASK_STATUS_COMPLETE && status != CHARGER_TASK_STATUS_STOPPED)
+    {
+        return false;
+    }
+
+    const battery_task_settings_prefix_t* task = &STOCK_PRIMARY_SETTINGS.fields.task;
+    if (task->chemistry <= BATTERY_CHEMISTRY_LIHV && task->task_mode == LITHIUM_TASK_STORAGE)
+    {
+        return lithium_storage_direction == LITHIUM_STORAGE_DIRECTION_CHARGE;
+    }
+
+    /* Once the output goes idle, the dashboard's terminal snapshot retains the result. */
+    return charger_runtime_state.output_mode == CHARGER_OUTPUT_CHARGE ||
+           charger_runtime_state.output_mode == CHARGER_OUTPUT_CHARGE_VARIANT_4 ||
+           charger_runtime_state.terminal_charge_percent == 100;
+}
+
+static uint16_t charge_target_centivolts(void)
+{
+    const charger_output_mode_t output_mode = charger_runtime_state.output_mode;
+    const primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
+    /* Nickel charging ends on voltage drop and has no fixed destination voltage. */
+    if (settings->fields.task.active_mode != BATTERY_TASK_ACTIVE || is_nickel_chemistry_selected() ||
+        (output_mode != CHARGER_OUTPUT_CHARGE && output_mode != CHARGER_OUTPUT_CHARGE_VARIANT_4))
+    {
+        return 0;
+    }
+
+    return (uint32_t)settings->fields.task_cell_target_mv * settings->fields.task.working_series_cells / 10u;
 }
 
 static uint16_t read_charger_faults(void)
