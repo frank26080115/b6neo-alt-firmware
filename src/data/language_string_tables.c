@@ -143,30 +143,30 @@ const char* const charger_fault_messages[UI_LANGUAGE_COUNT][FAULT_MESSAGE_COUNT]
     },
     [UI_LANGUAGE_DOGLISH] =
         {
-            "Woof In Too Low!",
-            "Bark In Too High!",
-            "Arf Arf Break!",
-            "Cell Bark Woof!",
-            "Batt Type Woof!",
-            "Capa Lim Arf!",
-            "Time Arf Arf!",
-            "Too Hot Arf Woof!",
+            "DC Inpawt Too Low!",
+            "DC Inpawt Too High!",
+            "Barktery Unleashed!",
+            "Cell Errruff!",
+            "Wrong Barktery Type!",
+            "Capawcity Limit!",
+            "Leash Time Limit!",
+            "Heckin Hot: stop!",
             "Not",
-            "Over Woof Load!",
-            "Rev Pol Woof Bark!",
-            "Fully Charged Bark Bark!",
-            "AC Power Woof!",
-            "Outlet Volt. Bark Low!",
-            "Outlet OverBark!",
-            "Bal Conn Ark Bark!",
-            "DC Mode Arf Arf!",
-            "Cell Volt Bark Woof!",
-            "AC-DC Too Arf Woof!",
-            "Set Pwr Woof Woof!",
-            "No current arf woof!",
+            "Overcurruff!",
+            "Reversed Polarity!",
+            "Fully Charged. Good Boi!",
+            "AC Pawer Off!",
+            "Outpawt Voltarf Low!",
+            "Outpawt Overload!",
+            "Balance Lead Unleashed!",
+            "DC Mode Errruff!",
+            "Cell Voltarf Spread!",
+            "AC-DC Inpawt Too Low!",
+            "Pawer Set Errruff!",
+            "No Curruff!",
             "Offline",
-            "Min. Input Voltarf:",
-            "Max. Input Voltarf:",
+            "Min. Inpawt Voltarf:",
+            "Max. Inpawt Voltarf:",
         },
 };
 
@@ -177,7 +177,7 @@ const char* const hardware_version_caption[UI_LANGUAGE_COUNT] = {
     "HW Vers.",
     "Version matériel",
     "Версия оборуд",
-    "Harfware Woofsion",
+    "Hardware Ver-sniff",
 };
 
 const char* const firmware_version_caption[UI_LANGUAGE_COUNT] = {
@@ -187,7 +187,7 @@ const char* const firmware_version_caption[UI_LANGUAGE_COUNT] = {
     "SW Vers.",
     "Version logiciel",
     "Версия прошивки",
-    "Firmwarf Woofsion",
+    "Furware Ver-sniff",
 };
 
 const char* const input_source_caption[UI_LANGUAGE_COUNT] = {
@@ -197,7 +197,7 @@ const char* const input_source_caption[UI_LANGUAGE_COUNT] = {
     "Eingang:",
     "Entrée:",
     "Вход:",
-    "InWoof:",
+    "Inpawt:",
 };
 
 const char* const task_parameters_title[UI_LANGUAGE_COUNT] = {
@@ -207,7 +207,7 @@ const char* const task_parameters_title[UI_LANGUAGE_COUNT] = {
     ">Funktionseinstellung",
     ">Paramètres de tâche",
     ">Параметры задачи",
-    ">Tarf Barkmeters",
+    ">Pawrameters",
 };
 
 const char* const safety_timer_row_title[UI_LANGUAGE_COUNT] = {
@@ -217,7 +217,7 @@ const char* const safety_timer_row_title[UI_LANGUAGE_COUNT] = {
     "Schutz Timer:",
     "Minuterie:",
     "Таймер сохр:",
-    "Arfety Timewoof:",
+    "Pawtection Timer:",
 };
 
 const char* const max_capacity_row_title[UI_LANGUAGE_COUNT] = {
@@ -227,7 +227,7 @@ const char* const max_capacity_row_title[UI_LANGUAGE_COUNT] = {
     "Max Kapazität:",
     "Capacité Max.:",
     "Макс.емкость:",
-    "Max.Arfacity:",
+    "Yap Capawcity:",
 };
 
 const char* const trickle_charge_row_title[UI_LANGUAGE_COUNT] = {
@@ -247,7 +247,7 @@ const char* const holding_voltage_row_title[UI_LANGUAGE_COUNT] = {
     "Haltespannung:",
     "Maintien Tension:",
     "Удерж.напр:",
-    "Woofing Voltarf:",
+    "Hold Voltarf:",
 };
 
 const char* const system_settings_title[UI_LANGUAGE_COUNT] = {
@@ -257,7 +257,7 @@ const char* const system_settings_title[UI_LANGUAGE_COUNT] = {
     ">Systemeinst.",
     ">Réglage système",
     ">Сист.настройки",
-    ">Sysarf Barkings",
+    ">Sniffstem Sitthings",
 };
 
 const char* const factory_settings_title[UI_LANGUAGE_COUNT] = {
@@ -267,7 +267,7 @@ const char* const factory_settings_title[UI_LANGUAGE_COUNT] = {
     ">Werkseinst.",
     ">Réglages d'usine",
     ">Заводские настройки",
-    ">Farftory Barkings",
+    ">Fetchory Sitthings",
 };
 
 const char* const system_info_title[UI_LANGUAGE_COUNT] = {
@@ -277,7 +277,7 @@ const char* const system_info_title[UI_LANGUAGE_COUNT] = {
     ">Sys. Info",
     ">Infos système",
     ">Сист.инфо",
-    ">Sysarf iWoof.",
+    ">Sniffstem Infurm.",
 };
 
 const char* const system_upgrade_title[UI_LANGUAGE_COUNT] = {
@@ -287,7 +287,7 @@ const char* const system_upgrade_title[UI_LANGUAGE_COUNT] = {
     "Sys. Upgrade",
     ">Mise à jour système",
     ">Обновление системы",
-    ">Sysarf Upbark",
+    ">Sniffstem Upbark",
 };
 
 const char* const regulatory_title[UI_LANGUAGE_COUNT] = {
@@ -307,7 +307,7 @@ const char* const dc_input_source_title[UI_LANGUAGE_COUNT] = {
     "DC-Quelle",
     "Source d’entrée CC",
     "Источник DC-входа",
-    "DC In Woofrce",
+    "DC Inpawt Source",
 };
 
 const char* const cell_monitor_titles[UI_LANGUAGE_COUNT][CELL_MONITOR_INPUT_SUPPLY] = {
@@ -317,7 +317,7 @@ const char* const cell_monitor_titles[UI_LANGUAGE_COUNT][CELL_MONITOR_INPUT_SUPP
     [UI_LANGUAGE_GERMAN]   = {"Volt / Zelle", "Innenwiderst"},
     [UI_LANGUAGE_FRENCH]   = {"Tension élem.", "Res. Int."},
     [UI_LANGUAGE_RUSSIAN]  = {"Напряж.ячеек", "Внутр.сопр.аккум"},
-    [UI_LANGUAGE_DOGLISH]  = {"Cwoof Voltarf", "Bark IR"},
+    [UI_LANGUAGE_DOGLISH]  = {"Cell Voltarf", "Cell Resniff."},
 };
 
 const char* const charge_setting_title[UI_LANGUAGE_COUNT] = {
@@ -327,7 +327,7 @@ const char* const charge_setting_title[UI_LANGUAGE_COUNT] = {
     "LADE-EINST",
     "Réglage de charge",
     "Настройка зарядки",
-    "Charf Setbark",
+    "Charf Sitthings",
 };
 
 const char* const dc_power_menu_title[UI_LANGUAGE_COUNT] = {
@@ -337,7 +337,7 @@ const char* const dc_power_menu_title[UI_LANGUAGE_COUNT] = {
     ">Gleichstrom  ",
     ">Puiss DC  ",
     ">DС питание",
-    ">DC Woofer",
+    ">DC Pawer",
 };
 
 const char* const dc_warning_title[UI_LANGUAGE_COUNT] = {
@@ -347,7 +347,7 @@ const char* const dc_warning_title[UI_LANGUAGE_COUNT] = {
     "WARNUNG",
     "Attention",
     "Предупреждение",
-    "Bark Bark Bark",
+    "Warning",
 };
 
 const char* const dc_warning_message[UI_LANGUAGE_COUNT] = {
@@ -357,7 +357,7 @@ const char* const dc_warning_message[UI_LANGUAGE_COUNT] = {
     "Im DC-Power-Modus ist das Laden verboten!",
     "En mode DC Power, la charge est interdite !",
     "DO NOT use DC mode to charge the battery!",
-    "DO NOT use DC mode to charf the barkery!",
+    "DO NOT use DC mode to charge the battery!",
 };
 
 const char* const dashboard_rest_status[UI_LANGUAGE_COUNT] = {
@@ -367,7 +367,7 @@ const char* const dashboard_rest_status[UI_LANGUAGE_COUNT] = {
     "Pause",
     "Repos",
     "Отдых",
-    "Snooze",
+    "Nap Break",
 };
 
 const char* const dashboard_done_status[UI_LANGUAGE_COUNT] = {
@@ -377,7 +377,7 @@ const char* const dashboard_done_status[UI_LANGUAGE_COUNT] = {
     "Fertig",
     "Fait",
     "Завершено",
-    "Arf",
+    "Good Boi!",
 };
 
 const char* const input_power_caption[UI_LANGUAGE_COUNT] = {
@@ -387,7 +387,7 @@ const char* const input_power_caption[UI_LANGUAGE_COUNT] = {
     "Leistung:",
     "Puissance:",
     "Мощность:",
-    "Powoof:",
+    "Pawer:",
 };
 
 const char* const input_cutoff_caption[UI_LANGUAGE_COUNT] = {
@@ -397,7 +397,7 @@ const char* const input_cutoff_caption[UI_LANGUAGE_COUNT] = {
     "Cut-off:",
     "Coupure:",
     "Низков.отключ:",
-    "Cut-woff:",
+    "Cutwoof:",
 };
 
 const char* const dashboard_dc_power_titles[UI_LANGUAGE_COUNT] = {
@@ -407,7 +407,7 @@ const char* const dashboard_dc_power_titles[UI_LANGUAGE_COUNT] = {
     "Gleichstrom",
     "Puiss DC",
     "DС питание",
-    "DC Powoof",
+    "DC Pawer",
 };
 
 const char* const dashboard_dc_power_setpoint_captions[UI_LANGUAGE_COUNT] = {
@@ -417,7 +417,7 @@ const char* const dashboard_dc_power_setpoint_captions[UI_LANGUAGE_COUNT] = {
     "Einst:",
     "Réglé:",
     "Установить:",
-    "Soof:",
+    "Set Paw:",
 };
 
 const cutoff_warning_text_t cutoff_warning_text_by_language[UI_LANGUAGE_COUNT] = {
@@ -459,10 +459,10 @@ const cutoff_warning_text_t cutoff_warning_text_by_language[UI_LANGUAGE_COUNT] =
     },
     [UI_LANGUAGE_DOGLISH] =
         {
-            "Woof Woof Woof",
-            "Cutwoof above %s risks",
-            "overheating, fire, or explosion.",
-            "Continwoof?",
+            "Warning",
+            "Above %s: risk of",
+            "heat, fire, or explosion.",
+            "Continue?",
         },
 };
 
@@ -473,7 +473,7 @@ const char* const stop_question_by_language[UI_LANGUAGE_COUNT] = {
     "Stopp?",
     "STOP?",
     "Остановить?",
-    "Stoof?",
+    "Stop? Heel?",
 };
 
 const char* const press_caption_by_language[UI_LANGUAGE_COUNT] = {
@@ -483,7 +483,7 @@ const char* const press_caption_by_language[UI_LANGUAGE_COUNT] = {
     "Drücken",
     "Pressez",
     "Нажмите",
-    "Pressss",
+    "Paw",
 };
 
 const char* const dc_power_voltage_row_titles[UI_LANGUAGE_COUNT] = {
@@ -503,7 +503,7 @@ const char* const current_row_titles[UI_LANGUAGE_COUNT] = {
     "Strom:",
     "Courant:",
     "Ток:",
-    "Currarf:",
+    "Curruff:",
 };
 
 const char* const back_row_titles[UI_LANGUAGE_COUNT] = {
@@ -523,7 +523,7 @@ const char* const language_row_titles[UI_LANGUAGE_COUNT] = {
     "Sprache:",
     "Langue:",
     "Язык:",
-    "Languarf:",
+    "Lingo:",
 };
 
 const char* const backlight_row_titles[UI_LANGUAGE_COUNT] = {
@@ -533,7 +533,7 @@ const char* const backlight_row_titles[UI_LANGUAGE_COUNT] = {
     "LCD Licht:",
     "Eclairage LCD:",
     "Свет.экрана:",
-    "LCD BarkLight:",
+    "LCD Barklite:",
 };
 
 const char* const buzzer_row_titles[UI_LANGUAGE_COUNT] = {
@@ -553,7 +553,7 @@ const char* const completion_signal_row_titles[UI_LANGUAGE_COUNT] = {
     "Signalton Ende:",
     "Signal de fin:",
     "Сиг.заверш:",
-    "Barkletion Sigwoof:",
+    "Done Signal:",
 };
 
 const char* const startup_warning_row_titles[UI_LANGUAGE_COUNT] = {
@@ -563,7 +563,7 @@ const char* const startup_warning_row_titles[UI_LANGUAGE_COUNT] = {
     "Warnmeldung:",
     "Attention:",
     "Предупреждение:",
-    "Warnarf:",
+    "Bark Bark:",
 };
 
 const char* const language_names[UI_LANGUAGE_COUNT] = {
@@ -583,7 +583,7 @@ const char* const lithium_task_picker_text[UI_LANGUAGE_COUNT] = {
     "Balance CHG\nLaden\nLagern\nEntladen",
     "CHG-Equil.\nCharge\nStockage\nDécharge",
     "Заряд баланс\nЗарядка\nХранение\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Barklance CHG\nCharf\nStoraf\nDischarf",
+    [UI_LANGUAGE_DOGLISH] = "Balawnce CHG\nCharf\nBury\nDischarf",
 };
 
 const char* const nickel_task_picker_text[UI_LANGUAGE_COUNT] = {
@@ -593,7 +593,7 @@ const char* const nickel_task_picker_text[UI_LANGUAGE_COUNT] = {
     "Laden\nRe-Peak\nZyklus L-E\nZyklus E-L\nEntladen",
     "Charge\nRe-Peak\nCycle-C-D\nCycle-D-C\nDécharge",
     "Зарядка\nПовт. CHG\nЗаряд-разряд\nРазряд-заряд\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Charf\nRe-Bark\nCycle_C_D\nCycle_D_C\nDischarf",
+    [UI_LANGUAGE_DOGLISH] = "Charf\nRe-Sniff\nCycle_C_D\nCycle_D_C\nDischarf",
 };
 
 const char* const lead_acid_task_picker_text[UI_LANGUAGE_COUNT] = {
@@ -603,7 +603,7 @@ const char* const lead_acid_task_picker_text[UI_LANGUAGE_COUNT] = {
     "Normal\nLaden AGM\nKalt Laden\nEntladen",
     "Normal\nCharge AGM\nCh. Froid\nDécharge",
     "Стандартный\nЗарядка AGM\nЗаряд.низк.темп\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Norwoof\nAGM Charf\nCold Charf\nDischarf",
+    [UI_LANGUAGE_DOGLISH] = "Normal Pup\nAGM Charf\nCold Charf\nDischarf",
 };
 
 const char* const on_off_picker_text[UI_LANGUAGE_COUNT] = {
@@ -623,7 +623,7 @@ const char* const completion_signal_picker_text[UI_LANGUAGE_COUNT] = {
     "Einmal\nWiederhol.",
     "Une fois\nRépéter",
     " Один раз\n  Повторить",
-    [UI_LANGUAGE_DOGLISH] = "Wonce\nRepark",
+    [UI_LANGUAGE_DOGLISH] = "One Yap\nKeep Barking",
 };
 
 const char* const start_row_titles[UI_LANGUAGE_COUNT] = {
@@ -633,7 +633,7 @@ const char* const start_row_titles[UI_LANGUAGE_COUNT] = {
     "Start",
     "Démarrage",
     "Запуск",
-    "Starf",
+    "Pounce",
 };
 
 const char* const battery_type_row_titles[UI_LANGUAGE_COUNT] = {
@@ -643,7 +643,7 @@ const char* const battery_type_row_titles[UI_LANGUAGE_COUNT] = {
     "Akku Type:",
     "Type batterie:",
     "Тип аккумулят:",
-    "Barkery Tarf:",
+    "Barktery Type:",
 };
 
 const char* const cell_count_row_titles[UI_LANGUAGE_COUNT] = {
@@ -653,7 +653,7 @@ const char* const cell_count_row_titles[UI_LANGUAGE_COUNT] = {
     "Zellen:",
     "Nb. Elements:",
     "Ячейка аккум:",
-    "Barkery Carf:",
+    "Barktery Cell:",
 };
 
 const char* const task_mode_row_titles[UI_LANGUAGE_COUNT] = {
@@ -673,7 +673,7 @@ const char* const condition_row_titles[UI_LANGUAGE_COUNT] = {
     "Abschaltung:",
     "Condition:",
     "Условие:",
-    "Condibark:",
+    "Condbite:",
 };
 
 const char* const charge_current_row_titles[UI_LANGUAGE_COUNT] = {
@@ -683,7 +683,7 @@ const char* const charge_current_row_titles[UI_LANGUAGE_COUNT] = {
     "Ladestrom:",
     "Courant charge:",
     "Ток зарядки:",
-    "Charf Curbark:",
+    "Charf Curruff:",
 };
 
 const char* const discharge_current_row_titles[UI_LANGUAGE_COUNT] = {
@@ -693,7 +693,7 @@ const char* const discharge_current_row_titles[UI_LANGUAGE_COUNT] = {
     "Entladestrom:",
     "Courant décharge:",
     "Ток разрядки:",
-    "Discharf Curbark:",
+    "Discharf Curruff:",
 };
 
 const char* const cycle_count_row_titles[UI_LANGUAGE_COUNT] = {
@@ -703,7 +703,7 @@ const char* const cycle_count_row_titles[UI_LANGUAGE_COUNT] = {
     "Zyklus:",
     "Cycle:",
     "Цикл:",
-    "Barkcle:",
+    "Zoomies:",
 };
 
 const char* const cycle_delay_row_titles[UI_LANGUAGE_COUNT] = {
@@ -713,7 +713,7 @@ const char* const cycle_delay_row_titles[UI_LANGUAGE_COUNT] = {
     "Pause:",
     "T. repos:",
     "Время отдыха:",
-    "Woof Time:",
+    "Nap Time:",
 };
 
 const char* const temperature_cutoff_row_titles[UI_LANGUAGE_COUNT] = {
@@ -723,7 +723,7 @@ const char* const temperature_cutoff_row_titles[UI_LANGUAGE_COUNT] = {
     "Abschalttemp:",
     "Température de coupure:",
     "Темп.отключ:",
-    "Temp Cutwoff:",
+    "Temp Cutwoof:",
 };
 
 const char* const dc_input_profile_row_titles[UI_LANGUAGE_COUNT] = {
@@ -733,7 +733,7 @@ const char* const dc_input_profile_row_titles[UI_LANGUAGE_COUNT] = {
     "DC-Typ",
     "Type CC",
     "Тип DC",
-    "DC Inbark",
+    "DC Inpawt",
 };
 
 const char* const dc_input_power_limit_row_titles[UI_LANGUAGE_COUNT] = {
@@ -743,7 +743,7 @@ const char* const dc_input_power_limit_row_titles[UI_LANGUAGE_COUNT] = {
     "Max. Leistung",
     "Puissance max.",
     "Макс. мощность",
-    "Max Powoof",
+    "Yap Pawer",
 };
 
 const char* const dc_input_cutoff_row_titles[UI_LANGUAGE_COUNT] = {
@@ -753,7 +753,7 @@ const char* const dc_input_cutoff_row_titles[UI_LANGUAGE_COUNT] = {
     "Abschaltspannung",
     "Coupure",
     "Отсечка",
-    "Cutwoff Voltarf",
+    "Cutwoof Voltarf",
 };
 
 const char* const dc_input_back_row_titles[UI_LANGUAGE_COUNT] = {
@@ -773,7 +773,7 @@ const char* const system_setting_titles[UI_LANGUAGE_COUNT] = {
     "Systemeinst",
     "Réglage système",
     "Сист.настройки",
-    "Sysarf Barking",
+    "Sniffstem Sitthings",
 };
 
 const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAGE_COUNT] = {
@@ -785,7 +785,7 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "DC-Quelle",
             "Source d’entrée CC",
             "Источник DC-входа",
-            "DC Inwoof Sourff",
+            "DC Inpawt Source",
         },
     [SYSTEM_SETTING_ROW_TASK_PARAMETERS] =
         {
@@ -795,7 +795,7 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "Funktionseinst",
             "Paramètres de tâche",
             "Параметры задачи",
-            "Tarf Barkmeters",
+            "Pawrameters",
         },
     [SYSTEM_SETTING_ROW_PREFERENCE] =
         {
@@ -805,7 +805,7 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "Systemeinst",
             "Réglage système",
             "Сист.настройки",
-            "Prefwoofrence",
+            "Pawferences",
         },
     [SYSTEM_SETTING_ROW_DC_POWER] =
         {
@@ -815,7 +815,7 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "Gleichstrom",
             "Puiss DC",
             "DС питание",
-            "DC Powoof",
+            "DC Pawer",
         },
     [SYSTEM_SETTING_ROW_SMOKE_STOPPER] = {"Smoke Stopper",
                                           "Smoke Stopper",
@@ -832,7 +832,7 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "Akku-Meter",
             "Mesures",
             "Измер.аккум",
-            "Barkery Metarf",
+            "Barktery Meter",
         },
     [SYSTEM_SETTING_ROW_FACTORY_SETTINGS] =
         {
@@ -842,7 +842,7 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "Werkseinst.",
             "Réglages d'usine",
             "Заводские настройки",
-            "Woofory Barkings",
+            "Fetchory Sitthings",
         },
     [SYSTEM_SETTING_ROW_SYSTEM_INFO] =
         {
@@ -852,7 +852,7 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "Sys. Info",
             "Infos système",
             "Сист.инфо",
-            "Sysarf iWoof",
+            "Sniffstem Infurm.",
         },
     [SYSTEM_SETTING_ROW_SYSTEM_UPGRADE] =
         {
@@ -862,7 +862,7 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "Sys. Upgrade",
             "Mise à jour système",
             "Обновление системы",
-            "Sysarf Upbark",
+            "Sniffstem Upbark",
         },
 #if B6NEO_ENABLE_REGULATORY
     [SYSTEM_SETTING_ROW_REGULATORY] =
@@ -904,7 +904,7 @@ const char* const minute_unit_by_language[UI_LANGUAGE_COUNT] = {
     "Minute ",
     "Minute ",
     "Минута",
-    "Minbark ",
+    "Min ",
 };
 
 const char* const battery_meter_titles[UI_LANGUAGE_COUNT] = {
@@ -914,7 +914,7 @@ const char* const battery_meter_titles[UI_LANGUAGE_COUNT] = {
     ">Akku-Meter",
     ">Mesures",
     ">Измер.аккум",
-    [UI_LANGUAGE_DOGLISH] = ">Barkery Metarf",
+    [UI_LANGUAGE_DOGLISH] = ">Barktery Meter",
 };
 
 const char* const battery_meter_test_messages[UI_LANGUAGE_COUNT][BATTERY_METER_TEST_STATUS_COUNT] = {
@@ -924,7 +924,7 @@ const char* const battery_meter_test_messages[UI_LANGUAGE_COUNT][BATTERY_METER_T
     {"Wait", "Prüfung", "Ende"},
     {"Wait", "Contrôle", "Fin"},
     {"Wait ", "Проверка... ", "Завершение "},
-    {"Woofait", "Barking", "Woofend"},
+    {"Stay...", "Sniffing", "Good Boi!"},
 };
 
 const char language_picker_text[] = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский \nDoglish";
@@ -938,7 +938,7 @@ const char* const preference_level_labels[UI_LANGUAGE_COUNT][4] = {
     {"OFF ", "schwach ", "mittel ", "hoch "},
     {"OFF ", "Faible ", "Moyen ", "Haut "},
     {"Выкл ", "Низкий ", "Средний ", "Высокий "},
-    {"WOFF ", "Lowk ", "Midark ", "Harf "},
+    {"WOFF ", "Low Yip ", "Mid Bark ", "Big Howl "},
 };
 
 const char* const completion_signal_labels[UI_LANGUAGE_COUNT][2] = {
@@ -948,7 +948,7 @@ const char* const completion_signal_labels[UI_LANGUAGE_COUNT][2] = {
     {"Einmal ", "Wiederhol."},
     {"Une fois ", "Répéter "},
     {"Один раз ", "Повторить "},
-    {"Wonce ", "Repark "},
+    {"One Yap ", "Keep Barking "},
 };
 
 const char* const on_off_labels[UI_LANGUAGE_COUNT][2] = {
@@ -990,7 +990,7 @@ const char* const factory_reset_question[UI_LANGUAGE_COUNT] = {
     "Werkseinst. Reset?",
     "Réglages d'usine?",
     "Сброс к завод.наст?",
-    "Restore Farftory Barkings?",
+    "Fetch Fetchory Sitthings?",
 };
 
 const char* const system_upgrade_question[UI_LANGUAGE_COUNT] = {
@@ -1000,7 +1000,7 @@ const char* const system_upgrade_question[UI_LANGUAGE_COUNT] = {
     "Sys. Upgrade?",
     "Mise à jour système?",
     "Обновление системы?",
-    "Sysarf Upbark?",
+    "Sniffstem Upbark?",
 };
 
 const char* const dc_input_profile_labels[UI_LANGUAGE_COUNT][3] = {
@@ -1010,7 +1010,7 @@ const char* const dc_input_profile_labels[UI_LANGUAGE_COUNT][3] = {
     {"Adapter", "Batterie", "PSA100"},
     {"Adaptateur", "Batterie", "PSA100"},
     {"Адаптер", "Батарея", "PSA100"},
-    {"Adarker", "Barkery", "PSA100"},
+    {"Paw-dapter", "Barktery", "PSA100"},
 };
 
 const char* const task_mode_labels[UI_LANGUAGE_COUNT][BATTERY_CHEMISTRY_COUNT][TASK_MODE_LABEL_COUNT] = {
@@ -1070,48 +1070,56 @@ const char* const task_mode_labels[UI_LANGUAGE_COUNT][BATTERY_CHEMISTRY_COUNT][T
     },
     [UI_LANGUAGE_DOGLISH] =
         {
-            [BATTERY_CHEMISTRY_LIPO]      = {"Barklance CHG", "Charf", "Storaf", "Discharf", "Pararf"},
-            [BATTERY_CHEMISTRY_LI_ION]    = {"Barklance CHG", "Charf", "Storaf", "Discharf", "Pararf"},
-            [BATTERY_CHEMISTRY_LIFE]      = {"Barklance CHG", "Charf", "Storaf", "Discharf", "Pararf"},
-            [BATTERY_CHEMISTRY_LIHV]      = {"Barklance CHG", "Charf", "Storaf", "Discharf", "Pararf"},
-            [BATTERY_CHEMISTRY_NIMH]      = {"Charf", "Re-Bark", "Cycle_C_D", "Cycle_D_C", "Discharf"},
-            [BATTERY_CHEMISTRY_NICD]      = {"Charf", "Re-Bark", "Cycle_C_D", "Cycle_D_C", "Discharf"},
-            [BATTERY_CHEMISTRY_LEAD_ACID] = {"Norwoof", "AGM Charf", "Cold Charf", "Discharf", NULL},
+            [BATTERY_CHEMISTRY_LIPO]      = {"Balawnce CHG", "Charf", "Bury", "Discharf", "Pack Up"},
+            [BATTERY_CHEMISTRY_LI_ION]    = {"Balawnce CHG", "Charf", "Bury", "Discharf", "Pack Up"},
+            [BATTERY_CHEMISTRY_LIFE]      = {"Balawnce CHG", "Charf", "Bury", "Discharf", "Pack Up"},
+            [BATTERY_CHEMISTRY_LIHV]      = {"Balawnce CHG", "Charf", "Bury", "Discharf", "Pack Up"},
+            [BATTERY_CHEMISTRY_NIMH]      = {"Charf", "Re-Sniff", "Cycle_C_D", "Cycle_D_C", "Discharf"},
+            [BATTERY_CHEMISTRY_NICD]      = {"Charf", "Re-Sniff", "Cycle_C_D", "Cycle_D_C", "Discharf"},
+            [BATTERY_CHEMISTRY_LEAD_ACID] = {"Normal Pup", "AGM Charf", "Cold Charf", "Discharf", NULL},
         },
 };
 
-/* Prompts, warnings, and captions that currently have English text only. */
+/* Prompts and captions. Keep fire, explosion, and unsafe connection warnings in plain language. */
 
 const char* const calibration_caption[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Calibration",
+    [UI_LANGUAGE_DOGLISH] = "Calibarktion",
 };
 
 const char* const calibration_reference_caption[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Set Vref:",
+    [UI_LANGUAGE_DOGLISH] = "Set Voltarf Ref:",
 };
 
 const char* const supply_voltage_caption[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Supply Voltage:",
+    [UI_LANGUAGE_DOGLISH] = "Supply Voltarf:",
 };
 
 const char* const calibrate_caption[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Calibrate:",
+    [UI_LANGUAGE_DOGLISH] = "Calibarktion:",
 };
 
 const char* const confirmation_yes[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "YES",
+    [UI_LANGUAGE_DOGLISH] = "YEP",
 };
 
 const char* const confirmation_no[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "NO",
+    [UI_LANGUAGE_DOGLISH] = "NOPE",
 };
 
 const char* const confirmation_yes_colored[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "#00ff00 YES#",
+    [UI_LANGUAGE_DOGLISH] = "#00ff00 YEP#",
 };
 
 const char* const confirmation_no_colored[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "#ff0000 NO#",
+    [UI_LANGUAGE_DOGLISH] = "#ff0000 NOPE#",
 };
 
 const char* const dc_output_follows_input_warning[UI_LANGUAGE_COUNT] = {
@@ -1141,50 +1149,62 @@ const char* const startup_battery_warning[UI_LANGUAGE_COUNT] = {
 
 const char* const calibration_stopped_caption[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "< Stop >",
+    [UI_LANGUAGE_DOGLISH] = "< Heel >",
 };
 
 const char* const calibration_success_caption[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "< SUCCESS >",
+    [UI_LANGUAGE_DOGLISH] = "< Good Boi! >",
 };
 
 const char* const resistance_test_question[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Start internal\nresistance test?",
+    [UI_LANGUAGE_DOGLISH] = "Test internal resistance?\nSniff check!",
 };
 
 const char* const resistance_test_busy_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Output is active.\nStop it before\nstarting a test.",
+    [UI_LANGUAGE_DOGLISH] = "Outpawt is active.\nStop it before\nstarting a test.",
 };
 
 const char* const adc_fault_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "ADC fault. Power cycle.",
+    [UI_LANGUAGE_DOGLISH] = "ADC errruff.\nPower cycle.",
 };
 
 const char* const adc2_timeout_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "ADC2 voltage sensor stopped.\nPower cycle.",
+    [UI_LANGUAGE_DOGLISH] = "ADC2 stopped.\nPower cycle.",
 };
 
 const char* const temperature_sensor_fault_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Temperature sensor fault.\nCheck sensor and power cycle.",
+    [UI_LANGUAGE_DOGLISH] = "Tempawture sensor fault.\nCheck sensor and power cycle.",
 };
 
 const char* const no_available_power_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "No output power available.",
+    [UI_LANGUAGE_DOGLISH] = "No Outpawt Pawer.",
 };
 
 const char* const smoke_stopper_tripped_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Smoke Stopper tripped.",
+    [UI_LANGUAGE_DOGLISH] = "Smoof Stobarker tripped.",
 };
 
 const char* const smoke_stopper_backfeed_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Output voltage is above input voltage.",
+    [UI_LANGUAGE_DOGLISH] = "Outpawt voltage is above input.\nCheck connections.",
 };
 
 const char* const upgrade_simulated_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Upgrade simulated. Flash is frozen.",
+    [UI_LANGUAGE_DOGLISH] = "Upbark simulated. Flash is frozen.",
 };
 
 const char* const upgrade_write_failed_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Upgrade write failed. Retry?",
+    [UI_LANGUAGE_DOGLISH] = "Upbark failed. Retry?",
 };
 
 /* Stable English names used by the USB settings dump. */
