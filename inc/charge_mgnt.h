@@ -168,7 +168,6 @@ typedef struct
 {
     float    displayed_energy_wh;
     uint32_t balance_power_adjustment_uw;
-    uint32_t displayed_power_w;
     float    capacity_remainder_ma_seconds;
     uint16_t balance_capacity_mah;
     float    balance_capacity_remainder_ma_seconds;
