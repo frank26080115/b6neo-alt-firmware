@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include "ui_handle.h"
 #include "ui_text.h"
+#include "data/language_string_tables.h"
 #include "ui_color.h"
 #include "ui_fonts.h"
 
@@ -97,177 +98,6 @@
      .body  = {STYLE_FILL(LV_COLOR_WHITE, LV_COLOR_WHITE, LV_OPA_TRANSP, 0), STYLE_DEFAULT_FRAME},                     \
      STYLE_TEXT(font_ptr, ink, spacing),                                                                               \
      STYLE_DRAW_DEFAULTS(STYLE_PLAIN_INK)}
-
-/* Stock 0x20001FDC has 24 indexed messages for each language. */
-enum
-{
-    FAULT_MESSAGE_COUNT = 24
-};
-static const char* const charger_fault_messages[UI_LANGUAGE_COUNT][FAULT_MESSAGE_COUNT] = {
-    {
-        "DC In Too Low!",
-        "DC In Too High!",
-        "Connection Break!",
-        "Cell Error!",
-        "Battery Type!",
-        "Capacity Limit!",
-        "Time Limit!",
-        "Int.Temp.Too High!",
-        "Not",
-        "Over Load!",
-        "Reversed Polarity!",
-        "Fully Charged!",
-        "AC Power Off!",
-        "Outlet Volt. Too Low!",
-        "Outlet Overload!",
-        "Balance Connection Error!",
-        "DC Mode Error!",
-        "Cell Volt Diff.!",
-        "AC-DC Too Low!",
-        "Set Power Error!",
-        "No current!",
-        "Offline",
-        "Min. Input Voltage:",
-        "Max. Input Voltage:",
-    },
-    {
-        "输入电压过低!", "输入电压过高!",   "连接中断!", "电池节数错误!", "电池类型!",     "容量限制!",
-        "时间限制! ",    "内部温度过高!",   "Not",       "过载保护!",     "正负极接反!",   "电池充满!",
-        "AC电源关闭!",   "输出电压过低!",   "输出过载!", "平衡口异常!",   "DC模式错误!",   "电池电压差异大!",
-        "AC电源过低!",   "DC电源设置错误!", "无电流!",   "不在线!",       "最低输入电压:", "最高输入电压:",
-    },
-    {
-        "DC-Vヒクイ!",
-        "DC-Vタカイ!",
-        "セツゾクセツダン!",
-        "セル　エラー!",
-        "バッテリーTYP",
-        "容量制限 ",
-        "時間制限 ",
-        "ナイブオンドHi!",
-        "Not",
-        "オーバーロード!",
-        "ギャクセツゾク!",
-        "フルチャージ!",
-        "AC-IN　OFF!",
-        "シュツリョクV-LOW!",
-        "シュツリョクオーバーロード!",
-        "バランスセツゾク\nError!",
-        "DCモードError!",
-        "セルデンアツサアリ!",
-        "AC-DCヒクイ!",
-        "PowerセットError!",
-        "電流なし !",
-        "切断 !",
-        "Min IN V:",
-        "Max IN V:",
-    },
-    {
-        "Eingangssp. zu niedrig!",
-        "Eingangssp. zu hoch!",
-        "Akkuverb. unterbr.!",
-        "Fehler Zellenanzahl!",
-        "Akkutyp!",
-        "Kapazitätsgrenze!",
-        "Zeitlimit",
-        "Gerätetemp. zu hoch!",
-        "Not",
-        "Überladung!",
-        "Verpolt!",
-        "Voll!",
-        "Netzsp. AUS!",
-        "Ausgangssp. zu niedrig!",
-        "Ausgang überlastet!",
-        "Fehler Balancernanschl!",
-        "Fehler DC Modus!",
-        "Zell-Diff!",
-        "Netzsp. zu niedrig!",
-        "Fehler DC Einst!",
-        "kein Strom!",
-        "Offline",
-        "Min Spannung:",
-        "Max Spannung:",
-    },
-    {
-        "Tension entrée faible!",
-        "Tension entrée forte!",
-        "Batt. déconnectée!",
-        "Err élément",
-        "Type batterie!",
-        "Capacité limite",
-        "Temps limite",
-        "Temp. interne trop élevée!",
-        "Not",
-        "Protection surcharge!",
-        "Polarité inversée!",
-        "Charge complète!",
-        "Tension alim. AC coupée!",
-        "ension en sortie faible!",
-        "Charge en sortie forte!",
-        "Erreur connex. prise équil.!",
-        "Erreur mode DC!",
-        "Diff. tension entre éléments!",
-        "AC-DC trop faible!",
-        "Erreur réglage alimentation!",
-        "No current!",
-        "Offline",
-        "Tension alim mini:",
-        "Tension max entrée:",
-    },
-    {
-        "Низкое напряж!",
-        "Высокое напряж!",
-        "Обрыв соединения!",
-        "Ошиб.ячеек аккум",
-        "Тип аккумулят!",
-        "Лимит емкости",
-        "Лимит времени",
-        "Высокая темп!",
-        "Not",
-        "Перегрузка!",
-        "Неправ.полярность!",
-        "Заряжен 100 %!",
-        "Tension alim. AC coupée!",
-        "Низкое выход.Напряж!",
-        "Перегрузка по выходу!",
-        "Ошибка подкл.баланс!",
-        "Ошибк.Режим.Пост.Ток!",
-        "Разл.напр.ячеек!",
-        "AC-DC trop faible!",
-        "Ошиб.наст.мощн!",
-        "No current!",
-        "Offline",
-        "Мин.вход.напр:",
-        "Макс.вход.напр:",
-    },
-    [UI_LANGUAGE_DOGLISH] =
-        {
-            "Woof In Too Low!",
-            "Bark In Too High!",
-            "Arf Arf Break!",
-            "Cell Bark Woof!",
-            "Batt Type Woof!",
-            "Capa Lim Arf!",
-            "Time Arf Arf!",
-            "Too Hot Arf Woof!",
-            "Not",
-            "Over Woof Load!",
-            "Rev Pol Woof Bark!",
-            "Fully Charged Bark Bark!",
-            "AC Power Woof!",
-            "Outlet Volt. Bark Low!",
-            "Outlet OverBark!",
-            "Bal Conn Ark Bark!",
-            "DC Mode Arf Arf!",
-            "Cell Volt Bark Woof!",
-            "AC-DC Too Arf Woof!",
-            "Set Pwr Woof Woof!",
-            "No current arf woof!",
-            "Offline",
-            "Min. Input Voltarf:",
-            "Max. Input Voltarf:",
-        },
-};
 
 /* Stock menu availability is computed from the live supply when the menu is built. */
 /* PSA100 is a SkyRC 20 V power supply. */
@@ -435,34 +265,7 @@ typedef struct
     bool                blink_visible;
 } battery_gauge_t;
 
-static const lv_color_t  dc_input_highlight_rgb565[] = {LV_COLOR_FROM16(0xC618u), LV_COLOR_FROM16(0x3BCCu)};
-static const char* const hardware_version_caption[UI_LANGUAGE_COUNT] = {
-    "Hardware Version",
-    "硬件版本",
-    "ハードウエアVer",
-    "HW Vers.",
-    "Version matériel",
-    "Версия оборуд",
-    "Harfware Woofsion",
-};
-static const char* const firmware_version_caption[UI_LANGUAGE_COUNT] = {
-    "Firmware Version",
-    "软件版本",
-    "ソフトウエアVer",
-    "SW Vers.",
-    "Version logiciel",
-    "Версия прошивки",
-    "Firmwarf Woofsion",
-};
-static const char* const input_source_caption[UI_LANGUAGE_COUNT] = {
-    "Input:",
-    "输入:",
-    "ニュウリョク:",
-    "Eingang:",
-    "Entrée:",
-    "Вход:",
-    "InWoof:",
-};
+static const lv_color_t dc_input_highlight_rgb565[] = {LV_COLOR_FROM16(0xC618u), LV_COLOR_FROM16(0x3BCCu)};
 
 static dashboard_readouts_t dashboard = {0};
 static lv_obj_t*            rest_countdown_label;
@@ -470,207 +273,8 @@ static uint8_t              dashboard_charge_percent  = 0;
 static uint8_t              dashboard_dc_view_latched = 0;
 static lv_obj_t*            dc_power_regulation_badge;
 static lv_obj_t*            dashboard_title_label;
-static const char* const    task_parameters_title[UI_LANGUAGE_COUNT] = {
-    ">Task Parameters",
-    ">任务设置",
-    ">タスクコウモク ",
-    ">Funktionseinstellung",
-    ">Paramètres de tâche",
-    ">Параметры задачи",
-    ">Tarf Barkmeters",
-};
-static const char* const safety_timer_row_title[UI_LANGUAGE_COUNT] = {
-    "Safety Timer:",
-    "时间保护:",
-    "Maxタイマ :",
-    "Schutz Timer:",
-    "Minuterie:",
-    "Таймер сохр:",
-    "Arfety Timewoof:",
-};
-static const char* const max_capacity_row_title[UI_LANGUAGE_COUNT] = {
-    "Max.Capacity:",
-    "容量保护:",
-    "mAhタイマ :",
-    "Max Kapazität:",
-    "Capacité Max.:",
-    "Макс.емкость:",
-    "Max.Arfacity:",
-};
-static const char* const trickle_charge_row_title[UI_LANGUAGE_COUNT] = {
-    "Trickle Charge:",
-    "涓流充电:",
-    "トリクル:",
-    "Erhaltungsladung:",
-    "Charge d'entretien:",
-    "Капель.заряд:",
-    "Trickle Charf:",
-};
-static const char* const holding_voltage_row_title[UI_LANGUAGE_COUNT] = {
-    "Holding Voltage:",
-    "锂电池电压保持:",
-    "電圧を維持:",
-    "Haltespannung:",
-    "Maintien Tension:",
-    "Удерж.напр:",
-    "Woofing Voltarf:",
-};
-static const char* const system_settings_title[UI_LANGUAGE_COUNT] = {
-    ">System Settings",
-    ">系统设置",
-    ">システムセット ",
-    ">Systemeinst.",
-    ">Réglage système",
-    ">Сист.настройки",
-    ">Sysarf Barkings",
-};
-static const char* const factory_settings_title[UI_LANGUAGE_COUNT] = {
-    ">Factory Settings",
-    ">恢复出厂设置",
-    ">ショキカスル",
-    ">Werkseinst.",
-    ">Réglages d'usine",
-    ">Заводские настройки",
-    ">Farftory Barkings",
-};
-static const char* const system_info_title[UI_LANGUAGE_COUNT] = {
-    ">System Info.",
-    ">系统信息",
-    ">システムインフォ",
-    ">Sys. Info",
-    ">Infos système",
-    ">Сист.инфо",
-    ">Sysarf iWoof.",
-};
-static const char* const system_upgrade_title[UI_LANGUAGE_COUNT] = {
-    ">System Upgrade",
-    ">系统升级",
-    ">システムコウシン",
-    "Sys. Upgrade",
-    ">Mise à jour système",
-    ">Обновление системы",
-    ">Sysarf Upbark",
-};
-#if B6NEO_ENABLE_REGULATORY
-static const char* const regulatory_title[UI_LANGUAGE_COUNT] = {
-    ">Regulatory",
-    ">认证",
-    ">規制ラベル ",
-    ">Zertifizierung",
-    ">Réglementation",
-    ">Сертификация",
-    ">Barkatory",
-};
-#endif
-static const char* const dc_input_source_title[UI_LANGUAGE_COUNT] = {
-    "DC Input Source",
-    "直流输入源 ",
-    "DC入力ソース ",
-    "DC-Quelle",
-    "Source d’entrée CC",
-    "Источник DC-входа",
-    "DC In Woofrce",
-};
+
 /* Stock title pairs at 0x20002820, indexed by UI language and measurement page. */
-static const char* const cell_monitor_titles[UI_LANGUAGE_COUNT][CELL_MONITOR_INPUT_SUPPLY] = {
-    [UI_LANGUAGE_ENGLISH]  = {"Cell Voltage", "Batt IR"},
-    [UI_LANGUAGE_CHINESE]  = {"单节电池电压", "电池内阻"},
-    [UI_LANGUAGE_JAPANESE] = {"セルV", "バッテリーｍΩ"},
-    [UI_LANGUAGE_GERMAN]   = {"Volt / Zelle", "Innenwiderst"},
-    [UI_LANGUAGE_FRENCH]   = {"Tension élem.", "Res. Int."},
-    [UI_LANGUAGE_RUSSIAN]  = {"Напряж.ячеек", "Внутр.сопр.аккум"},
-    [UI_LANGUAGE_DOGLISH]  = {"Cwoof Voltarf", "Bark IR"},
-};
-static const char* const charge_setting_title[UI_LANGUAGE_COUNT] = {
-    "Charge Setting",
-    "充电设置",
-    "チャージセット ",
-    "LADE-EINST",
-    "Réglage de charge",
-    "Настройка зарядки",
-    "Charf Setbark",
-};
-static const char* const dc_power_menu_title[UI_LANGUAGE_COUNT] = {
-    ">DC Power  ",
-    ">DC电源 ",
-    ">DCパワー  ",
-    ">Gleichstrom  ",
-    ">Puiss DC  ",
-    ">DС питание",
-    ">DC Woofer",
-};
-static const char* const dc_warning_title[UI_LANGUAGE_COUNT] = {
-    "Warning",
-    "警告 ",
-    "警告 ",
-    "WARNUNG",
-    "Attention",
-    "Предупреждение",
-    "Bark Bark Bark",
-};
-static const char* const dc_warning_message[UI_LANGUAGE_COUNT] = {
-    "DO NOT use DC mode to charge the battery!",
-    "请勿使用DC模式为 \n电池充电! ",
-    "DC Powerモードでは, 充電は禁止です! ",
-    "Im DC-Power-Modus ist das Laden verboten!",
-    "En mode DC Power, la charge est interdite !",
-    "DO NOT use DC mode to charge the battery!",
-    "DO NOT use DC mode to charf the barkery!",
-};
-static const char* const dashboard_rest_status[UI_LANGUAGE_COUNT] = {
-    "Rest",
-    "休息",
-    "休み",
-    "Pause",
-    "Repos",
-    "Отдых",
-    "Snooze",
-};
-static const char* const dashboard_done_status[UI_LANGUAGE_COUNT] = {
-    "Done",
-    "完成",
-    "終了",
-    "Fertig",
-    "Fait",
-    "Завершено",
-    "Arf",
-};
-static const char* const input_power_caption[UI_LANGUAGE_COUNT] = {
-    "Power:",
-    "功率:",
-    "パワー:",
-    "Leistung:",
-    "Puissance:",
-    "Мощность:",
-    "Powoof:",
-};
-static const char* const input_cutoff_caption[UI_LANGUAGE_COUNT] = {
-    "Cut off:",
-    "低压保护:",
-    "カットオフ:",
-    "Cut-off:",
-    "Coupure:",
-    "Низков.отключ:",
-    "Cut-woff:",
-};
-static const char* const dashboard_dc_power_titles[UI_LANGUAGE_COUNT] = {
-    "DC Power",
-    "DC电源",
-    "DCパワー ",
-    "Gleichstrom",
-    "Puiss DC",
-    "DС питание",
-    "DC Powoof",
-};
-static const char* const dashboard_dc_power_setpoint_captions[UI_LANGUAGE_COUNT] = {
-    "Set:",
-    "设置:",
-    "Set:",
-    "Einst:",
-    "Réglé:",
-    "Установить:",
-    "Soof:",
-};
 
 static const lv_style_t master_header_panel_style =
     MASTER_SOLID_STYLE(LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565), 0, LV_FONT_DEFAULT, STYLE_COLORED_INK);
@@ -835,340 +439,15 @@ typedef struct
     lv_obj_t* back_label;
 } stop_confirmation_dialog_t;
 
-typedef struct
-{
-    const char* title;
-    const char* threshold_format;
-    const char* hazard;
-    const char* continue_prompt;
-} cutoff_warning_text_t;
-
-/* Stock translations are stored in four parallel tables at 0x200029B8-0x20002A17. */
-static const cutoff_warning_text_t cutoff_warning_text_by_language[UI_LANGUAGE_COUNT] = {
-    {
-        "Warning",
-        "Cutoff above %s risks",
-        "overheating,fire,or explosion.",
-        "Continue?",
-    },
-    {
-        "警示",
-        "超过%s可能导致过 ",
-        "热、起火或爆炸！ ",
-        "继续吗?",
-    },
-    {
-        "警告",
-        "%s超過で過熱、火",
-        "災、爆発の危険！ ",
-        "続けますか?",
-    },
-    {
-        "Warnmeldung",
-        "Über %s: Gefahr von",
-        "Überhitzung, Brand oder",
-        "Explosion! Weiter?",
-    },
-    {
-        "Attention",
-        "%s : risque de ",
-        "surchauffe,incendie ou ",
-        "explosion. Continuer ?",
-    },
-    {
-        "Предупреждение",
-        "%s: риск перегрева,",
-        "пожара или взрыва. ",
-        "Продолжить?",
-    },
-    [UI_LANGUAGE_DOGLISH] =
-        {
-            "Woof Woof Woof",
-            "Cutwoof above %s risks",
-            "overheating, fire, or explosion.",
-            "Continwoof?",
-        },
-};
-
 static stop_confirmation_dialog_t stop_confirmation_dialog;
-static main_fault_labels_t        main_fault_labels                            = {0};
-static const char* const          stop_question_by_language[UI_LANGUAGE_COUNT] = {
-    "Stop?",
-    "停止工作?",
-    "中断する?",
-    "Stopp?",
-    "STOP?",
-    "Остановить?",
-    "Stoof?",
-};
-static const char* const press_caption_by_language[UI_LANGUAGE_COUNT] = {
-    "Press",
-    "按 ",
-    "押す",
-    "Drücken",
-    "Pressez",
-    "Нажмите",
-    "Pressss",
-};
+static main_fault_labels_t        main_fault_labels = {0};
 
 static lv_style_t charge_setting_highlight_styles[CHARGE_SETTING_ROW_BACK];
 lv_obj_t*         charge_setting_highlights[CHARGE_SETTING_ROW_BACK];
 uint8_t           charge_setting_row_visible[CHARGE_SETTING_ROW_BACK];
 
 /* Menus read these stock localization tables and style slots. */
-static const char* const dc_power_voltage_row_titles[UI_LANGUAGE_COUNT] = {
-    "Voltage:",
-    "电压:",
-    "デンアツ:",
-    "Spannung:",
-    "Tension:",
-    "Напряжение:",
-    "Voltarf:",
-};
-static const char* const current_row_titles[UI_LANGUAGE_COUNT] = {
-    "Current:",
-    "电流:",
-    "デンリュウ:",
-    "Strom:",
-    "Courant:",
-    "Ток:",
-    "Currarf:",
-};
-static const char* const back_row_titles[UI_LANGUAGE_COUNT] = {
-    "Back",
-    " 返回 ",
-    "戻る",
-    "Zurück",
-    "Retour",
-    "Назад",
-    "Bark",
-};
-static const char* const language_row_titles[UI_LANGUAGE_COUNT] = {
-    "Language:",
-    "语言:",
-    "ゲンゴ:",
-    "Sprache:",
-    "Langue:",
-    "Язык:",
-    "Languarf:",
-};
-static const char* const backlight_row_titles[UI_LANGUAGE_COUNT] = {
-    "LCD BackLight:",
-    "屏幕背光亮度:",
-    "バックライト:",
-    "LCD Licht:",
-    "Eclairage LCD:",
-    "Свет.экрана:",
-    "LCD BarkLight:",
-};
-static const char* const buzzer_row_titles[UI_LANGUAGE_COUNT] = {
-    "Volume:",
-    "音量:",
-    "オンリョウ:",
-    "Lautstärke:",
-    "Volume:",
-    "Громкость:",
-    "Volwoof:",
-};
-static const char* const completion_signal_row_titles[UI_LANGUAGE_COUNT] = {
-    "Completion Signal:",
-    "完成信号:",
-    "オト:",
-    "Signalton Ende:",
-    "Signal de fin:",
-    "Сиг.заверш:",
-    "Barkletion Sigwoof:",
-};
-static const char* const startup_warning_row_titles[UI_LANGUAGE_COUNT] = {
-    "Warning:",
-    "警示:",
-    "警告:",
-    "Warnmeldung:",
-    "Attention:",
-    "Предупреждение:",
-    "Warnarf:",
-};
-static const char* const language_names[UI_LANGUAGE_COUNT] = {
-    "English ",
-    "简体中文 ",
-    "日本語 ",
-    "Deutsch ",
-    "Français ",
-    "Русский",
-    [UI_LANGUAGE_DOGLISH] = "Doglish",
-};
-static const char* const lithium_task_picker_text[UI_LANGUAGE_COUNT] = {
-    "Balance CHG\nCharge\nStorage\nDischarge",
-    "平衡充 \n充电 \n存储 \n放电 ",
-    "バランスCHG \nチャージ \nストレージ \nホウデン ",
-    "Balance CHG\nLaden\nLagern\nEntladen",
-    "CHG-Equil.\nCharge\nStockage\nDécharge",
-    "Заряд баланс\nЗарядка\nХранение\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Barklance CHG\nCharf\nStoraf\nDischarf",
-};
-static const char* const nickel_task_picker_text[UI_LANGUAGE_COUNT] = {
-    "Charge\nRe-Peak\nCYCLE_C_D\nCYCLE_D_C\nDischarge",
-    "充电 \n再次充饱 \n循环充-放 \n循环放-充 \n放电 ",
-    "チャージ \nリピーク \nサイクルC_D \nサイクルD_C \nホウデン ",
-    "Laden\nRe-Peak\nZyklus L-E\nZyklus E-L\nEntladen",
-    "Charge\nRe-Peak\nCycle-C-D\nCycle-D-C\nDécharge",
-    "Зарядка\nПовт. CHG\nЗаряд-разряд\nРазряд-заряд\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Charf\nRe-Bark\nCycle_C_D\nCycle_D_C\nDischarf",
-};
-static const char* const lead_acid_task_picker_text[UI_LANGUAGE_COUNT] = {
-    "Normal\nAGM Charge\nCold Charge\nDischarge",
-    "标准充电 \nAGM充电 \n低温充电 \n放电 ",
-    "ノーマル \nAGMチャージ \nコールドC \nホウデン ",
-    "Normal\nLaden AGM\nKalt Laden\nEntladen",
-    "Normal\nCharge AGM\nCh. Froid\nDécharge",
-    "Стандартный\nЗарядка AGM\nЗаряд.низк.темп\nРазрядка",
-    [UI_LANGUAGE_DOGLISH] = "Norwoof\nAGM Charf\nCold Charf\nDischarf",
-};
-static const char* const on_off_picker_text[UI_LANGUAGE_COUNT] = {
-    "OFF\nON",
-    " 关 \n 开 ",
-    "OFF\nON",
-    "OFF\nON",
-    "OFF\nON",
-    "Выкл\nВкл",
-    [UI_LANGUAGE_DOGLISH] = "WOFF\nARN",
-};
-static const char* const completion_signal_picker_text[UI_LANGUAGE_COUNT] = {
-    "Once\nRepeat",
-    "一次 \n重复 ",
-    "一カイ \nリピート ",
-    "Einmal\nWiederhol.",
-    "Une fois\nRépéter",
-    " Один раз\n  Повторить",
-    [UI_LANGUAGE_DOGLISH] = "Wonce\nRepark",
-};
-static const char* const start_row_titles[UI_LANGUAGE_COUNT] = {
-    "Start",
-    "启动",
-    "スタート ",
-    "Start",
-    "Démarrage",
-    "Запуск",
-    "Starf",
-};
-static const char* const battery_type_row_titles[UI_LANGUAGE_COUNT] = {
-    "Battery Type:",
-    "电池类型:",
-    "バッテリーTYP:",
-    "Akku Type:",
-    "Type batterie:",
-    "Тип аккумулят:",
-    "Barkery Tarf:",
-};
-static const char* const cell_count_row_titles[UI_LANGUAGE_COUNT] = {
-    "Battery Cell:",
-    "电池节数:",
-    "セルスウ:",
-    "Zellen:",
-    "Nb. Elements:",
-    "Ячейка аккум:",
-    "Barkery Carf:",
-};
-static const char* const task_mode_row_titles[UI_LANGUAGE_COUNT] = {
-    "Task:",
-    "任务:",
-    "タスク:",
-    "Funktion:",
-    "Tâche:",
-    "Задача:",
-    "Tark:",
-};
-static const char* const condition_row_titles[UI_LANGUAGE_COUNT] = {
-    "Condition:",
-    "条件:",
-    "ドウサ:",
-    "Abschaltung:",
-    "Condition:",
-    "Условие:",
-    "Condibark:",
-};
-static const char* const charge_current_row_titles[UI_LANGUAGE_COUNT] = {
-    "Charge Current:",
-    "充电电流:",
-    "ジュウデンA:",
-    "Ladestrom:",
-    "Courant charge:",
-    "Ток зарядки:",
-    "Charf Curbark:",
-};
-static const char* const discharge_current_row_titles[UI_LANGUAGE_COUNT] = {
-    "Discharge Current:",
-    "放电电流:",
-    "ホウデンA:",
-    "Entladestrom:",
-    "Courant décharge:",
-    "Ток разрядки:",
-    "Discharf Curbark:",
-};
-static const char* const cycle_count_row_titles[UI_LANGUAGE_COUNT] = {
-    "Cycle:",
-    "循环:",
-    "サイクル:",
-    "Zyklus:",
-    "Cycle:",
-    "Цикл:",
-    "Barkcle:",
-};
-static const char* const cycle_delay_row_titles[UI_LANGUAGE_COUNT] = {
-    "Rest Time:",
-    "休息时间:",
-    "タイキジカン:",
-    "Pause:",
-    "T. repos:",
-    "Время отдыха:",
-    "Woof Time:",
-};
-static const char* const temperature_cutoff_row_titles[UI_LANGUAGE_COUNT] = {
-    "Temp Cut-off:",
-    "截止温度:",
-    "オンドカット:",
-    "Abschalttemp:",
-    "Température de coupure:",
-    "Темп.отключ:",
-    "Temp Cutwoff:",
-};
-static const char* const dc_input_profile_row_titles[UI_LANGUAGE_COUNT] = {
-    "DC Input",
-    "DC类型 ",
-    "DCタイプ ",
-    "DC-Typ",
-    "Type CC",
-    "Тип DC",
-    "DC Inbark",
-};
-static const char* const dc_input_power_limit_row_titles[UI_LANGUAGE_COUNT] = {
-    "Max Power",
-    "最大功率 ",
-    "最大出力 ",
-    "Max. Leistung",
-    "Puissance max.",
-    "Макс. мощность",
-    "Max Powoof",
-};
-static const char* const dc_input_cutoff_row_titles[UI_LANGUAGE_COUNT] = {
-    "Cut-off Voltage",
-    "截止电压 ",
-    "カット電圧 ",
-    "Abschaltspannung",
-    "Coupure",
-    "Отсечка",
-    "Cutwoff Voltarf",
-};
-static const char* const dc_input_back_row_titles[UI_LANGUAGE_COUNT] = {
-    "Back",
-    "返回 ",
-    "戻る ",
-    "Zurück",
-    "RETOUR",
-    "Назад",
-    "Bark",
-};
-static const char language_picker_text[] = "English\n简体中文 \n日本語 \nDeutsch\nFrançais \nРусский \nDoglish";
+
 /* Stock 0x0805855C holds five RGB565 values, each in a 32-bit word. The separate palette at 0x08058554 uses the same
  * final two colors. */
 static const system_setting_palette_t system_setting_palette = {
@@ -1181,127 +460,6 @@ static const system_setting_palette_t system_setting_palette = {
 static lv_style_t system_setting_heading_style;
 static lv_style_t system_setting_heading_label_style;
 static lv_obj_t*  system_setting_chevrons[SYSTEM_SETTING_ROW_BACK];
-
-static const char* const system_setting_titles[UI_LANGUAGE_COUNT] = {
-    "System Setting",
-    "系统设置 ",
-    "システムセット ",
-    "Systemeinst",
-    "Réglage système",
-    "Сист.настройки",
-    "Sysarf Barking",
-};
-static const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAGE_COUNT] = {
-    [SYSTEM_SETTING_ROW_DC_INPUT_SOURCE] =
-        {
-            "DC Input Source",
-            "直流输入源 ",
-            "DC入力ソース ",
-            "DC-Quelle",
-            "Source d’entrée CC",
-            "Источник DC-входа",
-            "DC Inwoof Sourff",
-        },
-    [SYSTEM_SETTING_ROW_TASK_PARAMETERS] =
-        {
-            "Task Parameters",
-            "任务设置 ",
-            "タスクコウモク ",
-            "Funktionseinst",
-            "Paramètres de tâche",
-            "Параметры задачи",
-            "Tarf Barkmeters",
-        },
-    [SYSTEM_SETTING_ROW_PREFERENCE] =
-        {
-            "Preference",
-            "系统设置 ",
-            "システムセット ",
-            "Systemeinst",
-            "Réglage système",
-            "Сист.настройки",
-            "Prefwoofrence",
-        },
-    [SYSTEM_SETTING_ROW_DC_POWER] =
-        {
-            "DC Power",
-            "DC电源 ",
-            "DCパワー ",
-            "Gleichstrom",
-            "Puiss DC",
-            "DС питание",
-            "DC Powoof",
-        },
-    [SYSTEM_SETTING_ROW_SMOKE_STOPPER] = {"Smoke Stopper",
-                                          "Smoke Stopper",
-                                          "Smoke Stopper",
-                                          "Smoke Stopper",
-                                          "Smoke Stopper",
-                                          "Smoke Stopper",
-                                          "Smoof Stobarker"},
-    [SYSTEM_SETTING_ROW_BATTERY_METER] =
-        {
-            "Battery Meter",
-            "电池测量 ",
-            "セルデンアツ",
-            "Akku-Meter",
-            "Mesures",
-            "Измер.аккум",
-            "Barkery Metarf",
-        },
-    [SYSTEM_SETTING_ROW_FACTORY_SETTINGS] =
-        {
-            "Factory Settings",
-            "恢复出厂设置 ",
-            "ショキカスル",
-            "Werkseinst.",
-            "Réglages d'usine",
-            "Заводские настройки",
-            "Woofory Barkings",
-        },
-    [SYSTEM_SETTING_ROW_SYSTEM_INFO] =
-        {
-            "System Info",
-            "系统信息 ",
-            "システムインフォ ",
-            "Sys. Info",
-            "Infos système",
-            "Сист.инфо",
-            "Sysarf iWoof",
-        },
-    [SYSTEM_SETTING_ROW_SYSTEM_UPGRADE] =
-        {
-            "System Upgrade",
-            "系统升级 ",
-            "システムコウシン",
-            "Sys. Upgrade",
-            "Mise à jour système",
-            "Обновление системы",
-            "Sysarf Upbark",
-        },
-#if B6NEO_ENABLE_REGULATORY
-    [SYSTEM_SETTING_ROW_REGULATORY] =
-        {
-            "Regulatory",
-            "认证",
-            "規制ラベル ",
-            "Zertifizierung",
-            "Réglementation",
-            "Сертификация",
-            "Barkatory",
-        },
-#endif
-    [SYSTEM_SETTING_ROW_BACK] =
-        {
-            "Back",
-            " 返回 ",
-            "戻る",
-            "Zurück",
-            "Retour",
-            "Назад",
-            "Bark",
-        },
-};
 
 static screen_manager_t screen_manager;
 /* The game owns a temporary container while it is open. */
@@ -1353,48 +511,6 @@ static lv_obj_t* voltage_calibration_screen_root; /* 0x20002D4C */
 static lv_obj_t* regulatory_screen_root; /* 0x20002D9C */
 #endif
 static lv_obj_t* dc_input_source_screen_root; /* 0x20002DA0 */
-
-/* UTF-8 circled digits from the stock formats at 0x080200A8 through 0x080200E4. */
-static const char* const cell_number_text[B6NEO_MAX_BALANCE_CELLS] = {
-    "\xEE\x9C\x99",
-    "\xEE\x98\x8B",
-    "\xEE\x98\x99",
-    "\xEE\x98\x9B",
-    "\xEE\x9C\x9B",
-    "\xEE\x9C\x80",
-};
-
-/* Stock minute labels from the initialized table at 0x2000251C. */
-static const char* const minute_unit_by_language[UI_LANGUAGE_COUNT] = {
-    "Minute ",
-    "分钟 ",
-    "分   ",
-    "Minute ",
-    "Minute ",
-    "Минута",
-    "Minbark ",
-};
-
-/* Localized tables at stock RW addresses 0x20002790 and 0x200027A8. */
-static const char* const battery_meter_titles[UI_LANGUAGE_COUNT] = {
-    ">Battery Meter",
-    ">电池测量 ",
-    ">セルデンアツ ",
-    ">Akku-Meter",
-    ">Mesures",
-    ">Измер.аккум",
-    [UI_LANGUAGE_DOGLISH] = ">Barkery Metarf",
-};
-
-static const char* const battery_meter_test_messages[UI_LANGUAGE_COUNT][BATTERY_METER_TEST_STATUS_COUNT] = {
-    {"Wait ", "Checking", "End"},
-    {"等待 ", "检查中 ", "检查结束 "},
-    {"等待 ", "チェック ", "エンド "},
-    {"Wait", "Prüfung", "Ende"},
-    {"Wait", "Contrôle", "Fin"},
-    {"Wait ", "Проверка... ", "Завершение "},
-    {"Woofait", "Barking", "Woofend"},
-};
 
 /* Stock style templates and the font shared with the other screens. */
 static lv_style_t              battery_meter_panel_style; /* Stock 0x2000D628 */
@@ -2574,7 +1690,7 @@ void build_voltage_calibration_screen(lv_obj_t* screen)
     voltage_calibration_header.title_label = title;
     lv_obj_set_style(title, &voltage_calibration_title_style);
 
-    lv_label_set_text(title, "Calibration");
+    lv_label_set_text(title, UI_TEXT(calibration_caption, ui_selected_language()));
     lv_obj_align(title, header, LV_ALIGN_IN_LEFT_MID, 10, 0);
 
     lv_obj_t* mode_label                  = lv_label_create(header, title);
@@ -2584,7 +1700,7 @@ void build_voltage_calibration_screen(lv_obj_t* screen)
 
     lv_obj_t* reference_prompt                        = lv_label_create(panel, title);
     voltage_calibration_header.reference_prompt_label = reference_prompt;
-    lv_label_set_text(reference_prompt, "Set Vref:");
+    lv_label_set_text(reference_prompt, UI_TEXT(calibration_reference_caption, ui_selected_language()));
     lv_obj_align(reference_prompt, panel, LV_ALIGN_IN_TOP_LEFT, 10, 0);
 
     build_voltage_calibration_reference_readouts(panel, title);
@@ -2986,7 +2102,7 @@ lv_obj_t* build_main_screen_fault_overlay(lv_obj_t* parent, lv_color_t accent_co
     }
     else if (fault_code == CHARGER_FAULT_INPUT_VOLTAGE_DRIFT)
     {
-        lv_label_set_text(warning_text, "Supply Voltage:");
+        lv_label_set_text(warning_text, UI_TEXT(supply_voltage_caption, ui_selected_language()));
     }
     else
     {
@@ -3329,7 +2445,7 @@ static void build_calibrate_screen(lv_obj_t* screen)
 
     lv_obj_t* heading = lv_label_create(header, NULL);
     lv_obj_set_style(heading, &calibration_display.title_style);
-    lv_label_set_text(heading, "Calibrate:");
+    lv_label_set_text(heading, UI_TEXT(calibrate_caption, ui_selected_language()));
     lv_obj_align(heading, header, LV_ALIGN_IN_TOP_LEFT, 4, 4);
     calibration_display.title = lv_label_create(header, NULL);
     lv_obj_set_style(calibration_display.title, &calibration_display.step_style);
@@ -3346,11 +2462,11 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
                                     const char*          question_text,
                                     lv_event_cb_t        event_callback)
 {
-    static const char* button_labels[] = {
-        "#00ff00 YES#",
-        "#ff0000 NO#",
-        "",
-    };
+    static const char* button_labels[3];
+    button_labels[0] = UI_TEXT(confirmation_yes_colored, ui_selected_language());
+    button_labels[1] = UI_TEXT(confirmation_no_colored, ui_selected_language());
+    button_labels[2] = "";
+
     /* Every confirmation created here uses the same styles. */
     static lv_style_t styles[LV_MBOX_STYLE_BTN_PR + 1];
     lv_style_t*       background = &styles[LV_MBOX_STYLE_BG];
@@ -3445,13 +2561,13 @@ static void build_yes_no_prompt_buttons(lv_obj_t* parent, yes_no_prompt_t* promp
     lv_btn_set_style(yes, LV_BTN_STYLE_TGL_PR, &prompt->selected);
     lv_btn_set_style(yes, LV_BTN_STYLE_REL, &prompt->released);
     lv_btn_set_style(yes, LV_BTN_STYLE_PR, &prompt->released);
-    lv_label_set_text(lv_label_create(yes, NULL), "YES");
+    lv_label_set_text(lv_label_create(yes, NULL), UI_TEXT(confirmation_yes, ui_selected_language()));
 
     lv_obj_t* no      = lv_btn_create(parent, yes);
     prompt->no_button = no;
     lv_obj_align(no, parent, LV_ALIGN_CENTER, 35, 10);
     lv_btn_set_state(no, LV_BTN_STATE_PR);
-    lv_label_set_text(lv_label_create(no, NULL), "NO");
+    lv_label_set_text(lv_label_create(no, NULL), UI_TEXT(confirmation_no, ui_selected_language()));
 }
 
 /* 0x080117D4 - Build the localized DC Power warning and OK button. The Start row creates it before output startup. */
@@ -3480,8 +2596,8 @@ lv_obj_t* build_dc_power_battery_warning_dialog(lv_obj_t* parent)
                      smoke_stopper ? &master_warning_body_style : &dc_power_battery_warning_body_style);
     lv_label_set_text(warning_body_label,
                       smoke_stopper ? (smoke_stopper_output_voltage_mv == SMOKE_STOPPER_PASSTHRU_MV
-                                           ? "Output follows input.\nDo not connect a battery."
-                                           : "Do not connect a battery.")
+                                           ? UI_TEXT(dc_output_follows_input_warning, ui_selected_language())
+                                           : UI_TEXT(dc_output_battery_warning, ui_selected_language()))
                                     : UI_TEXT(dc_warning_message, ui_selected_language()));
     lv_obj_align(warning_body_label, warning_panel, LV_ALIGN_IN_TOP_LEFT, 4, 22);
     ok_button = lv_btn_create(warning_panel, 0);
@@ -3538,7 +2654,7 @@ static void build_dc_power_menu(lv_obj_t* menu_panel, bool smoke_stopper)
         smoke_stopper ? smoke_stopper_output_voltage_mv : STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv;
     if (voltage_mv == SMOKE_STOPPER_PASSTHRU_MV)
     {
-        lv_label_set_text(dc_power_widgets.voltage_label, "Passthru");
+        lv_label_set_text(dc_power_widgets.voltage_label, UI_TEXT(passthru_caption, ui_selected_language()));
     }
     else
     {
@@ -3604,12 +2720,12 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
     lv_label_set_text(warning_icon_label, LV_SYMBOL_WARNING);
     lv_obj_align(warning_icon_label, overlay, LV_ALIGN_IN_TOP_LEFT, 5, 15);
     lv_obj_set_style(warning_title_label, &startup_warning_title_style);
-    lv_label_set_text(warning_title_label, "WARNING!");
+    lv_label_set_text(warning_title_label, UI_TEXT(startup_warning_title, ui_selected_language()));
     lv_obj_align(warning_title_label, warning_icon_label, LV_ALIGN_OUT_RIGHT_TOP, 10, -15);
     lv_label_set_long_mode(supervision_warning_label, LV_LABEL_LONG_EXPAND);
     lv_label_set_align(supervision_warning_label, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(supervision_warning_label, &startup_warning_message_style);
-    lv_label_set_text(supervision_warning_label, "NEVER USE THE \nCHARGER\nUNSUPERVISED!");
+    lv_label_set_text(supervision_warning_label, UI_TEXT(startup_supervision_warning, ui_selected_language()));
     lv_obj_align(supervision_warning_label, warning_title_label, LV_ALIGN_OUT_BOTTOM_LEFT, -5, -4);
     lv_obj_set_size(notice_divider, 160, 2);
     lv_obj_set_style(notice_divider, &startup_warning_border_style);
@@ -3618,9 +2734,7 @@ static lv_obj_t* build_startup_warning_overlay(lv_obj_t* parent)
     lv_obj_set_size(lipo_notice_label, 150, 0);
     lv_label_set_align(lipo_notice_label, LV_LABEL_ALIGN_LEFT);
     lv_obj_set_style(lipo_notice_label, &startup_warning_hint_style);
-    lv_label_set_text(
-        lipo_notice_label,
-        "Batteries pose a risk of fire & explosion if not properly handled. Follow instructions and precautions.");
+    lv_label_set_text(lipo_notice_label, UI_TEXT(startup_battery_warning, ui_selected_language()));
     lv_obj_align(lipo_notice_label, notice_divider, LV_ALIGN_OUT_BOTTOM_MID, 0, 0);
     usb_cli_report_memory("dialog/startup-warning");
     return overlay;
@@ -3810,7 +2924,7 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
     return;
 }
 
-/* 0x08019AB8 - Add the bottom-center "< Stop >" status label to the Calibrate diagnostics screen.
+/* 0x08019AB8 - Add the bottom-center UI_TEXT(calibration_stopped_caption, ui_selected_language()) status label to the Calibrate diagnostics screen.
  *
  *
  *
@@ -3828,7 +2942,7 @@ static void build_calibrate_status_label(lv_obj_t* calibration_panel)
     lv_label_set_long_mode(calibration_display.status, LV_LABEL_LONG_SROLL_CIRC);
     lv_obj_set_size(calibration_display.status, 140, 18);
     lv_label_set_align(calibration_display.status, LV_LABEL_ALIGN_CENTER);
-    lv_label_set_text(calibration_display.status, "< Stop >");
+    lv_label_set_text(calibration_display.status, UI_TEXT(calibration_stopped_caption, ui_selected_language()));
     lv_obj_align(calibration_display.status, calibration_panel, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     return;
 }
@@ -3843,7 +2957,7 @@ static void build_voltage_calibration_footer(lv_obj_t* calibration_panel)
     lv_label_set_long_mode(voltage_calibration_status_label, LV_LABEL_LONG_SROLL_CIRC);
     lv_obj_set_size(voltage_calibration_status_label, 100, 20);
     lv_label_set_align(voltage_calibration_status_label, LV_LABEL_ALIGN_CENTER);
-    lv_label_set_text(voltage_calibration_status_label, "< Stop >");
+    lv_label_set_text(voltage_calibration_status_label, UI_TEXT(calibration_stopped_caption, ui_selected_language()));
     lv_obj_align(voltage_calibration_status_label, calibration_panel, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
 
     lv_style_copy(&voltage_calibration_play_style, &voltage_calibration_title_style);
@@ -4512,7 +3626,7 @@ static void refresh_calibration_measurements(void)
     if (status == CALIBRATION_STATUS_SUCCESS)
     {
         color = LV_COLOR_BLACK;
-        text  = "< SUCCESS >";
+        text  = UI_TEXT(calibration_success_caption, ui_selected_language());
     }
     else if (mode == CALIBRATION_MODE_FACTORY)
     {
@@ -4523,7 +3637,7 @@ static void refresh_calibration_measurements(void)
     else if (mode == CALIBRATION_MODE_IDLE)
     {
         color = LV_COLOR_WHITE;
-        text  = "< Stop >";
+        text  = UI_TEXT(calibration_stopped_caption, ui_selected_language());
     }
     else
     {
@@ -5668,14 +4782,14 @@ static void refresh_voltage_calibration_screen(void)
     {
         voltage_calibration_status_style.text.color = LV_COLOR_WHITE;
         lv_obj_refresh_style(status_label);
-        lv_label_set_text(status_label, "< SUCCESS >");
+        lv_label_set_text(status_label, UI_TEXT(calibration_success_caption, ui_selected_language()));
         voltage_calibration_editor.editing_value = false;
     }
     else if (status_snapshot.mode == CALIBRATION_MODE_IDLE)
     {
         voltage_calibration_status_style.text.color = LV_COLOR_WHITE;
         lv_obj_refresh_style(status_label);
-        lv_label_set_text(status_label, "< Stop >");
+        lv_label_set_text(status_label, UI_TEXT(calibration_stopped_caption, ui_selected_language()));
     }
 }
 
@@ -5886,7 +5000,8 @@ static void refresh_dc_power_dashboard(void)
         if (smoke_stopper_output_voltage_mv == SMOKE_STOPPER_PASSTHRU_MV)
         {
             lv_label_set_text_fmt(dashboard.elapsed_or_cycle_label,
-                                  "Passthru / %0.1fA",
+                                  "%s / %0.1fA",
+                                  UI_TEXT(passthru_caption, language),
                                   smoke_stopper_current_limit_ma / 1000.0f);
         }
         else
@@ -6787,32 +5902,32 @@ static const char* get_charger_fault_message(charger_fault_code_t fault)
 {
     if (fault == CHARGER_FAULT_RESISTANCE_TEST_OUTPUT_BUSY)
     {
-        return "Output is active.\nStop it before\nstarting a test.";
+        return UI_TEXT(resistance_test_busy_message, ui_selected_language());
     }
     const uint8_t language = ui_selected_language();
     if (fault == CHARGER_FAULT_ADC_ACQUISITION)
     {
-        return "ADC fault. Power cycle.";
+        return UI_TEXT(adc_fault_message, ui_selected_language());
     }
     if (fault == CHARGER_FAULT_ADC2_TIMEOUT)
     {
-        return "ADC2 voltage sensor stopped.\nPower cycle.";
+        return UI_TEXT(adc2_timeout_message, ui_selected_language());
     }
     if (fault == CHARGER_FAULT_TEMPERATURE_SENSOR)
     {
-        return "Temperature sensor fault.\nCheck sensor and power cycle.";
+        return UI_TEXT(temperature_sensor_fault_message, ui_selected_language());
     }
     if (fault == CHARGER_FAULT_NO_AVAILABLE_POWER)
     {
-        return "No output power available.";
+        return UI_TEXT(no_available_power_message, ui_selected_language());
     }
     if (fault == CHARGER_FAULT_SMOKE_STOPPER_TRIPPED)
     {
-        return "Smoke Stopper tripped.";
+        return UI_TEXT(smoke_stopper_tripped_message, ui_selected_language());
     }
     if (fault == CHARGER_FAULT_SMOKE_STOPPER_BACKFEED_VOLTAGE)
     {
-        return "Output voltage is above input voltage.";
+        return UI_TEXT(smoke_stopper_backfeed_message, ui_selected_language());
     }
     if (fault <= CHARGER_FAULT_NONE || (unsigned)fault > FAULT_MESSAGE_COUNT)
     {

@@ -21,6 +21,7 @@
 #include "stm32f1xx.h"
 #include "ui_handle.h"
 #include "ui_text.h"
+#include "data/language_string_tables.h"
 
 #define STOCK_IDENTITY_FLASH_ADDRESS 0x0807E800u
 
@@ -153,14 +154,14 @@ void system_upgrade_confirmation_event_cb(lv_obj_t* message_box, lv_event_t even
 #if B6NEO_DEBUG
                     if (internal_flash_is_frozen())
                     {
-                        lv_mbox_set_text(message_box, "Upgrade simulated. Flash is frozen.");
+                        lv_mbox_set_text(message_box, UI_TEXT(upgrade_simulated_message, ui_selected_language()));
                         lv_mbox_start_auto_close(message_box, 1500);
                         return;
                     }
 #endif
                     NVIC_SystemReset();
                 }
-                lv_mbox_set_text(message_box, "Upgrade write failed. Retry?");
+                lv_mbox_set_text(message_box, UI_TEXT(upgrade_write_failed_message, ui_selected_language()));
                 request_repeating_buzzer_alert();
             }
             else

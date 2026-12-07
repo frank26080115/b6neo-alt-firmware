@@ -20,6 +20,7 @@
 #include "sys_upgrade.h"
 #include "ui_handle.h"
 #include "ui_text.h"
+#include "data/language_string_tables.h"
 #include "usb_log.h"
 #include "version.h"
 
@@ -809,15 +810,6 @@ static void print_chemistry_preset(unsigned chemistry)
 
 static void print_secondary_settings(void)
 {
-    static const char* const languages[UI_LANGUAGE_COUNT] = {
-        [UI_LANGUAGE_ENGLISH]  = "English",
-        [UI_LANGUAGE_CHINESE]  = "Chinese",
-        [UI_LANGUAGE_JAPANESE] = "Japanese",
-        [UI_LANGUAGE_GERMAN]   = "German",
-        [UI_LANGUAGE_FRENCH]   = "French",
-        [UI_LANGUAGE_RUSSIAN]  = "Russian",
-        [UI_LANGUAGE_DOGLISH]  = "Doglish",
-    };
     const secondary_settings_record_t* saved = &nvm_dump.secondary;
     if (nvm_record_is_erased(saved->bytes, sizeof(saved->bytes)))
     {
@@ -833,7 +825,7 @@ static void print_secondary_settings(void)
         "  Input profile: %s (%u); input limit: %" PRIu32 " W; cutoff: %" PRIu32 " mV\r\n"
         "  Capacity limit: %u mAh (enabled: %u); safety timer: %u min (enabled: %u)\r\n"
         "  Trickle current: %u mA; holding voltage enabled: %u\r\n",
-        language < UI_LANGUAGE_COUNT ? languages[language] : "Unknown",
+        language < UI_LANGUAGE_COUNT ? language_names_english[language] : "Unknown",
         language,
         (unsigned)saved->fields.lcd_brightness,
         (unsigned)saved->fields.buzzer_volume,

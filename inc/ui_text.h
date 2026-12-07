@@ -6,11 +6,6 @@
 
 #include "b6neo_types.h"
 
-extern const char* const factory_reset_question[UI_LANGUAGE_COUNT];
-extern const char* const system_upgrade_question[UI_LANGUAGE_COUNT];
-extern const char* const battery_type_names[BATTERY_CHEMISTRY_COUNT];
-extern const char* const dc_input_profile_labels[UI_LANGUAGE_COUNT][3];
-
 ui_language_t ui_selected_language(void);
 
 /* Unfilled translation slots fall back to the matching English string. */

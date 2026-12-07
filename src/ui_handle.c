@@ -10,6 +10,7 @@
 #include "ui_debug.h"
 #endif
 #include "ui_text.h"
+#include "data/language_string_tables.h"
 
 #include <stddef.h>
 
@@ -110,52 +111,8 @@ static const uint16_t discharge_condition_presets_mv[BATTERY_CHEMISTRY_COUNT][5]
     [BATTERY_CHEMISTRY_LEAD_ACID] = {1800, 1900, 2000},
 };
 
-/* Stock localized value labels from 0x20002898. */
-const char* const preference_level_labels[UI_LANGUAGE_COUNT][4] = {
-    {"OFF ", "Low ", "Middle ", "High "},
-    {"关 ", "低 ", "中 ", "高 "},
-    {"OFF ", "ロー ", "ミドル ", "ハイ "},
-    {"OFF ", "schwach ", "mittel ", "hoch "},
-    {"OFF ", "Faible ", "Moyen ", "Haut "},
-    {"Выкл ", "Низкий ", "Средний ", "Высокий "},
-    {"WOFF ", "Lowk ", "Midark ", "Harf "},
-};
-
-/* Stock localized value labels from 0x20002550. */
-const char* const completion_signal_labels[UI_LANGUAGE_COUNT][2] = {
-    {"Once ", "Repeat "},
-    {"一次 ", "重复 "},
-    {"一カイ ", "リピート "},
-    {"Einmal ", "Wiederhol."},
-    {"Une fois ", "Répéter "},
-    {"Один раз ", "Повторить "},
-    {"Wonce ", "Repark "},
-};
-
-/* Stock localized value labels from 0x20002868. */
-const char* const on_off_labels[UI_LANGUAGE_COUNT][2] = {
-    {"OFF ", "ON "},
-    {"关 ", "开 "},
-    {"OFF ", "ON "},
-    {"OFF ", "ON "},
-    {"OFF ", "ON "},
-    {"Выкл ", "Вкл "},
-    {"WOFF ", "ARN "},
-};
-
 /* Stock DC input popup selection byte at 0x20002DBC. */
 uint8_t dc_input_editor = DC_INPUT_EDITOR_CLOSED;
-
-/* Stock localized disabled labels at 0x20002504. */
-static const char* const task_limit_disabled_labels[UI_LANGUAGE_COUNT] = {
-    "OFF ",
-    "关闭 ",
-    "オフ",
-    "AUS ",
-    "Fermé",
-    "Выкл",
-    "WOFF ",
-};
 
 // -----------------------------------------------------------------------------
 // Function Prototypes
@@ -883,7 +840,7 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
                     }
                     build_yes_no_confirmation_mbox(cell_monitor_screen_root,
                                                    &resistance_test_confirmation,
-                                                   "Start internal\nresistance test?",
+                                                   UI_TEXT(resistance_test_question, ui_selected_language()),
                                                    resistance_test_confirmation_event_cb);
                     return 1;
                 }
@@ -1981,7 +1938,7 @@ void dc_power_voltage_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
         {
             if (passthru)
             {
-                lv_ta_set_text(spinbox, "Passthru");
+                lv_ta_set_text(spinbox, UI_TEXT(passthru_caption, ui_selected_language()));
             }
             return;
         }
@@ -1989,7 +1946,7 @@ void dc_power_voltage_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
         smoke_stopper_output_voltage_mv = passthru ? SMOKE_STOPPER_PASSTHRU_MV : voltage_mv;
         if (passthru)
         {
-            lv_label_set_text(dc_power_widgets.voltage_label, "Passthru");
+            lv_label_set_text(dc_power_widgets.voltage_label, UI_TEXT(passthru_caption, ui_selected_language()));
         }
         else
         {
