@@ -123,6 +123,9 @@ extern const char* const temperature_sensor_fault_message[UI_LANGUAGE_COUNT];
 extern const char* const no_available_power_message[UI_LANGUAGE_COUNT];
 extern const char* const smoke_stopper_tripped_message[UI_LANGUAGE_COUNT];
 extern const char* const smoke_stopper_backfeed_message[UI_LANGUAGE_COUNT];
+extern const char* const dc_output_zero_setpoint_message[UI_LANGUAGE_COUNT];
+extern const char* const dc_output_above_setpoint_message[UI_LANGUAGE_COUNT];
+extern const char* const dc_output_voltage_collapse_message[UI_LANGUAGE_COUNT];
 extern const char* const upgrade_simulated_message[UI_LANGUAGE_COUNT];
 extern const char* const upgrade_write_failed_message[UI_LANGUAGE_COUNT];
 

@@ -197,7 +197,6 @@ const char* debug_set_selected_ui_value(const char* argument)
     const uint16_t saved_voltage        = STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv;
     const uint16_t saved_current        = STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma;
     const uint16_t saved_charge_current = STOCK_PRIMARY_SETTINGS.fields.task_charge_current_ma;
-    const uint32_t saved_voltage_limit  = STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV;
     const uint32_t saved_current_limit  = STOCK_DC_OUTPUT_CURRENT_LIMIT_MA;
     if (opening_editor)
     {
@@ -227,7 +226,6 @@ const char* debug_set_selected_ui_value(const char* argument)
         STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv   = saved_voltage;
         STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma   = saved_current;
         STOCK_PRIMARY_SETTINGS.fields.task_charge_current_ma = saved_charge_current;
-        STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV                     = saved_voltage_limit;
         STOCK_DC_OUTPUT_CURRENT_LIMIT_MA                     = saved_current_limit;
     }
     return editor_ready ? invalid_value : "selected item cannot be edited now";

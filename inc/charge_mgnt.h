@@ -45,7 +45,6 @@ typedef enum
     CHARGER_FAULT_REVERSED_POLARITY              = 11,
     CHARGER_FAULT_ALREADY_CHARGED                = 12,
     CHARGER_FAULT_OUTLET_OVERLOAD                = 15,
-    CHARGER_FAULT_DC_OUTPUT_ABOVE_SETPOINT       = CHARGER_FAULT_OUTLET_OVERLOAD,
     CHARGER_FAULT_BALANCE_CONNECTION             = 16,
     CHARGER_FAULT_CELL_VOLTAGE_SPREAD            = 18,
     CHARGER_FAULT_DC_OUTPUT_BALANCE_CONNECTED    = 20,
@@ -59,6 +58,9 @@ typedef enum
     CHARGER_FAULT_TEMPERATURE_SENSOR             = 35,
     CHARGER_FAULT_ADC2_TIMEOUT                   = 36,
     CHARGER_FAULT_RESISTANCE_TEST_OUTPUT_BUSY    = 37,
+    CHARGER_FAULT_DC_OUTPUT_ZERO_SETPOINT        = 38,
+    CHARGER_FAULT_DC_OUTPUT_ABOVE_SETPOINT       = 39,
+    CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE     = 40,
 } charger_fault_code_t;
 
 /* Shared numeric latch for LCD power handling and automatic monitor entry. */
@@ -191,7 +193,7 @@ enum
 {
     SMOKE_STOPPER_MIN_CURRENT_MA = 100,
     SMOKE_STOPPER_MAX_CURRENT_MA = 10000,
-    SMOKE_STOPPER_PASSTHRU_MV    = 0,
+    SMOKE_STOPPER_PASSTHRU_MV    = UINT16_MAX,
 };
 
 extern const uint16_t nominal_cell_voltage_mv[BATTERY_CHEMISTRY_COUNT];
@@ -232,9 +234,7 @@ extern uint8_t lithium_storage_timer_started;
 #define STOCK_LITHIUM_STORAGE_TIMER_STARTED lithium_storage_timer_started
 
 /* Stock limits produced by the power-budget clamp and used by the DC Power editors. */
-extern uint32_t dc_power_output_voltage_limit_mv;
 extern uint32_t dc_power_output_current_limit_ma;
-#define STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV dc_power_output_voltage_limit_mv
 #define STOCK_DC_OUTPUT_CURRENT_LIMIT_MA dc_power_output_current_limit_ma
 
 void                 service_charger_systick(void);

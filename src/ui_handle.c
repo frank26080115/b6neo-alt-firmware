@@ -1945,9 +1945,9 @@ void dc_power_voltage_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 {
     if (active_screen_id == B6NEO_SCREEN_SMOKE_STOPPER && (event == LV_EVENT_PRESSED || event == LV_EVENT_REFRESH))
     {
-        const uint16_t voltage_mv = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
-        const bool     passthru =
-            voltage_mv < B6NEO_REGULATED_OUTPUT_MINIMUM_MV || voltage_mv > B6NEO_REGULATED_OUTPUT_MAXIMUM_MV;
+        const int32_t voltage_mv = lv_spinbox_get_value(spinbox) * 100;
+        const bool    passthru   = voltage_mv < (int32_t)B6NEO_REGULATED_OUTPUT_MINIMUM_MV ||
+                                   voltage_mv > (int32_t)B6NEO_REGULATED_OUTPUT_MAXIMUM_MV;
         if (event == LV_EVENT_REFRESH)
         {
             if (passthru)
@@ -1957,7 +1957,7 @@ void dc_power_voltage_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
             return;
         }
 
-        smoke_stopper_output_voltage_mv = passthru ? SMOKE_STOPPER_PASSTHRU_MV : voltage_mv;
+        smoke_stopper_output_voltage_mv = passthru ? SMOKE_STOPPER_PASSTHRU_MV : (uint16_t)voltage_mv;
         if (passthru)
         {
             lv_label_set_text(dc_power_widgets.voltage_label, UI_TEXT(passthru_caption, ui_selected_language()));
@@ -1966,8 +1966,8 @@ void dc_power_voltage_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
         {
             lv_label_set_text_fmt(dc_power_widgets.voltage_label,
                                   "%u.%uV",
-                                  voltage_mv / 1000u,
-                                  voltage_mv % 1000u / 100u);
+                                  (unsigned)voltage_mv / 1000u,
+                                  (unsigned)voltage_mv % 1000u / 100u);
         }
         close_dc_power_editor(spinbox);
         return;

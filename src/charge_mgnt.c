@@ -241,7 +241,6 @@ static uint8_t                  dc_pwm_compare_limit_samples[2];          /* Sto
 uint8_t                         lithium_storage_direction;                /* Stock 0x200000B0. */
 uint8_t                         lithium_storage_timer_started;            /* Stock 0x200000B1. */
 uint8_t                         dashboard_confirm_press_count    = 1;     /* Stock 0x20002B44. */
-uint32_t                        dc_power_output_voltage_limit_mv = 20000; /* Stock 0x20002CDC. */
 uint32_t                        dc_power_output_current_limit_ma = 10000; /* Stock 0x20002CD8. */
 
 /* Stock fault snapshots group a type tag with the reading and limit. */
@@ -3393,7 +3392,7 @@ void check_dc_power_output_protection(void)
                 disable_pb5_and_clear_output_pwm();
                 STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
                 charger_runtime_state.output_mode              = CHARGER_OUTPUT_IDLE;
-                charger_control_state.fault_code               = CHARGER_FAULT_OUTLET_OVERLOAD;
+                charger_control_state.fault_code               = CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE;
                 dc_power_feedback.voltage_collapse_samples     = 0;
             }
         }
@@ -3793,6 +3792,13 @@ static charger_fault_code_t get_dc_power_start_fault(charger_runtime_measurement
         return CHARGER_FAULT_ADC_ACQUISITION;
     }
 
+    const uint16_t setpoint_mv =
+        mode == DC_POWER_SMOKE_STOPPER ? smoke_stopper_output_voltage_mv : settings->fields.dc_output_voltage_mv;
+    if (setpoint_mv == 0)
+    {
+        return CHARGER_FAULT_DC_OUTPUT_ZERO_SETPOINT;
+    }
+
     if (charger_input_state.fault_code == CHARGER_FAULT_NONE)
     {
         if (mode == DC_POWER_SMOKE_STOPPER)
@@ -3819,11 +3825,15 @@ static charger_fault_code_t get_dc_power_start_fault(charger_runtime_measurement
             }
             return CHARGER_FAULT_NONE;
         }
+        /* Keep the full backfeed margin above 1 V and scale it to half the setpoint below 1 V.
+         * This leaves room for residual voltage and ADC offset at low setpoints. */
+        const uint16_t startup_margin_mv = setpoint_mv >= 1000u ? 500u : setpoint_mv / 2u;
         if (runtime->balance_connected == 1)
         {
             fault_code = CHARGER_FAULT_DC_OUTPUT_BALANCE_CONNECTED;
         }
-        else if ((int)(settings->fields.dc_output_voltage_mv - 500) < (int)(unsigned)runtime->displayed_pack_voltage_mv)
+        /* Use the ADC measurement. The idle battery display adds a pack-voltage correction even at 0 V. */
+        else if (runtime->output_voltage_mv > setpoint_mv - startup_margin_mv)
         {
             fault_code = CHARGER_FAULT_DC_OUTPUT_ABOVE_SETPOINT;
         }
@@ -5828,26 +5838,18 @@ static void dispatch_lead_acid_task_mode(void)
 void clamp_dc_power_settings_to_input_budget(void)
 {
     primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
-    if (charger_power_budget_mw < 30000)
+    if (settings->fields.dc_output_voltage_mv > B6NEO_REGULATED_OUTPUT_MAXIMUM_MV)
     {
-        STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV = charger_power_budget_mw / 100 * 100;
+        settings->fields.dc_output_voltage_mv = B6NEO_REGULATED_OUTPUT_MAXIMUM_MV;
     }
-    else
-    {
-        STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV = B6NEO_REGULATED_OUTPUT_MAXIMUM_MV;
-    }
-
-    if (settings->fields.dc_output_voltage_mv > STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV)
-    {
-        settings->fields.dc_output_voltage_mv = (uint16_t)STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV;
-    }
-    if (settings->fields.dc_output_voltage_mv < B6NEO_REGULATED_OUTPUT_MINIMUM_MV)
+    else if (settings->fields.dc_output_voltage_mv < B6NEO_REGULATED_OUTPUT_MINIMUM_MV)
     {
         settings->fields.dc_output_voltage_mv = B6NEO_REGULATED_OUTPUT_MINIMUM_MV;
     }
 
+    const uint16_t voltage_mv = settings->fields.dc_output_voltage_mv;
     STOCK_DC_OUTPUT_CURRENT_LIMIT_MA =
-        (int)((((uint64_t)(charger_power_budget_mw * 1000) / settings->fields.dc_output_voltage_mv) / 100) * 100) - 100;
+        (int)(power_limited_output_value(charger_power_budget_mw, voltage_mv) / 100u * 100u) - 100;
     if (STOCK_DC_OUTPUT_CURRENT_LIMIT_MA < 1000)
     {
         STOCK_DC_OUTPUT_CURRENT_LIMIT_MA = 1000;

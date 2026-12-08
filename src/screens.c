@@ -2569,12 +2569,7 @@ static void build_dc_power_menu(lv_obj_t* menu_panel, bool smoke_stopper)
         if (STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w != dc_power_widgets.last_input_limit_w)
         {
             dc_power_widgets.last_input_limit_w = (uint8_t)STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w;
-            STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv = 12000;
             STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma = 5000;
-        }
-        if (STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv > B6NEO_REGULATED_OUTPUT_MAXIMUM_MV)
-        {
-            STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv = 12000;
         }
         clamp_dc_power_settings_to_input_budget();
     }
@@ -5501,7 +5496,7 @@ bool open_dc_power_setting_editor(dc_power_row_t row_index)
     if (smoke_stopper && row_index == DC_POWER_ROW_VOLTAGE)
     {
         /* The extra spinbox value at each end represents the same Passthru setting. */
-        const int32_t first   = B6NEO_REGULATED_OUTPUT_MINIMUM_MV / 100u - 1;
+        const int32_t first   = (int32_t)(B6NEO_REGULATED_OUTPUT_MINIMUM_MV / 100u) - 1;
         const int32_t last    = B6NEO_REGULATED_OUTPUT_MAXIMUM_MV / 100u + 1;
         const int32_t initial = smoke_stopper_output_voltage_mv == SMOKE_STOPPER_PASSTHRU_MV
                                     ? first
@@ -5528,14 +5523,11 @@ bool open_dc_power_setting_editor(dc_power_row_t row_index)
     }
     const primary_settings_record_t* settings = &STOCK_PRIMARY_SETTINGS;
     const bool                       voltage  = row_index == DC_POWER_ROW_VOLTAGE;
-    const int32_t minimum      = smoke_stopper ? SMOKE_STOPPER_MIN_CURRENT_MA / 100
-                                               : (voltage ? (int32_t)(B6NEO_REGULATED_OUTPUT_MINIMUM_MV / 100u) : 10);
-    const int32_t budget_limit = (voltage ? STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV : STOCK_DC_OUTPUT_CURRENT_LIMIT_MA) / 100;
-    const int32_t maximum =
-        smoke_stopper ? SMOKE_STOPPER_MAX_CURRENT_MA / 100
-                      : LV_MATH_MAX(minimum,
-                                    LV_MATH_MIN(budget_limit,
-                                                voltage ? (int32_t)(B6NEO_REGULATED_OUTPUT_MAXIMUM_MV / 100u) : 100));
+    const int32_t                    minimum  = voltage ? (int32_t)(B6NEO_REGULATED_OUTPUT_MINIMUM_MV / 100u)
+                                                        : (smoke_stopper ? SMOKE_STOPPER_MIN_CURRENT_MA / 100 : 10);
+    const int32_t maximum = voltage ? (int32_t)(B6NEO_REGULATED_OUTPUT_MAXIMUM_MV / 100u)
+                                    : (smoke_stopper ? SMOKE_STOPPER_MAX_CURRENT_MA / 100
+                                                     : (int32_t)(STOCK_DC_OUTPUT_CURRENT_LIMIT_MA / 100u));
     const int32_t value =
         smoke_stopper ? smoke_stopper_current_limit_ma / 100
                       : (voltage ? settings->fields.dc_output_voltage_mv : settings->fields.dc_output_current_ma) / 100;
@@ -5868,6 +5860,18 @@ static const char* get_charger_fault_message(charger_fault_code_t fault)
     if (fault == CHARGER_FAULT_SMOKE_STOPPER_BACKFEED_VOLTAGE)
     {
         return UI_TEXT(smoke_stopper_backfeed_message, ui_selected_language());
+    }
+    if (fault == CHARGER_FAULT_DC_OUTPUT_ZERO_SETPOINT)
+    {
+        return UI_TEXT(dc_output_zero_setpoint_message, language);
+    }
+    if (fault == CHARGER_FAULT_DC_OUTPUT_ABOVE_SETPOINT)
+    {
+        return UI_TEXT(dc_output_above_setpoint_message, language);
+    }
+    if (fault == CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE)
+    {
+        return UI_TEXT(dc_output_voltage_collapse_message, language);
     }
     if (fault <= CHARGER_FAULT_NONE || (unsigned)fault > FAULT_MESSAGE_COUNT)
     {
