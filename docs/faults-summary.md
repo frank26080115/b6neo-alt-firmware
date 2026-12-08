@@ -92,6 +92,8 @@ The fault is set on the 41st consecutive check above 90 °C. A reading at or bel
 
 Several fast protection checks share this fault, including output overvoltage. The ADC2 guard uses 28.5 V normally and 34 V in active regulated DC Power. It trips on the twelfth consecutive reading above the limit or the first reading more than 1.5 V over it. The fast path clears output immediately and records the reading and limit if the diagnostic snapshot is free.
 
+`service_charger_systick()` evaluates this guard every millisecond. A reading at or below the limit resets the count. For example, during regulated DC Power a 35.0 V reading must persist for 12 checks, while a reading above 35.5 V trips on the first check. These are absolute protection limits. The DC Power setpoint-relative protection below can trip at much lower voltages.
+
 **Functions** [`service_charger_systick()`](../src/charge_mgnt.c#L530), [`process_adc1_scan_and_update_measurements()`](../src/charge_mgnt.c#L1569), [`calibrate_output_current_and_dispatch_feedback()`](../src/charge_mgnt.c#L1735).
 
 ## Reversed polarity (11)
@@ -116,9 +118,11 @@ The pack is already at or above the relevant starting threshold for the selected
 
 The output exceeded a mode-specific limit during operation. Causes include sustained DC output overvoltage, reverse current, or excess current and power. Battery charging can also report this fault on sustained pack or cell overvoltage. Firmware stops output.
 
-For example, DC Power trips when its overvoltage or reverse-current counter reaches 251 consecutive checks. Each check flags output more than 1.0 V above the request or reverse current over 200 mA.
+- **Regulated DC Power.** The same counter advances if the measured output exceeds the requested voltage by more than 1.0 V or reverse current exceeds 200 mA. It trips on the 251st consecutive qualifying check and resets when neither condition holds. At a 5.0 V setpoint, the voltage condition starts above 6.0 V.
+- **Lithium charging.** `update_lithium_charge_current_request()` counts pack and cell overvoltage separately. Either counter trips on the 151st consecutive qualifying check. The pack limit is the configured series count multiplied by the per-cell target plus 0.50 V per cell. The cell check qualifies when the lowest cell is more than 0.07 V above target or the highest cell is more than 0.12 V above target. For 3S at 4.20 V per cell, those checks use 14.10 V pack, 4.27 V lowest cell, and 4.32 V highest cell. Each counter resets when its condition clears.
+- **Lead-acid charging.** The pack limit is the configured series count multiplied by the per-cell target plus 0.30 V per cell. The 101st consecutive check above that limit trips. At six cells and 2.40 V per cell, the limit is 16.20 V.
 
-**Functions** [`check_dc_power_output_protection()`](../src/charge_mgnt.c#L3571), [`update_lithium_charge_current_request()`](../src/charge_mgnt.c#L4612).
+**Functions** [`check_dc_power_output_protection()`](../src/charge_mgnt.c#L3596), [`update_lithium_charge_current_request()`](../src/charge_mgnt.c#L4637), [`step_lead_acid_charge_state_machine()`](../src/charge_mgnt.c#L5804).
 
 ## Balance connection error (16)
 
@@ -252,9 +256,17 @@ The measured output is already too high to start without risking backfeed. For e
 
 **Classification** Either. An external load or connection can pull the voltage down. An internal converter or sensing fault can produce the same result.
 
-After the ramp, regulated DC Power has failed to sustain enough voltage. The firmware shuts off the output after the 201st accumulated low reading. An in-range sample subtracts one from the counter. For example, with a 0.9 V setpoint, the low threshold is about 0.76 V.
+Regulated DC Power measures output voltage against a floor that depends on the requested voltage. The firmware resets the counter during the ramp. After the ramp, each reading below the floor adds one, while each reading at or above it subtracts one down to zero. The 201st accumulated low reading clears PB5 and the PWM compares, ends the task, and reports the fault. A heavy load pulling the voltage down while current limiting can also trigger this check.
 
-**Functions** [`check_dc_power_output_protection()`](../src/charge_mgnt.c#L3571).
+| Requested voltage | Low-voltage floor | Example |
+| --- | --- | --- |
+| Up to 6.0 V | Setpoint ÷ 1.18 | 0.90 V → 0.762 V |
+| Above 6.0 V through 10.0 V | Setpoint ÷ 2.4 | 9.00 V → 3.750 V |
+| Above 10.0 V | Setpoint ÷ 5.5 | 12.00 V → 2.181 V |
+
+The firmware truncates each floor to whole millivolts. The debug `hw_out_test` command drives raw compare values without entering regulated DC Power, so this setpoint-relative collapse check does not apply to that test.
+
+**Functions** [`check_dc_power_output_protection()`](../src/charge_mgnt.c#L3596).
 
 ## Boot output short test failed (41)
 

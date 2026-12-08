@@ -11,6 +11,7 @@ Alternative firmware for the original SkyRC B6neo.
 - Way better number selection that actually makes sense
 - Fixed USB-PD unreliability
 - Fixed discharge current regulation not working
+- Self-tests that warns user if the charger might have a dangerous internal hardware fault
 - USB command line interface
 - Data logging over USB
 - Mini game
