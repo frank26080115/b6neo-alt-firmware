@@ -6,6 +6,7 @@ UPDate_Send_USB_CMD, RecDataParser, and Get_Machine_ID.
 
 import argparse
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 import struct
 import sys
@@ -51,9 +52,11 @@ def main() -> int:
         image = load_image(args.image)
         checksum = sum(image)
         end = APPLICATION_START + len(image)
+        modified = datetime.fromtimestamp(args.image.stat().st_mtime).astimezone()
         print(
             f"{args.image}  |  {len(image):,} bytes  |  "
-            f"0x{APPLICATION_START:08X} through 0x{end - 1:08X}  |  sum 0x{checksum:08X}",
+            f"0x{APPLICATION_START:08X} through 0x{end - 1:08X}  |  sum 0x{checksum:08X}"
+            f"  |  last modified {modified.isoformat(sep=' ', timespec='seconds')}",
             flush=True,
         )
         if args.check:
