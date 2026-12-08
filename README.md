@@ -26,10 +26,7 @@ Run `build.bat` to build the charger or `build-sfg.bat` to build Anarch.
 
 ## Flash
 
-From the repository root, install the uploader dependency with
-`python -m pip install hidapi`. Hold **Up (+) and Down (−)** while powering on the
-B6neo to enter the stock bootloader. From the charger firmware, you can also
-select **System Upgrade** in the **System Setting** menu and confirm.
+Hold **Up (+) and Down (−)** while powering on the B6neo to enter the stock bootloader. From the charger firmware, you can also select **System Upgrade** in the **System Setting** menu and confirm.
 
 Connect the B6neo to the PC over USB and run the uploader.
 
