@@ -49,7 +49,7 @@ enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
     CLI_STORAGE_BYTES     = 736 + sizeof(CliCommandBinding) + CLI_UINT_SIZE +
-                            (B6NEO_DEBUG ? 4 * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
+                            (B6NEO_DEBUG ? 5 * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
     CLI_OUTPUT_BYTES      = 688,
 };
 
@@ -93,6 +93,15 @@ static const adc_cli_group_t adc_others = {
     .slots = {ADC1_RESULT_AUX_ANALOG, ADC1_RESULT_THERMISTOR, ADC1_RESULT_POLARITY_SENSE},
 };
 
+static struct
+{
+    uint16_t                ccr1;
+    uint16_t                ccr2;
+    uint16_t                duration_ms;
+    output_enable_command_t enable_command;
+    bool                    pending;
+    bool                    logging;
+} hardware_test_request;
 #endif
 
 static EmbeddedCli* console;
@@ -144,6 +153,10 @@ static bool read_input(void);
 static void set_log_mode(EmbeddedCli* cli, char* args, void* context);
 static void print_log_columns(EmbeddedCli* cli, char* args, void* context);
 #if B6NEO_DEBUG
+static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context);
+static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* context);
+static bool parse_hardware_test_number(const char* token, uint16_t* value);
+static bool service_pending_hardware_output_test(void);
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context);
 static void set_adc_slot(EmbeddedCli* cli, char* args, void* context);
 static bool parse_adc_args(const char* args, int16_t* values, unsigned count);
@@ -177,6 +190,10 @@ void usb_cli_init(void)
         {.name = "log_stop", .help = "Stop CSV logging.", .binding = set_log_mode},
         {.name = "log_columns", .help = "Print hardware CSV columns.", .binding = print_log_columns},
 #if B6NEO_DEBUG
+        {.name         = "hw_out_test",
+         .help         = "Test CCR1 CCR2 on|off|freq duration_ms.",
+         .tokenizeArgs = true,
+         .binding      = request_hardware_output_test},
         {.name         = "ta_cells",
          .help         = "Set six cell ADC slots.",
          .tokenizeArgs = true,
@@ -249,7 +266,14 @@ void usb_cli_init(void)
 
     for (unsigned index = 0; index < config->maxBindingCount; ++index)
     {
+#if B6NEO_DEBUG
+        CliCommandBinding binding = bindings[index];
+        binding.binding           = dispatch_guarded_command;
+        binding.context           = (void*)&bindings[index];
+        if (!embeddedCliAddBinding(cli, binding))
+#else
         if (!embeddedCliAddBinding(cli, bindings[index]))
+#endif
         {
             return;
         }
@@ -269,6 +293,14 @@ void usb_cli_service(void)
     {
         return;
     }
+
+#if B6NEO_DEBUG
+    if (hardware_test_request.logging && !hardware_output_test_is_active())
+    {
+        usb_log_finish_hardware_test();
+        hardware_test_request.logging = false;
+    }
+#endif
 
     /* Keep a CSV line together. Silent log commands can still be received while a line is waiting for USB to accept
      * the remaining bytes. */
@@ -307,6 +339,13 @@ void usb_cli_service(void)
         embeddedCliPrint(console, complete ? "OK debug_draw complete" : "\r\nERR: debug_draw USB timeout");
         return;
     }
+
+#if B6NEO_DEBUG
+    if (service_pending_hardware_output_test())
+    {
+        return;
+    }
+#endif
 
     if (read_input())
     {
@@ -457,6 +496,16 @@ static void stop_output(EmbeddedCli* cli, char* args, void* context)
         embeddedCliPrint(cli, "ERR: stop takes no arguments");
         return;
     }
+#if B6NEO_DEBUG
+    const bool test_pending       = hardware_test_request.pending;
+    hardware_test_request.pending = false;
+    if (stop_hardware_output_test() || test_pending)
+    {
+        clear_queued_keypad_actions();
+        embeddedCliPrint(cli, "OK stopped");
+        return;
+    }
+#endif
     embeddedCliPrint(cli, stop_charging_from_console() ? "OK stopped" : "OK already idle");
 }
 
@@ -473,6 +522,89 @@ static void request_debug_draw(EmbeddedCli* cli, char* args, void* context)
 }
 
 #if B6NEO_DEBUG
+static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context)
+{
+    const CliCommandBinding* binding = context;
+    if ((hardware_output_test_is_active() || hardware_test_request.pending) && binding->binding != stop_output)
+    {
+        embeddedCliPrint(cli, "ERR: hw_out_test running; use stop to cancel");
+        return;
+    }
+    binding->binding(cli, args, binding->context);
+}
+
+static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    uint16_t ccr1, ccr2, duration_ms;
+    if (embeddedCliGetTokenCount(args) == 4 && parse_hardware_test_number(embeddedCliGetToken(args, 1), &ccr1) &&
+        parse_hardware_test_number(embeddedCliGetToken(args, 2), &ccr2) &&
+        parse_hardware_test_number(embeddedCliGetToken(args, 4), &duration_ms) && duration_ms > 0 &&
+        duration_ms <= HARDWARE_OUTPUT_TEST_MAX_MS)
+    {
+        const char*                   state   = embeddedCliGetToken(args, 3);
+        const output_enable_command_t command = strcmp(state, "on") == 0     ? OUTPUT_ENABLE_ON
+                                                : strcmp(state, "off") == 0  ? OUTPUT_ENABLE_OFF
+                                                : strcmp(state, "freq") == 0 ? OUTPUT_ENABLE_FREQUENCY
+                                                                             : OUTPUT_ENABLE_TOGGLE;
+        if (command != OUTPUT_ENABLE_TOGGLE)
+        {
+            hardware_test_request.ccr1           = ccr1;
+            hardware_test_request.ccr2           = ccr2;
+            hardware_test_request.duration_ms    = duration_ms;
+            hardware_test_request.enable_command = command;
+            hardware_test_request.pending        = true;
+            invitation[0]                        = '\0';
+            return;
+        }
+    }
+    embeddedCliPrint(cli, "Usage: hw_out_test <CCR1> <CCR2> <on|off|freq> <1-2000 ms>");
+}
+
+static bool parse_hardware_test_number(const char* token, uint16_t* value)
+{
+    if (*token < '0' || *token > '9')
+    {
+        return false;
+    }
+    const int           base = token[0] == '0' && (token[1] == 'x' || token[1] == 'X') ? 16 : 10;
+    char*               end;
+    const unsigned long parsed = strtoul(token, &end, base);
+    if (*end != '\0' || parsed > UINT16_MAX)
+    {
+        return false;
+    }
+    *value = (uint16_t)parsed;
+    return true;
+}
+
+static bool service_pending_hardware_output_test(void)
+{
+    if (!hardware_test_request.pending)
+    {
+        return false;
+    }
+    hardware_test_request.pending = false;
+    clear_queued_keypad_actions();
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    const bool started = start_hardware_output_test(hardware_test_request.ccr1,
+                                                    hardware_test_request.ccr2,
+                                                    hardware_test_request.enable_command,
+                                                    hardware_test_request.duration_ms);
+    if (started)
+    {
+        usb_log_start_hardware_test();
+        hardware_test_request.logging = true;
+    }
+    __set_PRIMASK(irq_mask);
+    if (!started)
+    {
+        embeddedCliPrint(console, "ERR: hw_out_test requires idle, fault-free hardware and valid input/ADC");
+    }
+    return true;
+}
+
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context)
 {
     const adc_cli_group_t* const group = context;

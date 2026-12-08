@@ -20,7 +20,7 @@ BUILD_DIR := $(BUILD_DIR)/no-lto
 endif
 TARGET := $(BUILD_DIR)/b6neo-sfg
 LINKER_SCRIPT := linker/b6neo_app.ld
-SOURCES := sfg/main_b6neo.c sfg/port_b6neo.c sfg/b6neo_input.c
+SOURCES := sfg/main_b6neo.c sfg/port_b6neo.c sfg/b6neo_input.c src/misc_io.c
 STARTUP := src/platform/startup_stm32f103xe.s
 OBJECTS := $(SOURCES:%.c=$(BUILD_DIR)/%.o) $(STARTUP:%.s=$(BUILD_DIR)/%.o)
 

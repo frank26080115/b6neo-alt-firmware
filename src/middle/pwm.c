@@ -12,6 +12,7 @@
 #include "middle/adc.h"
 #include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
+#include "misc_io.h"
 
 enum
 {
@@ -30,6 +31,8 @@ output_pwm_state_t output_pwm_state = {
 
 /* TIM1's stock handle is shared with the board initializer. */
 TIM_HandleTypeDef output_pwm_timer; /* Stock 0x20002ED4. */
+
+static void write_raw_output_pwm_compares(uint16_t ccr1, uint16_t ccr2);
 
 /* 0x0803F830 - Start TIM1 channels 1 and 2 and their complementary outputs. */
 void start_output_pwm_channels(void)
@@ -56,7 +59,7 @@ bool enable_output_power_stage(void)
                             !charger_fault_is_active() && !internal_flash_write_in_progress();
     if (can_enable)
     {
-        board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);
+        set_charger_output_enable(OUTPUT_ENABLE_ON);
     }
     __set_PRIMASK(interrupt_mask);
     return can_enable;
@@ -66,7 +69,7 @@ bool enable_output_power_stage(void)
 void disable_pb5_and_clear_output_pwm(void)
 
 {
-    board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+    set_charger_output_enable(OUTPUT_ENABLE_OFF);
     clear_output_pwm_compares();
     return;
 }
@@ -184,29 +187,49 @@ void write_output_pwm_compares(output_pwm_mode_t mode, uint32_t buck_command, ui
         ccr1 = boost_or_direct_command;
     }
 
+    write_raw_output_pwm_compares((uint16_t)ccr1, (uint16_t)ccr2);
+}
+
+#if B6NEO_DEBUG
+void start_hardware_test_pwm(uint16_t ccr1, uint16_t ccr2)
+{
+    stop_output_pwm_channels();
+    write_raw_output_pwm_compares(ccr1, ccr2);
+    /* Latch the requested compares before enabling the timer outputs. */
+    if (!board_outputs_are_simulated())
+    {
+        SET_BIT(output_pwm_timer.Instance->EGR, TIM_EGR_UG);
+    }
+    start_output_pwm_channels();
+}
+#endif
+
+static void write_raw_output_pwm_compares(uint16_t ccr1, uint16_t ccr2)
+{
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    /* Transfer both preloads at the same timer update, including changes from buck to discharge. */
+    const bool defer_update = !board_outputs_are_simulated() && (output_pwm_timer.Instance->CR1 & TIM_CR1_UDIS) == 0;
+    if (defer_update)
+    {
+        SET_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
+    }
     board_write_pwm_compare(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, ccr1);
     board_write_pwm_compare(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, ccr2);
-    output_pwm_state.last_ccr2 = (uint16_t)ccr2;
-    output_pwm_state.last_ccr1 = (uint16_t)ccr1;
+    if (defer_update)
+    {
+        CLEAR_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
+    }
+    output_pwm_state.last_ccr2 = ccr2;
+    output_pwm_state.last_ccr1 = ccr1;
+    __set_PRIMASK(irq_mask);
 }
 
 uint16_t set_smoke_stopper_static_pwm(void)
 {
     /* With PWM mode 2, CCR above ARR holds the main pins low and the complements high. */
     const uint16_t compare_ticks = output_pwm_state.period_ticks + 1u;
-    const bool     hardware      = !board_outputs_are_simulated();
-    if (hardware)
-    {
-        SET_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
-    }
-    board_write_pwm_compare(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, compare_ticks);
-    board_write_pwm_compare(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, compare_ticks);
-    if (hardware)
-    {
-        CLEAR_BIT(output_pwm_timer.Instance->CR1, TIM_CR1_UDIS);
-    }
-    output_pwm_state.last_ccr2 = compare_ticks;
-    output_pwm_state.last_ccr1 = compare_ticks;
+    write_raw_output_pwm_compares(compare_ticks, compare_ticks);
     return compare_ticks;
 }
 
@@ -214,8 +237,7 @@ uint16_t set_smoke_stopper_static_pwm(void)
 void clear_output_pwm_compares(void)
 
 {
-    board_write_pwm_compare(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL, 0);
-    board_write_pwm_compare(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL, 0);
+    write_raw_output_pwm_compares(0, 0);
     if (!board_outputs_are_simulated())
     {
         SET_BIT(output_pwm_timer.Instance->EGR, TIM_EGR_UG);

@@ -534,6 +534,9 @@ void service_charger_systick(void)
     uint16_t adc_value;
     unsigned overvoltage_limit_mv;
 
+#if B6NEO_DEBUG
+    service_hardware_output_test_deadline();
+#endif
     /* Keep the UI and fault buzzer responsive if the power stage is inhibited. */
     lvgl_tick_divider = lvgl_tick_divider + 1;
     if (4 < lvgl_tick_divider)
@@ -671,6 +674,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* timer_handle)
     /* The 1 ms service timer steps the balance PWM once every ten callbacks. */
     if (timer_handle == &board_service_timer && board_application_ready != 0)
     {
+#if B6NEO_DEBUG
+        service_hardware_output_test_tick();
+#endif
+        set_charger_output_enable(OUTPUT_ENABLE_FREQUENCY_TICK);
         balance_timer_tick_count += 1;
         if (balance_timer_tick_count >= 10)
         {
@@ -1218,6 +1225,9 @@ uint8_t stop_charger_output_and_clear_mode(void)
     __disable_irq();
     const uint8_t previous_output_mode = charger_runtime_state.output_mode;
 
+#if B6NEO_DEBUG
+    stop_hardware_output_test();
+#endif
     STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
     active_pd_contract_current_ma                  = 0;
     active_pd_contract_voltage_mv                  = 0;
@@ -1353,7 +1363,7 @@ static void service_boot_output_short_test(uint16_t adc2_count)
         else
         {
             finish_boot_output_short_test(measured_mv > BOOT_OUTPUT_TEST_PASS_ABOVE_MV ? BOOT_OUTPUT_TEST_DONE
-                                                                                      : BOOT_OUTPUT_TEST_FAILED);
+                                                                                       : BOOT_OUTPUT_TEST_FAILED);
         }
     }
 }
@@ -1371,9 +1381,9 @@ static void update_boot_output_short_test(float measured_ma)
             finish_boot_output_short_test(BOOT_OUTPUT_TEST_OVERVOLTAGE);
         }
         else if (measured_ma > BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA ||
-            measured_ma < -(float)BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA ||
-            input_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV || input_mv > B6NEO_DC_INPUT_MAXIMUM_MV ||
-            charger_fault_is_active())
+                 measured_ma < -(float)BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA ||
+                 input_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV || input_mv > B6NEO_DC_INPUT_MAXIMUM_MV ||
+                 charger_fault_is_active())
         {
             finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
         }
@@ -1442,6 +1452,12 @@ static void service_boot_output_leak_check(void)
 
 bool charger_outputs_are_idle(void)
 {
+#if B6NEO_DEBUG
+    if (hardware_output_test_is_active())
+    {
+        return false;
+    }
+#endif
     return STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE &&
            charger_runtime_state.output_mode == CHARGER_OUTPUT_IDLE &&
            charger_runtime_state.balance_mode == BALANCE_MODE_OFF &&
@@ -1746,6 +1762,15 @@ void calibrate_output_current_and_dispatch_feedback(void)
         update_boot_output_short_test(output_current_ma);
         return;
     }
+
+#if B6NEO_DEBUG
+    if (hardware_output_test_is_active() && (output_current_ma > HARDWARE_OUTPUT_TEST_MAX_CURRENT_MA ||
+                                             output_current_ma < -HARDWARE_OUTPUT_TEST_MAX_CURRENT_MA))
+    {
+        charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+        stop_hardware_output_test();
+    }
+#endif
 
     /* Trip on the first calibrated DMA batch at the limit, before display filtering or feedback. */
     if (is_smoke_stopper_mode() && STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE &&

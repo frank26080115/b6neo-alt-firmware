@@ -7,6 +7,7 @@
 
 #include "stm32f1xx_hal_gpio.h"
 #include "b6neo_hardware.h"
+#include "misc_io.h"
 
 // -----------------------------------------------------------------------------
 // Configuration and state
@@ -123,7 +124,7 @@ void b6neo_early_safe_outputs(void)
     (void)RCC->APB2ENR;
 
     /* Isolate the charger output before changing any gate-control pins. */
-    B6NEO_OUTPUT_ENABLE_PORT->BRR = B6NEO_OUTPUT_ENABLE_PIN;
+    set_charger_output_enable(OUTPUT_ENABLE_OFF);
     configure_gpio(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, GPIO_OUTPUT_2_MHZ);
 
     /* Clear inherited timer state and keep the charger PWM peripheral in reset. */

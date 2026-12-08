@@ -36,8 +36,11 @@ typedef enum
     OUTPUT_PWM_DIRECT_COMPARE = 2,
 } output_pwm_mode_t;
 
-void     set_output_pwm_period_profile(output_pwm_profile_t profile);
-void     write_output_pwm_compares(output_pwm_mode_t mode, uint32_t buck_command, uint32_t boost_or_direct_command);
+void set_output_pwm_period_profile(output_pwm_profile_t profile);
+void write_output_pwm_compares(output_pwm_mode_t mode, uint32_t buck_command, uint32_t boost_or_direct_command);
+#if B6NEO_DEBUG
+void start_hardware_test_pwm(uint16_t ccr1, uint16_t ccr2);
+#endif
 uint16_t set_smoke_stopper_static_pwm(void);
 uint8_t  seed_output_pwm_from_voltage_ratio(uint32_t             requested_output_mv,
                                             uint16_t*            initial_compare,

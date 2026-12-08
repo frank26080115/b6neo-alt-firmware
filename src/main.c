@@ -110,6 +110,12 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     {
         return false;
     }
+#if B6NEO_DEBUG
+    if (hardware_output_test_is_active())
+    {
+        return false;
+    }
+#endif
     const b6neo_keypad_action_t action = poll_keypad_action_and_beep();
 #if B6NEO_GAME
     if (game_check_entry_gesture(action, active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active()))

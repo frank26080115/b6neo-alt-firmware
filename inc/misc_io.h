@@ -4,6 +4,27 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef enum
+{
+    OUTPUT_ENABLE_OFF,
+    OUTPUT_ENABLE_ON,
+    OUTPUT_ENABLE_TOGGLE,
+    OUTPUT_ENABLE_FREQUENCY,
+    OUTPUT_ENABLE_FREQUENCY_TICK, /* Called by TIM3. */
+} output_enable_command_t;
+
+void set_charger_output_enable(output_enable_command_t command);
+
+#if B6NEO_DEBUG
+#define HARDWARE_OUTPUT_TEST_MAX_MS         2000u
+#define HARDWARE_OUTPUT_TEST_MAX_CURRENT_MA 500.0f
+bool start_hardware_output_test(uint16_t ccr1, uint16_t ccr2, output_enable_command_t command, uint16_t duration_ms);
+bool stop_hardware_output_test(void);
+bool hardware_output_test_is_active(void);
+void service_hardware_output_test_tick(void);
+void service_hardware_output_test_deadline(void);
+#endif
+
 /* Stock keypad action codes published by the scanner and consumed by the handlers. */
 typedef enum
 {

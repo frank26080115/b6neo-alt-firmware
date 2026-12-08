@@ -16,5 +16,9 @@ bool usb_log_is_streaming(void);
 /* Finish a line already on the wire before sending other console output. */
 bool usb_log_line_in_progress(void);
 void usb_log_service(void);
+#if B6NEO_DEBUG
+void usb_log_start_hardware_test(void);
+void usb_log_finish_hardware_test(void);
+#endif
 
 #endif

@@ -5206,7 +5206,7 @@ void show_fatal_fault_dialog(charger_fault_code_t fault)
                                      fault == CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT;
         if (boot_test_fault)
         {
-            output_validation_fault_box_style.text.font = B6NEO_SMALL_FONT;
+            output_validation_fault_box_style.text.font          = B6NEO_SMALL_FONT;
             output_validation_fault_box_style.body.padding.right = output_validation_fault_box_style.body.padding.left;
         }
         lv_mbox_set_style(dialog, LV_MBOX_STYLE_BG, &output_validation_fault_box_style);

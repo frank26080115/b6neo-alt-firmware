@@ -6,14 +6,26 @@
  */
 
 #include "misc_io.h"
+#include "stm32f1xx_hal_gpio.h"
+#include "b6neo_hardware.h"
+
+#if defined(B6NEO_STANDALONE_GAME)
+void set_charger_output_enable(output_enable_command_t command)
+{
+    /* This build only parks PB5, before C storage initialization. */
+    (void)command;
+    B6NEO_OUTPUT_ENABLE_PORT->BRR = B6NEO_OUTPUT_ENABLE_PIN;
+}
+#else
 
 #include <stddef.h>
 
-#include "b6neo_hardware.h"
 #include "charge_mgnt.h"
 #include "init.h"
 #include "middle/adc.h"
 #include "middle/board_outputs.h"
+#include "middle/flash_nvm.h"
+#include "middle/pwm.h"
 #include "misc_utils.h"
 #include "nvm_config.h"
 #include "screens.h"
@@ -50,6 +62,13 @@ static uint8_t           buzzer_duty_percent = 10;             /* Stock 0x200002
 static uint32_t          completion_repeat_ticks;              /* Stock 0x20000204. */
 static uint32_t          last_buzzer_sequence_tick_ms;         /* Stock 0x20000098. */
 
+static volatile bool output_enable_frequency;
+#if B6NEO_DEBUG
+static volatile uint16_t hardware_output_test_ticks;
+static uint16_t          hardware_output_test_duration_ms;
+static uint32_t          hardware_output_test_started_ms;
+#endif
+
 enum
 {
     BUZZER_TIMER_HZ          = 1000000,
@@ -78,6 +97,120 @@ static void                  step_repeating_buzzer_alert(uint32_t request);
 static void                  step_completion_buzzer_sequence(uint32_t request);
 
 /* Stock v2.17 routines retained for review while their dependencies are ported. */
+
+/* TIM3 calls this every millisecond. Toggling on each call produces a 500 Hz square wave. */
+void set_charger_output_enable(output_enable_command_t command)
+{
+    if (command == OUTPUT_ENABLE_FREQUENCY_TICK && !output_enable_frequency)
+    {
+        return;
+    }
+
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    if (command != OUTPUT_ENABLE_FREQUENCY_TICK || output_enable_frequency)
+    {
+        const bool toggle =
+            command == OUTPUT_ENABLE_FREQUENCY_TICK || (command == OUTPUT_ENABLE_TOGGLE && !output_enable_frequency);
+        const bool enabled = toggle ? !board_output_pin_is_high(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN)
+                                    : command == OUTPUT_ENABLE_ON;
+        if (command != OUTPUT_ENABLE_FREQUENCY_TICK)
+        {
+            output_enable_frequency = command == OUTPUT_ENABLE_FREQUENCY;
+        }
+        board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT,
+                               B6NEO_OUTPUT_ENABLE_PIN,
+                               enabled ? B6NEO_OUTPUT_ENABLE_STATE : B6NEO_OUTPUT_DISABLE_STATE);
+    }
+    __set_PRIMASK(irq_mask);
+}
+
+#if B6NEO_DEBUG
+bool start_hardware_output_test(uint16_t ccr1, uint16_t ccr2, output_enable_command_t command, uint16_t duration_ms)
+{
+    if (duration_ms == 0 || duration_ms > HARDWARE_OUTPUT_TEST_MAX_MS ||
+        (command != OUTPUT_ENABLE_OFF && command != OUTPUT_ENABLE_ON && command != OUTPUT_ENABLE_FREQUENCY))
+    {
+        return false;
+    }
+
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    bool can_start = charger_outputs_are_idle() && charger_startup_checks_allow_output() && adc_scan_is_ready() &&
+                     !charger_fault_is_active() && !internal_flash_write_in_progress() &&
+                     charger_input_state.input_voltage_mv >= B6NEO_INPUT_PRESENT_THRESHOLD_MV &&
+                     charger_input_state.input_voltage_mv <= B6NEO_DC_INPUT_MAXIMUM_MV;
+    if (can_start && !board_outputs_are_simulated())
+    {
+        /* ADC overrides must not mask protection readings while the physical power stage is driven. */
+        for (unsigned slot = 0; slot < ADC_SIMULATED_RESULT_COUNT; ++slot)
+        {
+            if (adc_simulated_readings[slot] >= 0)
+            {
+                can_start = false;
+                break;
+            }
+        }
+    }
+    if (can_start)
+    {
+        start_hardware_test_pwm(ccr1, ccr2);
+        hardware_output_test_started_ms  = HAL_GetTick();
+        hardware_output_test_duration_ms = duration_ms;
+        hardware_output_test_ticks       = duration_ms;
+        set_charger_output_enable(command);
+    }
+    __set_PRIMASK(irq_mask);
+    return can_start;
+}
+
+bool stop_hardware_output_test(void)
+{
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    const bool was_active = hardware_output_test_is_active();
+    if (was_active)
+    {
+        set_charger_output_enable(OUTPUT_ENABLE_OFF);
+        stop_output_pwm_channels();
+        clear_output_pwm_compares();
+        hardware_output_test_ticks = 0;
+    }
+    __set_PRIMASK(irq_mask);
+    return was_active;
+}
+
+bool hardware_output_test_is_active(void)
+{
+    return hardware_output_test_ticks != 0;
+}
+
+void service_hardware_output_test_tick(void)
+{
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    if (hardware_output_test_ticks == 1)
+    {
+        stop_hardware_output_test();
+    }
+    else if (hardware_output_test_ticks > 1)
+    {
+        --hardware_output_test_ticks;
+    }
+    __set_PRIMASK(irq_mask);
+}
+
+void service_hardware_output_test_deadline(void)
+{
+    if (hardware_output_test_is_active() &&
+        (HAL_GetTick() - hardware_output_test_started_ms >= hardware_output_test_duration_ms ||
+         charger_input_state.input_voltage_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV ||
+         charger_input_state.input_voltage_mv > B6NEO_DC_INPUT_MAXIMUM_MV))
+    {
+        stop_hardware_output_test();
+    }
+}
+#endif
 
 /* 0x0804024C - Advance the PWM tone countdown every SysTick, then check the tone sequences every 200 HAL ticks. */
 void service_buzzer(void)
@@ -621,3 +754,4 @@ static int temperature_from_adc_lookup(int adc_sample)
     }
     return temperature_tenths;
 }
+#endif /* B6NEO_STANDALONE_GAME */

@@ -502,7 +502,7 @@ static void start_factory_voltage_point(factory_voltage_point_id_t point)
     start_output_pwm_channels();
     if (point == FACTORY_VOLTAGE_POINT_8V)
     {
-        board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+        set_charger_output_enable(OUTPUT_ENABLE_OFF);
     }
     calibration_capture.started_ms            = HAL_GetTick();
     calibration_capture.output_voltage_sum_mv = 0;
@@ -606,7 +606,7 @@ static void finish_calibration(void)
 
 static void prepare_calibration_capture(calibration_mode_t mode)
 {
-    board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+    set_charger_output_enable(OUTPUT_ENABLE_OFF);
     const bool ready = qualify_calibration_voltage_inputs(mode);
     if (ready)
     {
@@ -621,7 +621,7 @@ static void prepare_calibration_capture(calibration_mode_t mode)
 
 static bool collect_baseline_samples(void)
 {
-    board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+    set_charger_output_enable(OUTPUT_ENABLE_OFF);
     for (unsigned slot = ADC1_RESULT_CELL_1; slot <= ADC1_RESULT_OUTPUT_CURRENT; ++slot)
     {
         calibration_capture.adc_sums[slot] += adc1_get_scaled_result(slot);
@@ -954,7 +954,7 @@ static void change_output_debug_setting(bool increase)
         output_debug.relay_enabled = increase && enable_output_power_stage();
         if (!increase)
         {
-            board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+            set_charger_output_enable(OUTPUT_ENABLE_OFF);
         }
         break;
     case OUTPUT_DEBUG_CONTROL_COUNT:

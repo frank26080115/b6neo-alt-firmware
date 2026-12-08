@@ -114,7 +114,10 @@ void board_init_gpio(void)
 
     /* Preload the stock latches before changing pin modes. */
     HAL_GPIO_WritePin(B6NEO_LCD_DATA_PORT, lcd_data_and_balance_pins | mux_pins, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, lcd_control_and_balance_pins | power_control_pins, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT,
+                      lcd_control_and_balance_pins | B6NEO_INPUT_PATH_CONTROL_PIN,
+                      GPIO_PIN_RESET);
+    set_charger_output_enable(OUTPUT_ENABLE_OFF);
     HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_MCU);
     HAL_GPIO_WritePin(B6NEO_LCD_WRITE_STROBE_PORT, B6NEO_LCD_WRITE_STROBE_PIN, GPIO_PIN_RESET);
 

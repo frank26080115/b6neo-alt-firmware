@@ -127,6 +127,9 @@ static bool           start_header_pending;
 static unsigned       columns_pending;
 static const char*    header_tail;
 static size_t         header_remaining;
+#if B6NEO_DEBUG
+static bool stop_after_test_row;
+#endif
 
 static log_snapshot_t snapshot;
 static usb_log_mode_t row_mode;
@@ -137,6 +140,7 @@ static size_t         packet_length;
 static size_t         packet_sent;
 
 static void     capture_snapshot(bool hardware);
+static void     queue_log_row(void);
 static void     send_header(void);
 static void     send_row_packet(void);
 static size_t   format_column(char* field, size_t size, unsigned column);
@@ -152,6 +156,12 @@ void usb_log_service(void)
 
     if (row_mode == USB_LOG_OFF)
     {
+#if B6NEO_DEBUG
+        if (stop_after_test_row)
+        {
+            usb_log_set_mode(USB_LOG_OFF);
+        }
+#endif
         if (log_mode == USB_LOG_OFF)
         {
             return;
@@ -162,12 +172,7 @@ void usb_log_service(void)
             return;
         }
 
-        row_mode = log_mode;
-        capture_snapshot(row_mode == USB_LOG_HARDWARE);
-        last_sample_ms = snapshot.millis;
-        next_column    = LOG_COLUMN_TYPE;
-        packet_length  = 0;
-        packet_sent    = 0;
+        queue_log_row();
     }
 
     send_row_packet();
@@ -175,6 +180,9 @@ void usb_log_service(void)
 
 void usb_log_set_mode(usb_log_mode_t mode)
 {
+#if B6NEO_DEBUG
+    stop_after_test_row = false;
+#endif
     log_mode             = mode;
     start_header_pending = mode != USB_LOG_OFF;
     last_sample_ms       = HAL_GetTick();
@@ -183,6 +191,20 @@ void usb_log_set_mode(usb_log_mode_t mode)
         row_mode = USB_LOG_OFF;
     }
 }
+
+#if B6NEO_DEBUG
+void usb_log_start_hardware_test(void)
+{
+    usb_log_set_mode(USB_LOG_HARDWARE);
+    /* Capture before USB transmits the header, so even a one-tick test gets a row. */
+    queue_log_row();
+}
+
+void usb_log_finish_hardware_test(void)
+{
+    stop_after_test_row = true;
+}
+#endif
 
 void usb_log_request_columns(void)
 {
@@ -197,6 +219,16 @@ bool usb_log_is_streaming(void)
 bool usb_log_line_in_progress(void)
 {
     return header_remaining != 0 || row_started;
+}
+
+static void queue_log_row(void)
+{
+    row_mode = log_mode;
+    capture_snapshot(row_mode == USB_LOG_HARDWARE);
+    last_sample_ms = snapshot.millis;
+    next_column    = LOG_COLUMN_TYPE;
+    packet_length  = 0;
+    packet_sent    = 0;
 }
 
 static void capture_snapshot(bool hardware)
@@ -237,6 +269,12 @@ static void capture_snapshot(bool hardware)
             gpio[port].crh             = ports[port]->CRH;
             gpio[port].idr             = ports[port]->IDR;
             snapshot.gpio_output[port] = board_read_output_levels(ports[port], gpio[port].idr);
+            if (ports[port] == B6NEO_OUTPUT_ENABLE_PORT)
+            {
+                /* PB5 reports the physical pin, including when other outputs are simulated. */
+                snapshot.gpio_output[port] = (snapshot.gpio_output[port] & (uint16_t)~B6NEO_OUTPUT_ENABLE_PIN) |
+                                             (gpio[port].idr & B6NEO_OUTPUT_ENABLE_PIN);
+            }
         }
     }
     __set_PRIMASK(irq_mask);

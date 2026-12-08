@@ -4,6 +4,7 @@
 #include "b6neo_hardware.h"
 #include "init.h"
 #include "middle/pwm.h"
+#include "misc_io.h"
 
 #define PORT_B_ACTUATORS                                                                                               \
     (B6NEO_INPUT_PATH_CONTROL_PIN | B6NEO_OUTPUT_ENABLE_PIN | B6NEO_FAN_PIN | B6NEO_BALANCE_CELL_3_PIN |               \
@@ -45,10 +46,12 @@ void enable_simulated_outputs(void)
     {
         port_b_latch = (uint16_t)GPIOB->ODR & PORT_B_ACTUATORS;
         port_c_latch = (uint16_t)GPIOC->ODR & PORT_C_ACTUATORS;
-        HAL_GPIO_WritePin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_DISABLE_STATE);
+        set_charger_output_enable(OUTPUT_ENABLE_OFF);
         power_pwm.enabled = (output_pwm_timer.Instance->BDTR & TIM_BDTR_MOE) != 0u;
         stop_output_pwm_channels();
-        HAL_GPIO_WritePin(GPIOB, PORT_B_ACTUATORS & ~B6NEO_INPUT_PATH_CONTROL_PIN, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(GPIOB,
+                          PORT_B_ACTUATORS & ~(B6NEO_INPUT_PATH_CONTROL_PIN | B6NEO_OUTPUT_ENABLE_PIN),
+                          GPIO_PIN_RESET);
         HAL_GPIO_WritePin(GPIOC, PORT_C_ACTUATORS, GPIO_PIN_RESET);
         /* PB4 uses the same physical state as the stock DC input overvoltage path. */
         HAL_GPIO_WritePin(B6NEO_INPUT_PATH_CONTROL_PORT, B6NEO_INPUT_PATH_CONTROL_PIN, GPIO_PIN_SET);
