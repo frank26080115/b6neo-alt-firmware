@@ -243,6 +243,8 @@ void                 service_charger_systick(void);
 void                 process_adc1_scan_and_update_measurements(void);
 bool                 is_battery_discharge_task_selected(void);
 bool                 is_dc_power_mode(void);
+bool                 charger_output_is_power_limited(void);
+bool                 charger_output_is_thermally_derated(void);
 bool                 is_nickel_chemistry_selected(void);
 bool                 is_nickel_cycle_task_selected(void);
 bool                 is_nickel_repeak_task_selected(void);

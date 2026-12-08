@@ -43,7 +43,7 @@ void   initialize_usb_pd_input(void);
 void   service_usb_pd_input(void);
 size_t usb_pd_read_diagnostic(char* output, size_t size);
 bool   usb_pd_reports_input_ready(void);
-bool   usb_pd_reports_dc_input(void);
+bool   usb_pd_can_use_dc_power_budget(void);
 void   restart_dc_input_startup_window(void);
 void   refresh_input_source_and_voltage_status(volatile charger_input_status_t* input,
                                                secondary_settings_record_t*     settings);

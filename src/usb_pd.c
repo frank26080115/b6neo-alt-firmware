@@ -421,10 +421,11 @@ static bool pd_report_has_contract(void)
            usb_pd_input_status.contract_voltage_mv != 0 && usb_pd_input_status.contract_current_ma != 0;
 }
 
-bool usb_pd_reports_dc_input(void)
+bool usb_pd_can_use_dc_power_budget(void)
 {
-    /* A retry window must not turn uncertain USB power into a DC power budget. */
-    return pd_contract_attempts_finished() && pd_status_reports_dc();
+    /* After initial detection, a valid rail can use the DC profile without a PD controller reply. Once a PD
+     * contract has been seen, require an explicit DC report before switching to the DC budget. */
+    return pd_contract_attempts_finished() && (pd_status_reports_dc() || usb_pd_last_contract().voltage_mv == 0);
 }
 
 static bool pd_status_reports_dc(void)

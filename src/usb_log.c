@@ -6,6 +6,7 @@
 
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
+#include "init.h"
 #include "middle/adc.h"
 #include "middle/board_outputs.h"
 #include "middle/pwm.h"
@@ -213,12 +214,7 @@ static void capture_snapshot(bool hardware)
     const bool output_active = task->active_mode == BATTERY_TASK_ACTIVE && runtime->output_mode != CHARGER_OUTPUT_IDLE;
     const bool measuring_ir  = output_active && runtime->output_mode != CHARGER_OUTPUT_DC_POWER &&
                                runtime->task_state == BATTERY_TASK_PHASE_MEASURE_RESISTANCE;
-    const uint8_t balance_pins = (board_output_pin_is_high(B6NEO_BALANCE_CELL_1_PORT, B6NEO_BALANCE_CELL_1_PIN) << 0) |
-                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_2_PORT, B6NEO_BALANCE_CELL_2_PIN) << 1) |
-                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_3_PORT, B6NEO_BALANCE_CELL_3_PIN) << 2) |
-                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_4_PORT, B6NEO_BALANCE_CELL_4_PIN) << 3) |
-                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_5_PORT, B6NEO_BALANCE_CELL_5_PIN) << 4) |
-                                 (board_output_pin_is_high(B6NEO_BALANCE_CELL_6_PORT, B6NEO_BALANCE_CELL_6_PIN) << 5);
+    const uint8_t balance_pins = get_balance_discharge_mask();
 #define COPY_COLUMN(name, value) snapshot.values[LOG_COLUMN_##name - LOG_FIRST_VALUE] = (uint32_t)(value);
     NORMAL_COLUMNS(COPY_COLUMN)
 #undef COPY_COLUMN

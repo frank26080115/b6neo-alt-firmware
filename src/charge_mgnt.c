@@ -1804,8 +1804,8 @@ static void update_charger_power_budget(void)
     }
 
     usb_pd_contract_power_mw = 0;
-    if (!usb_pd_reports_dc_input() || input_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV ||
-        input_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv || input_mv > B6NEO_DC_INPUT_MAXIMUM_MV)
+    if (input_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV || input_mv < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv ||
+        input_mv > B6NEO_DC_INPUT_MAXIMUM_MV || !usb_pd_can_use_dc_power_budget())
     {
         charger_power_budget_mw = 0;
         return;
@@ -1847,6 +1847,74 @@ static uint32_t available_output_power_mw(uint32_t budget_mw, const charger_runt
 static uint32_t power_limited_output_value(uint32_t available_power_mw, uint16_t feedback_value)
 {
     return feedback_value != 0 ? (available_power_mw * 1000u) / feedback_value : 0;
+}
+
+bool charger_output_is_power_limited(void)
+{
+    const charger_runtime_measurements_t* runtime  = &charger_runtime_state;
+    const primary_settings_record_t*      settings = &STOCK_PRIMARY_SETTINGS;
+    if (settings->fields.task.active_mode != BATTERY_TASK_ACTIVE || charger_fault_is_active())
+    {
+        return false;
+    }
+
+    const uint32_t available_mw = available_output_power_mw(active_task_power_budget_mw(runtime), runtime);
+    const bool     dc_power     = is_dc_power_mode();
+    uint16_t       voltage_mv   = runtime->output_voltage_mv;
+    uint16_t       requested_ma;
+    uint16_t       measured_ma;
+
+    if (dc_power)
+    {
+        if (is_smoke_stopper_mode() ||
+            (runtime->task_state != DC_OUTPUT_RAMP && runtime->task_state != DC_OUTPUT_REGULATE))
+        {
+            return false;
+        }
+        voltage_mv  = settings->fields.dc_output_voltage_mv;
+        measured_ma = runtime->charge_current_ma;
+        if (runtime->task_state == DC_OUTPUT_REGULATE && dc_power_regulation_mode == DC_POWER_CONSTANT_VOLTAGE)
+        {
+            /* Regulated DC applies its power ceiling to voltage in CV, except at or below 500 mA. */
+            return runtime->balance_connected != 1 && measured_ma > 500 &&
+                   power_limited_output_value(available_mw, measured_ma) < voltage_mv;
+        }
+        requested_ma = settings->fields.saved_dc_current_target_ma;
+    }
+    else if (runtime->output_mode == CHARGER_OUTPUT_DISCHARGE &&
+             runtime->task_state == BATTERY_TASK_PHASE_REGULATE_DISCHARGE)
+    {
+        requested_ma = settings->fields.task_discharge_current_ma;
+        measured_ma  = runtime->discharge_current_ma;
+    }
+    else if (runtime->output_mode == CHARGER_OUTPUT_CHARGE &&
+             runtime->task_state == BATTERY_TASK_PHASE_REGULATE_CHARGE &&
+             (charge_feedback_phase == OUTPUT_FEEDBACK_CURRENT_CONTROL ||
+              charge_feedback_phase == OUTPUT_FEEDBACK_VOLTAGE_LIMIT))
+    {
+        requested_ma = is_nickel_chemistry_selected() && charge_feedback_phase == OUTPUT_FEEDBACK_CURRENT_CONTROL
+                           ? 200
+                           : settings->fields.task_charge_current_ma;
+        measured_ma  = runtime->charge_current_ma;
+    }
+    else
+    {
+        return false;
+    }
+
+    const uint32_t limit_ma = power_limited_output_value(available_mw, voltage_mv);
+    /* Allow 5% for measurement and regulation tolerance. During a voltage taper the current request can fall further. */
+    const uint32_t near_limit_ma = limit_ma - limit_ma / 20u;
+    return limit_ma != 0 && limit_ma < requested_ma && measured_ma >= near_limit_ma &&
+           (dc_power || charger_output_request.current_ma >= near_limit_ma);
+}
+
+bool charger_output_is_thermally_derated(void)
+{
+    return STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE &&
+           charger_runtime_state.temperature_power_derating_mw != 0 &&
+           charger_runtime_state.output_mode != CHARGER_OUTPUT_IDLE && !is_smoke_stopper_mode() &&
+           !charger_fault_is_active();
 }
 
 /* 0x0801DE1C - Start the discharge leg of a NiMH/NiCd cycle. Select the 10 kHz PWM profile, reset discharge feedback

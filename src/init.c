@@ -555,6 +555,20 @@ void set_balance_discharge_mask(uint32_t cell_mask)
     __set_PRIMASK(interrupt_mask);
 }
 
+uint8_t get_balance_discharge_mask(void)
+{
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    const uint8_t cell_mask = (board_output_pin_is_high(B6NEO_BALANCE_CELL_1_PORT, B6NEO_BALANCE_CELL_1_PIN) << 0) |
+                              (board_output_pin_is_high(B6NEO_BALANCE_CELL_2_PORT, B6NEO_BALANCE_CELL_2_PIN) << 1) |
+                              (board_output_pin_is_high(B6NEO_BALANCE_CELL_3_PORT, B6NEO_BALANCE_CELL_3_PIN) << 2) |
+                              (board_output_pin_is_high(B6NEO_BALANCE_CELL_4_PORT, B6NEO_BALANCE_CELL_4_PIN) << 3) |
+                              (board_output_pin_is_high(B6NEO_BALANCE_CELL_5_PORT, B6NEO_BALANCE_CELL_5_PIN) << 4) |
+                              (board_output_pin_is_high(B6NEO_BALANCE_CELL_6_PORT, B6NEO_BALANCE_CELL_6_PIN) << 5);
+    __set_PRIMASK(interrupt_mask);
+    return cell_mask;
+}
+
 void fatal_error_handler(void)
 
 {

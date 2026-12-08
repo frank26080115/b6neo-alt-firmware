@@ -329,6 +329,12 @@ static const lv_style_t input_supply_pd_lost_title_style =
 static const lv_style_t input_supply_pd_lost_detail_style =
     MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_FROM16(0xB800), 0);
 static const lv_style_t dashboard_detail_style = MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_WHITE, -1);
+static const lv_style_t dashboard_power_limited_detail_style =
+    MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_YELLOW, -1);
+static const lv_style_t dashboard_thermal_detail_style = MASTER_TRANSPARENT_LABEL(B6NEO_SMALL_FONT, LV_COLOR_RED, -1);
+static const lv_style_t dashboard_power_limited_measurement_style =
+    MASTER_COLORED_LABEL(B6NEO_LARGE_FONT, LV_COLOR_YELLOW);
+static const lv_style_t dashboard_thermal_measurement_style = MASTER_COLORED_LABEL(B6NEO_LARGE_FONT, LV_COLOR_RED);
 static const lv_style_t master_dc_power_warning_body_style =
     MASTER_TRANSPARENT_LABEL(B6NEO_MENU_FONT, LV_COLOR_WHITE, 2);
 static const lv_style_t master_warning_ok_button_style =
@@ -3999,6 +4005,7 @@ static void update_charging_screen(lv_obj_t* charging_panel, bool dc_view)
 
         dashboard.cell_voltages_label = lv_label_create(charging_panel, NULL);
         lv_obj_set_style(dashboard.cell_voltages_label, &dashboard_detail_style);
+        lv_label_set_recolor(dashboard.cell_voltages_label, true);
         lv_label_set_text(dashboard.cell_voltages_label, "");
         lv_label_set_align(dashboard.cell_voltages_label, LV_LABEL_ALIGN_RIGHT);
         lv_obj_align(dashboard.cell_voltages_label, charging_panel, LV_ALIGN_IN_TOP_RIGHT, -4, 4);
@@ -4146,16 +4153,18 @@ static void refresh_dashboard_cell_voltages(void)
     const unsigned cell_count     = LV_MATH_MIN(selected_cells, B6NEO_MAX_BALANCE_CELLS);
     const unsigned measured_cells =
         charger_runtime_state.balance_connected != 0 ? charger_runtime_state.detected_series_cells : 0;
+    const uint8_t discharge_mask = get_balance_discharge_mask();
 
-    char   text[B6NEO_MAX_BALANCE_CELLS * (sizeof("65.535\n") - 1) + sizeof("V")];
+    char   text[B6NEO_MAX_BALANCE_CELLS * (sizeof("#FFFF00 65.535#\n") - 1) + sizeof("V")];
     size_t length = 0;
     for (unsigned cell = 0; cell < cell_count; ++cell)
     {
         if (cell < measured_cells)
         {
             const unsigned millivolts = charger_runtime_state.cells.measured_mv[cell];
-            length += (size_t)
-                lv_snprintf(text + length, sizeof(text) - length, "%u.%03u\n", millivolts / 1000, millivolts % 1000);
+            const char*    format     = (discharge_mask & (1u << cell)) != 0 ? "#FFFF00 %u.%03u#\n" : "%u.%03u\n";
+            length +=
+                (size_t)lv_snprintf(text + length, sizeof(text) - length, format, millivolts / 1000, millivolts % 1000);
         }
         else
         {
@@ -4180,6 +4189,20 @@ static void refresh_dashboard_detail(uint32_t power_uw)
     const uint32_t           elapsed_ms = HAL_GetTick() - dashboard.detail_started_ms;
     const dashboard_detail_t detail =
         (dashboard_detail_t)((elapsed_ms / DASHBOARD_DETAIL_INTERVAL_MS) % DASHBOARD_DETAIL_COUNT);
+    const lv_style_t* style = &dashboard_detail_style;
+    if ((detail == DASHBOARD_DETAIL_POWER || detail == DASHBOARD_DETAIL_TEMPERATURE) &&
+        charger_output_is_thermally_derated())
+    {
+        style = &dashboard_thermal_detail_style;
+    }
+    else if (detail == DASHBOARD_DETAIL_POWER && charger_output_is_power_limited())
+    {
+        style = &dashboard_power_limited_detail_style;
+    }
+    if (lv_obj_get_style(dashboard.detail_label) != style)
+    {
+        lv_obj_set_style(dashboard.detail_label, style);
+    }
     unsigned tenths;
     switch (detail)
     {
@@ -4385,9 +4408,7 @@ void update_charge_setting_row_visibility(void)
     return;
 }
 
-/* Update the six values and pack summary on Cell Voltage or Batt IR. This path updates the text. The cell labels keep
- * the styles assigned by update_cellmonitor_screen. The discharge resistors are driven by the separate cell bleed mask
- * at 0x200000A4. */
+/* Refresh Cell Voltage or Batt IR. Only voltage labels use the sampled bleed output state. */
 static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
 {
     const charger_runtime_measurements_t* runtime            = &charger_runtime_state;
@@ -4396,6 +4417,7 @@ static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
     {
         visible_cell_count = 0;
     }
+    const uint8_t discharge_mask = cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY ? get_balance_discharge_mask() : 0;
     for (unsigned int cell_index = 0; cell_index < B6NEO_MAX_BALANCE_CELLS; ++cell_index)
     {
         lv_obj_t* label = cell_monitor_cell_labels[cell_index];
@@ -4412,8 +4434,10 @@ static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
         }
         else
         {
-            double cell_volts = (double)(runtime->cells.displayed_mv[cell_index] / 1000.0f);
-            lv_label_set_text_fmt(label, "%s %0.3f", cell_number_text[cell_index], cell_volts);
+            double      cell_volts = (double)(runtime->cells.displayed_mv[cell_index] / 1000.0f);
+            const char* format     = (discharge_mask & (1u << cell_index)) != 0 ? "#FFFF00 %s %0.3f#" : "%s %0.3f";
+            lv_label_set_recolor(label, true);
+            lv_label_set_text_fmt(label, format, cell_number_text[cell_index], cell_volts);
         }
     }
 
@@ -4882,6 +4906,19 @@ static void refresh_dc_power_dashboard(void)
     lv_label_set_text_fmt(dashboard.current_label, "%0.2f", display_current_ma / 1000.0f);
     if (dashboard.power_label != NULL)
     {
+        const lv_style_t* style = &dashboard_measurement_style;
+        if (charger_output_is_thermally_derated())
+        {
+            style = &dashboard_thermal_measurement_style;
+        }
+        else if (charger_output_is_power_limited())
+        {
+            style = &dashboard_power_limited_measurement_style;
+        }
+        if (lv_obj_get_style(dashboard.power_label) != style)
+        {
+            lv_obj_set_style(dashboard.power_label, style);
+        }
         lv_label_set_text_fmt(dashboard.power_label, "%u", (unsigned)display_power_w);
     }
     if (smoke_stopper)
@@ -5201,16 +5238,16 @@ bool open_charge_setting_editor(int row_index)
         {
             return false;
         }
-        const bool discharge_kill = settings->fields.task.task_mode == BATTERY_TASK_DISCHARGE_KILL;
+        const bool    discharge_kill = settings->fields.task.task_mode == BATTERY_TASK_DISCHARGE_KILL;
         const uint8_t decimal_places = condition.delta_peak ? 0 : (discharge_kill ? 1 : 2);
-        editor = create_numeric_editor(parent,
-                                       condition.minimum,
-                                       condition.maximum,
-                                       condition.value,
-                                       decimal_places,
-                                       condition.delta_peak ? "?mV" : "V",
-                                       condition_spinbox_event_cb,
-                                       &charge_setting_widgets.condition_unit_label);
+        editor                       = create_numeric_editor(parent,
+                                                             condition.minimum,
+                                                             condition.maximum,
+                                                             condition.value,
+                                                             decimal_places,
+                                                             condition.delta_peak ? "?mV" : "V",
+                                                             condition_spinbox_event_cb,
+                                                             &charge_setting_widgets.condition_unit_label);
         if (editor != NULL)
         {
             lv_event_send(editor, LV_EVENT_REFRESH, NULL);
