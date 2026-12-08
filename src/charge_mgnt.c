@@ -536,6 +536,7 @@ void service_charger_systick(void)
 
 #if B6NEO_DEBUG
     service_hardware_output_test_deadline();
+    service_hardware_bleed_test();
 #endif
     /* Keep the UI and fault buzzer responsive if the power stage is inhibited. */
     lvgl_tick_divider = lvgl_tick_divider + 1;
@@ -682,6 +683,12 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* timer_handle)
         if (balance_timer_tick_count >= 10)
         {
             balance_timer_tick_count = 0;
+#if B6NEO_DEBUG
+            if (hardware_bleed_test_is_active())
+            {
+                return;
+            }
+#endif
             service_balance_discharge_pwm();
         }
     }
@@ -1227,6 +1234,7 @@ uint8_t stop_charger_output_and_clear_mode(void)
 
 #if B6NEO_DEBUG
     stop_hardware_output_test();
+    stop_hardware_bleed_test();
 #endif
     STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
     active_pd_contract_current_ma                  = 0;
@@ -1453,7 +1461,7 @@ static void service_boot_output_leak_check(void)
 bool charger_outputs_are_idle(void)
 {
 #if B6NEO_DEBUG
-    if (hardware_output_test_is_active())
+    if (hardware_output_test_is_active() || hardware_bleed_test_is_active())
     {
         return false;
     }

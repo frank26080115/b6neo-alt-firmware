@@ -67,6 +67,8 @@ static volatile bool output_enable_frequency;
 static volatile uint16_t hardware_output_test_ticks;
 static uint16_t          hardware_output_test_duration_ms;
 static uint32_t          hardware_output_test_started_ms;
+static volatile uint32_t hardware_bleed_test_remaining_s;
+static uint32_t          hardware_bleed_test_last_second_ms;
 #endif
 
 enum
@@ -95,6 +97,9 @@ static int                   temperature_from_adc_lookup(int adc_sample);
 static uint32_t              step_three_tone_sequence(uint32_t request);
 static void                  step_repeating_buzzer_alert(uint32_t request);
 static void                  step_completion_buzzer_sequence(uint32_t request);
+#if B6NEO_DEBUG
+static bool hardware_test_has_live_adc(void);
+#endif
 
 /* Stock v2.17 routines retained for review while their dependencies are ported. */
 
@@ -136,22 +141,11 @@ bool start_hardware_output_test(uint16_t ccr1, uint16_t ccr2, output_enable_comm
 
     const uint32_t irq_mask = __get_PRIMASK();
     __disable_irq();
-    bool can_start = charger_outputs_are_idle() && charger_startup_checks_allow_output() && adc_scan_is_ready() &&
-                     !charger_fault_is_active() && !internal_flash_write_in_progress() &&
-                     charger_input_state.input_voltage_mv >= B6NEO_INPUT_PRESENT_THRESHOLD_MV &&
-                     charger_input_state.input_voltage_mv <= B6NEO_DC_INPUT_MAXIMUM_MV;
-    if (can_start && !board_outputs_are_simulated())
-    {
-        /* ADC overrides must not mask protection readings while the physical power stage is driven. */
-        for (unsigned slot = 0; slot < ADC_SIMULATED_RESULT_COUNT; ++slot)
-        {
-            if (adc_simulated_readings[slot] >= 0)
-            {
-                can_start = false;
-                break;
-            }
-        }
-    }
+    const bool can_start = charger_outputs_are_idle() && charger_startup_checks_allow_output() &&
+                           hardware_test_has_live_adc() && !charger_fault_is_active() &&
+                           !internal_flash_write_in_progress() &&
+                           charger_input_state.input_voltage_mv >= B6NEO_INPUT_PRESENT_THRESHOLD_MV &&
+                           charger_input_state.input_voltage_mv <= B6NEO_DC_INPUT_MAXIMUM_MV;
     if (can_start)
     {
         start_hardware_test_pwm(ccr1, ccr2);
@@ -209,6 +203,83 @@ void service_hardware_output_test_deadline(void)
     {
         stop_hardware_output_test();
     }
+}
+
+bool start_hardware_bleed_test(uint8_t mask, uint32_t duration_s)
+{
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    const bool can_start = duration_s != 0 && charger_outputs_are_idle() && charger_startup_checks_allow_output() &&
+                           hardware_test_has_live_adc() && !charger_fault_is_active() &&
+                           !internal_flash_write_in_progress();
+    if (can_start)
+    {
+        hardware_bleed_test_last_second_ms = HAL_GetTick();
+        hardware_bleed_test_remaining_s    = duration_s;
+        set_balance_discharge_mask(mask);
+    }
+    __set_PRIMASK(irq_mask);
+    return can_start;
+}
+
+bool stop_hardware_bleed_test(void)
+{
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    const bool was_active = hardware_bleed_test_is_active();
+    if (was_active)
+    {
+        set_balance_discharge_mask(0);
+        hardware_bleed_test_remaining_s = 0;
+    }
+    __set_PRIMASK(irq_mask);
+    return was_active;
+}
+
+bool hardware_bleed_test_is_active(void)
+{
+    return hardware_bleed_test_remaining_s != 0;
+}
+
+void service_hardware_bleed_test(void)
+{
+    if (!hardware_bleed_test_is_active())
+    {
+        return;
+    }
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    const uint32_t elapsed_s = (HAL_GetTick() - hardware_bleed_test_last_second_ms) / 1000u;
+    if (elapsed_s >= hardware_bleed_test_remaining_s || charger_fault_is_active())
+    {
+        stop_hardware_bleed_test();
+    }
+    else if (elapsed_s != 0)
+    {
+        hardware_bleed_test_remaining_s -= elapsed_s;
+        hardware_bleed_test_last_second_ms += elapsed_s * 1000u;
+    }
+    __set_PRIMASK(irq_mask);
+}
+
+static bool hardware_test_has_live_adc(void)
+{
+    if (!adc_scan_is_ready())
+    {
+        return false;
+    }
+    if (!board_outputs_are_simulated())
+    {
+        /* Keep protection readings live whenever the test drives physical outputs. */
+        for (unsigned slot = 0; slot < ADC_SIMULATED_RESULT_COUNT; ++slot)
+        {
+            if (adc_simulated_readings[slot] >= 0)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 #endif
 

@@ -111,7 +111,7 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
         return false;
     }
 #if B6NEO_DEBUG
-    if (hardware_output_test_is_active())
+    if (hardware_output_test_is_active() || hardware_bleed_test_is_active())
     {
         return false;
     }

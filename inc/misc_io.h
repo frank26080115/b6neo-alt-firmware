@@ -23,6 +23,10 @@ bool stop_hardware_output_test(void);
 bool hardware_output_test_is_active(void);
 void service_hardware_output_test_tick(void);
 void service_hardware_output_test_deadline(void);
+bool start_hardware_bleed_test(uint8_t mask, uint32_t duration_s);
+bool stop_hardware_bleed_test(void);
+bool hardware_bleed_test_is_active(void);
+void service_hardware_bleed_test(void);
 #endif
 
 /* Stock keypad action codes published by the scanner and consumed by the handlers. */

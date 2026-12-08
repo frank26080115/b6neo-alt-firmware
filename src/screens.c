@@ -121,9 +121,12 @@ static uint32_t startup_panel_started_ms;
 
 enum
 {
-    SCREEN_STACK_CAPACITY           = 11,
-    TELEMETRY_REFRESH_PERIOD_MS     = 250,
-    CELL_MONITOR_REFRESH_CALLBACKS  = 2,
+    SCREEN_STACK_CAPACITY          = 11,
+    TELEMETRY_REFRESH_PERIOD_MS    = 250,
+    CELL_MONITOR_REFRESH_CALLBACKS = 2,
+    DASHBOARD_REFRESH_CALLBACKS    = 2,
+    /* Keep short pulses through a telemetry refresh, then allow a 200 ms minimum highlight. */
+    CELL_BLEED_HIGHLIGHT_HOLD_MS    = 200 + TELEMETRY_REFRESH_PERIOD_MS * CELL_MONITOR_REFRESH_CALLBACKS,
     STARTUP_PD_PREVIEW_CALLBACKS    = 12,
     STARTUP_PANEL_DURATION_MS       = 2000,
     STARTUP_BACKLIGHT_WAIT_LIMIT_MS = 4000,
@@ -2336,8 +2339,9 @@ static void build_main_charger_screen(lv_obj_t* screen)
         set_dashboard_battery_gauge_colors(LV_COLOR_FROM16(0xF800u));
     }
     refresh_main_charger_readouts();
-    lv_task_t* dashboard_refresh_task = lv_task_create(main_charger_screen_refresh_task, 250, LV_TASK_PRIO_MID, NULL);
-    dashboard_refresh_timer           = dashboard_refresh_task;
+    lv_task_t* dashboard_refresh_task =
+        lv_task_create(main_charger_screen_refresh_task, TELEMETRY_REFRESH_PERIOD_MS, LV_TASK_PRIO_MID, NULL);
+    dashboard_refresh_timer = dashboard_refresh_task;
     if (dc_view)
     {
         lv_label_set_text(
@@ -3687,7 +3691,7 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
     (void)task;
 
     ++dashboard_refresh_count;
-    if (dashboard_refresh_count == 2)
+    if (dashboard_refresh_count == DASHBOARD_REFRESH_CALLBACKS)
     {
         dashboard_refresh_count = 0;
         refresh_main_charger_readouts();
@@ -4160,7 +4164,7 @@ static void refresh_dashboard_cell_voltages(void)
     const unsigned cell_count     = LV_MATH_MIN(selected_cells, B6NEO_MAX_BALANCE_CELLS);
     const unsigned measured_cells =
         charger_runtime_state.balance_connected != 0 ? charger_runtime_state.detected_series_cells : 0;
-    const uint8_t discharge_mask = get_balance_discharge_mask();
+    const uint8_t discharge_mask = get_recent_balance_discharge_mask(CELL_BLEED_HIGHLIGHT_HOLD_MS);
 
     char   text[B6NEO_MAX_BALANCE_CELLS * (sizeof("#FFFF00 65.535#\n") - 1) + sizeof("V")];
     size_t length = 0;
@@ -4424,7 +4428,9 @@ static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
     {
         visible_cell_count = 0;
     }
-    const uint8_t discharge_mask = cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY ? get_balance_discharge_mask() : 0;
+    const uint8_t discharge_mask = cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY
+                                       ? get_recent_balance_discharge_mask(CELL_BLEED_HIGHLIGHT_HOLD_MS)
+                                       : 0;
     for (unsigned int cell_index = 0; cell_index < B6NEO_MAX_BALANCE_CELLS; ++cell_index)
     {
         lv_obj_t* label = cell_monitor_cell_labels[cell_index];

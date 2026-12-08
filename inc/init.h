@@ -29,5 +29,6 @@ void    board_init_tim4(void);
 void    board_init_i2c1(void);
 void    set_balance_discharge_mask(uint32_t cell_mask);
 uint8_t get_balance_discharge_mask(void);
+uint8_t get_recent_balance_discharge_mask(uint32_t hold_ms);
 
 #endif /* B6NEO_INIT_H */

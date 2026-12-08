@@ -193,9 +193,9 @@ void usb_log_set_mode(usb_log_mode_t mode)
 }
 
 #if B6NEO_DEBUG
-void usb_log_start_hardware_test(void)
+void usb_log_start_hardware_test(usb_log_mode_t mode)
 {
-    usb_log_set_mode(USB_LOG_HARDWARE);
+    usb_log_set_mode(mode);
     /* Capture before USB transmits the header, so even a one-tick test gets a row. */
     queue_log_row();
 }

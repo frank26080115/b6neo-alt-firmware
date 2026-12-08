@@ -37,6 +37,10 @@ TIM_HandleTypeDef  lcd_backlight_pwm_timer; /* Stock 0x20002FAC. */
 IWDG_HandleTypeDef board_watchdog;          /* Stock 0x20003608. */
 volatile uint8_t   board_application_ready; /* Stock 0x20000168. */
 
+static uint32_t balance_bleed_stopped_ms[B6NEO_MAX_BALANCE_CELLS];
+static uint8_t  balance_bleed_active_mask;
+static uint8_t  balance_bleed_stopped_mask;
+
 static void
 configure_board_adc(ADC_HandleTypeDef* adc, ADC_TypeDef* peripheral, uint32_t first_channel, uint32_t sample_time);
 static void board_init_iwdg(void);
@@ -555,6 +559,20 @@ void set_balance_discharge_mask(uint32_t cell_mask)
     board_write_output_pin(B6NEO_BALANCE_CELL_6_PORT,
                            B6NEO_BALANCE_CELL_6_PIN,
                            (cell_mask & (1u << 5)) ? B6NEO_BALANCE_DISCHARGE_STATE : GPIO_PIN_RESET);
+    const uint8_t stopped = balance_bleed_active_mask & (uint8_t)~cell_mask;
+    if (stopped != 0)
+    {
+        const uint32_t now_ms = HAL_GetTick();
+        for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell)
+        {
+            if ((stopped & (1u << cell)) != 0)
+            {
+                balance_bleed_stopped_ms[cell] = now_ms;
+            }
+        }
+        balance_bleed_stopped_mask |= stopped;
+    }
+    balance_bleed_active_mask = (uint8_t)cell_mask;
     __set_PRIMASK(interrupt_mask);
 }
 
@@ -570,6 +588,24 @@ uint8_t get_balance_discharge_mask(void)
                               (board_output_pin_is_high(B6NEO_BALANCE_CELL_6_PORT, B6NEO_BALANCE_CELL_6_PIN) << 5);
     __set_PRIMASK(interrupt_mask);
     return cell_mask;
+}
+
+uint8_t get_recent_balance_discharge_mask(uint32_t hold_ms)
+{
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    const uint32_t now_ms = HAL_GetTick();
+    for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell)
+    {
+        const uint8_t bit = (uint8_t)(1u << cell);
+        if ((balance_bleed_stopped_mask & bit) != 0 && now_ms - balance_bleed_stopped_ms[cell] >= hold_ms)
+        {
+            balance_bleed_stopped_mask &= (uint8_t)~bit;
+        }
+    }
+    const uint8_t mask = balance_bleed_active_mask | balance_bleed_stopped_mask;
+    __set_PRIMASK(interrupt_mask);
+    return mask;
 }
 
 void fatal_error_handler(void)

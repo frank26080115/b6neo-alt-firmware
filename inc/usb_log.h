@@ -17,7 +17,7 @@ bool usb_log_is_streaming(void);
 bool usb_log_line_in_progress(void);
 void usb_log_service(void);
 #if B6NEO_DEBUG
-void usb_log_start_hardware_test(void);
+void usb_log_start_hardware_test(usb_log_mode_t mode);
 void usb_log_finish_hardware_test(void);
 #endif
 

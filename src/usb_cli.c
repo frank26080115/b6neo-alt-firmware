@@ -2,6 +2,7 @@
 
 #include "usb_cli.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -49,7 +50,7 @@ enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
     CLI_STORAGE_BYTES     = 736 + sizeof(CliCommandBinding) + CLI_UINT_SIZE +
-                            (B6NEO_DEBUG ? 5 * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
+                            (B6NEO_DEBUG ? 6 * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
     CLI_OUTPUT_BYTES      = 688,
 };
 
@@ -98,6 +99,8 @@ static struct
     uint16_t                ccr1;
     uint16_t                ccr2;
     uint16_t                duration_ms;
+    uint32_t                bleed_duration_s;
+    uint8_t                 bleed_mask;
     output_enable_command_t enable_command;
     bool                    pending;
     bool                    logging;
@@ -155,6 +158,7 @@ static void print_log_columns(EmbeddedCli* cli, char* args, void* context);
 #if B6NEO_DEBUG
 static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context);
 static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* context);
+static void request_hardware_bleed_test(EmbeddedCli* cli, char* args, void* context);
 static bool parse_hardware_test_number(const char* token, uint16_t* value);
 static bool service_pending_hardware_output_test(void);
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context);
@@ -194,6 +198,10 @@ void usb_cli_init(void)
          .help         = "Test CCR1 CCR2 on|off|freq duration_ms.",
          .tokenizeArgs = true,
          .binding      = request_hardware_output_test},
+        {.name         = "hw_bleed_test",
+         .help         = "Test cell 1-6 bleed pins (six 0/1 args), then seconds.",
+         .tokenizeArgs = true,
+         .binding      = request_hardware_bleed_test},
         {.name         = "ta_cells",
          .help         = "Set six cell ADC slots.",
          .tokenizeArgs = true,
@@ -295,7 +303,7 @@ void usb_cli_service(void)
     }
 
 #if B6NEO_DEBUG
-    if (hardware_test_request.logging && !hardware_output_test_is_active())
+    if (hardware_test_request.logging && !hardware_output_test_is_active() && !hardware_bleed_test_is_active())
     {
         usb_log_finish_hardware_test();
         hardware_test_request.logging = false;
@@ -499,7 +507,7 @@ static void stop_output(EmbeddedCli* cli, char* args, void* context)
 #if B6NEO_DEBUG
     const bool test_pending       = hardware_test_request.pending;
     hardware_test_request.pending = false;
-    if (stop_hardware_output_test() || test_pending)
+    if (stop_hardware_output_test() || stop_hardware_bleed_test() || test_pending)
     {
         clear_queued_keypad_actions();
         embeddedCliPrint(cli, "OK stopped");
@@ -525,9 +533,10 @@ static void request_debug_draw(EmbeddedCli* cli, char* args, void* context)
 static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context)
 {
     const CliCommandBinding* binding = context;
-    if ((hardware_output_test_is_active() || hardware_test_request.pending) && binding->binding != stop_output)
+    if ((hardware_output_test_is_active() || hardware_bleed_test_is_active() || hardware_test_request.pending) &&
+        binding->binding != stop_output)
     {
-        embeddedCliPrint(cli, "ERR: hw_out_test running; use stop to cancel");
+        embeddedCliPrint(cli, "ERR: Hardware test running; use stop to cancel");
         return;
     }
     binding->binding(cli, args, binding->context);
@@ -549,16 +558,52 @@ static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* con
                                                                              : OUTPUT_ENABLE_TOGGLE;
         if (command != OUTPUT_ENABLE_TOGGLE)
         {
-            hardware_test_request.ccr1           = ccr1;
-            hardware_test_request.ccr2           = ccr2;
-            hardware_test_request.duration_ms    = duration_ms;
-            hardware_test_request.enable_command = command;
-            hardware_test_request.pending        = true;
-            invitation[0]                        = '\0';
+            hardware_test_request.ccr1             = ccr1;
+            hardware_test_request.ccr2             = ccr2;
+            hardware_test_request.duration_ms      = duration_ms;
+            hardware_test_request.enable_command   = command;
+            hardware_test_request.bleed_duration_s = 0;
+            hardware_test_request.pending          = true;
+            invitation[0]                          = '\0';
             return;
         }
     }
     embeddedCliPrint(cli, "Usage: hw_out_test <CCR1> <CCR2> <on|off|freq> <1-2000 ms>");
+}
+
+static void request_hardware_bleed_test(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (embeddedCliGetTokenCount(args) == B6NEO_MAX_BALANCE_CELLS + 1)
+    {
+        uint8_t mask = 0;
+        for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell)
+        {
+            const char* bit = embeddedCliGetToken(args, cell + 1);
+            if ((bit[0] != '0' && bit[0] != '1') || bit[1] != '\0')
+            {
+                embeddedCliPrint(cli, "ERR: Each cell argument must be 0 or 1");
+                return;
+            }
+            mask |= (uint8_t)((bit[0] - '0') << cell);
+        }
+        const char* seconds = embeddedCliGetToken(args, B6NEO_MAX_BALANCE_CELLS + 1);
+        if (*seconds >= '0' && *seconds <= '9')
+        {
+            char* end;
+            errno                        = 0;
+            const unsigned long duration = strtoul(seconds, &end, 10);
+            if (*end == '\0' && errno != ERANGE && duration != 0 && duration <= UINT32_MAX)
+            {
+                hardware_test_request.bleed_mask       = mask;
+                hardware_test_request.bleed_duration_s = (uint32_t)duration;
+                hardware_test_request.pending          = true;
+                invitation[0]                          = '\0';
+                return;
+            }
+        }
+    }
+    embeddedCliPrint(cli, "Usage: hw_bleed_test <cell1> <cell2> <cell3> <cell4> <cell5> <cell6> <seconds>");
 }
 
 static bool parse_hardware_test_number(const char* token, uint16_t* value)
@@ -588,19 +633,22 @@ static bool service_pending_hardware_output_test(void)
     clear_queued_keypad_actions();
     const uint32_t irq_mask = __get_PRIMASK();
     __disable_irq();
-    const bool started = start_hardware_output_test(hardware_test_request.ccr1,
-                                                    hardware_test_request.ccr2,
-                                                    hardware_test_request.enable_command,
-                                                    hardware_test_request.duration_ms);
+    const bool bleed_test = hardware_test_request.bleed_duration_s != 0;
+    const bool started =
+        bleed_test ? start_hardware_bleed_test(hardware_test_request.bleed_mask, hardware_test_request.bleed_duration_s)
+                   : start_hardware_output_test(hardware_test_request.ccr1,
+                                                hardware_test_request.ccr2,
+                                                hardware_test_request.enable_command,
+                                                hardware_test_request.duration_ms);
     if (started)
     {
-        usb_log_start_hardware_test();
+        usb_log_start_hardware_test(bleed_test ? USB_LOG_NORMAL : USB_LOG_HARDWARE);
         hardware_test_request.logging = true;
     }
     __set_PRIMASK(irq_mask);
     if (!started)
     {
-        embeddedCliPrint(console, "ERR: hw_out_test requires idle, fault-free hardware and valid input/ADC");
+        embeddedCliPrint(console, "ERR: Hardware test requires idle, fault-free hardware and valid ADC readings");
     }
     return true;
 }
