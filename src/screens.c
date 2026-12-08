@@ -24,6 +24,7 @@
 #if B6NEO_SPLASH
 #include "data/splash.h"
 #endif
+#include "init.h"
 #include "lv_utils.h"
 #include "middle/lcd.h"
 #include "middle/lv_extras.h"
@@ -1608,8 +1609,9 @@ lv_obj_t* build_output_validation_fault_dialog(lv_obj_t* parent, charger_fault_c
     {
         /* Room for the translated prefix and the voltage suffix in UTF-8. */
         char           fault_message[64];
-        const unsigned limit_mv =
-            fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE ? STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv : 28000;
+        const unsigned limit_mv = fault_code == CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE
+                                      ? STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv
+                                      : B6NEO_DC_INPUT_MAXIMUM_MV;
         const unsigned tenths_v = (limit_mv + 50u) / 100u;
         lv_snprintf(fault_message,
                     sizeof(fault_message),
@@ -2570,7 +2572,7 @@ static void build_dc_power_menu(lv_obj_t* menu_panel, bool smoke_stopper)
             STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv = 12000;
             STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma = 5000;
         }
-        if (STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv > 27000)
+        if (STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv > B6NEO_REGULATED_OUTPUT_MAXIMUM_MV)
         {
             STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv = 12000;
         }
@@ -3189,7 +3191,7 @@ static void build_dc_input_source_menu(lv_obj_t* menu_panel)
         menu_widget                           = lv_label_create(menu_panel, dc_input_widgets.profile_label);
         dc_input_widgets.cutoff_voltage_label = menu_widget;
         if ((STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv < 10000) ||
-            (28000 < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv))
+            (B6NEO_DC_INPUT_MAXIMUM_MV < STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv))
         {
             STOCK_SECONDARY_SETTINGS.fields.input_cutoff_mv = default_secondary_settings.fields.input_cutoff_mv;
         }
@@ -5499,8 +5501,8 @@ bool open_dc_power_setting_editor(dc_power_row_t row_index)
     if (smoke_stopper && row_index == DC_POWER_ROW_VOLTAGE)
     {
         /* The extra spinbox value at each end represents the same Passthru setting. */
-        const int32_t first   = SMOKE_STOPPER_MIN_VOLTAGE_MV / 100 - 1;
-        const int32_t last    = SMOKE_STOPPER_MAX_VOLTAGE_MV / 100 + 1;
+        const int32_t first   = B6NEO_REGULATED_OUTPUT_MINIMUM_MV / 100u - 1;
+        const int32_t last    = B6NEO_REGULATED_OUTPUT_MAXIMUM_MV / 100u + 1;
         const int32_t initial = smoke_stopper_output_voltage_mv == SMOKE_STOPPER_PASSTHRU_MV
                                     ? first
                                     : smoke_stopper_output_voltage_mv / 100;
@@ -5526,10 +5528,14 @@ bool open_dc_power_setting_editor(dc_power_row_t row_index)
     }
     const primary_settings_record_t* settings = &STOCK_PRIMARY_SETTINGS;
     const bool                       voltage  = row_index == DC_POWER_ROW_VOLTAGE;
-    const int32_t                    minimum = smoke_stopper ? SMOKE_STOPPER_MIN_CURRENT_MA / 100 : (voltage ? 50 : 10);
+    const int32_t minimum      = smoke_stopper ? SMOKE_STOPPER_MIN_CURRENT_MA / 100
+                                               : (voltage ? (int32_t)(B6NEO_REGULATED_OUTPUT_MINIMUM_MV / 100u) : 10);
     const int32_t budget_limit = (voltage ? STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV : STOCK_DC_OUTPUT_CURRENT_LIMIT_MA) / 100;
-    const int32_t maximum      = smoke_stopper ? SMOKE_STOPPER_MAX_CURRENT_MA / 100
-                                               : LV_MATH_MAX(minimum, LV_MATH_MIN(budget_limit, voltage ? 270 : 100));
+    const int32_t maximum =
+        smoke_stopper ? SMOKE_STOPPER_MAX_CURRENT_MA / 100
+                      : LV_MATH_MAX(minimum,
+                                    LV_MATH_MIN(budget_limit,
+                                                voltage ? (int32_t)(B6NEO_REGULATED_OUTPUT_MAXIMUM_MV / 100u) : 100));
     const int32_t value =
         smoke_stopper ? smoke_stopper_current_limit_ma / 100
                       : (voltage ? settings->fields.dc_output_voltage_mv : settings->fields.dc_output_current_ma) / 100;

@@ -1946,7 +1946,8 @@ void dc_power_voltage_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
     if (active_screen_id == B6NEO_SCREEN_SMOKE_STOPPER && (event == LV_EVENT_PRESSED || event == LV_EVENT_REFRESH))
     {
         const uint16_t voltage_mv = (uint16_t)(lv_spinbox_get_value(spinbox) * 100);
-        const bool passthru = voltage_mv < SMOKE_STOPPER_MIN_VOLTAGE_MV || voltage_mv > SMOKE_STOPPER_MAX_VOLTAGE_MV;
+        const bool     passthru =
+            voltage_mv < B6NEO_REGULATED_OUTPUT_MINIMUM_MV || voltage_mv > B6NEO_REGULATED_OUTPUT_MAXIMUM_MV;
         if (event == LV_EVENT_REFRESH)
         {
             if (passthru)

@@ -12,6 +12,7 @@
 
 #include "b6neo_common.h"
 #include "b6neo_config.h"
+#include "b6neo_consts.h"
 #include "b6neo_hardware.h"
 #include "calibration.h"
 #include "init.h"
@@ -35,7 +36,6 @@ enum
     SMOKE_STOPPER_BACKFEED_MARGIN_MV        = 1000,
     DC_BUCK_MIN_COMPARE_TICKS               = 30,
     DC_OUTPUT_RAMP_MS                       = 200,
-    DISCHARGE_POWER_BUDGET_MW               = 10000,
     DISCHARGE_KILL_PACK_PRESENT_MINIMUM_MV  = 300,
     INPUT_PROTECTION_MAX_MV                 = 30000,
     INPUT_PROTECTION_STEP_MV                = 4000,
@@ -918,10 +918,10 @@ static bool step_internal_resistance_test(charger_runtime_measurements_t* runtim
                         resistance_test.unloaded_cell_mv[cell_index] =
                             (short)(resistance_test.cell_voltage_sum_mv[cell_index] /
                                     (unsigned)resistance_test.sample_count);
-                        if ((runtime->cells.measured_mv[cell_index] + 200 <
-                             (unsigned)resistance_test.unloaded_cell_mv[cell_index]) ||
-                            ((int)(unsigned)resistance_test.unloaded_cell_mv[cell_index] <
-                             (int)(runtime->cells.measured_mv[cell_index] - 200)))
+                        if (runtime->cells.measured_mv[cell_index] + B6NEO_IR_SAMPLE_TOLERANCE_MV <
+                                resistance_test.unloaded_cell_mv[cell_index] ||
+                            resistance_test.unloaded_cell_mv[cell_index] + B6NEO_IR_SAMPLE_TOLERANCE_MV <
+                                runtime->cells.measured_mv[cell_index])
                         {
                             resistance_test.unloaded_cell_mv[cell_index] = runtime->cells.measured_mv[cell_index];
                         }
@@ -933,8 +933,8 @@ static bool step_internal_resistance_test(charger_runtime_measurements_t* runtim
                 {
                     resistance_test.unloaded_pack_mv =
                         (uint16_t)(resistance_test.pack_voltage_sum_mv / (unsigned)resistance_test.sample_count);
-                    if ((runtime->output_voltage_mv + 200 < (unsigned)resistance_test.unloaded_pack_mv) ||
-                        ((int)(unsigned)resistance_test.unloaded_pack_mv < (int)(runtime->output_voltage_mv - 200)))
+                    if (runtime->output_voltage_mv + B6NEO_IR_SAMPLE_TOLERANCE_MV < resistance_test.unloaded_pack_mv ||
+                        resistance_test.unloaded_pack_mv + B6NEO_IR_SAMPLE_TOLERANCE_MV < runtime->output_voltage_mv)
                     {
                         resistance_test.unloaded_pack_mv = runtime->output_voltage_mv;
                     }
@@ -1028,10 +1028,10 @@ static bool step_internal_resistance_test(charger_runtime_measurements_t* runtim
                     resistance_test.loaded_cell_mv[cell_index] =
                         (short)(resistance_test.cell_voltage_sum_mv[cell_index] /
                                 (unsigned)resistance_test.sample_count);
-                    if ((runtime->cells.measured_mv[cell_index] + 200 <
-                         (unsigned)resistance_test.loaded_cell_mv[cell_index]) ||
-                        ((int)(unsigned)resistance_test.loaded_cell_mv[cell_index] <
-                         (int)(runtime->cells.measured_mv[cell_index] - 200)))
+                    if (runtime->cells.measured_mv[cell_index] + B6NEO_IR_SAMPLE_TOLERANCE_MV <
+                            resistance_test.loaded_cell_mv[cell_index] ||
+                        resistance_test.loaded_cell_mv[cell_index] + B6NEO_IR_SAMPLE_TOLERANCE_MV <
+                            runtime->cells.measured_mv[cell_index])
                     {
                         resistance_test.loaded_cell_mv[cell_index] = runtime->cells.measured_mv[cell_index];
                     }
@@ -1039,8 +1039,8 @@ static bool step_internal_resistance_test(charger_runtime_measurements_t* runtim
             }
             resistance_test.loaded_pack_mv =
                 (uint16_t)(resistance_test.pack_voltage_sum_mv / (unsigned)resistance_test.sample_count);
-            if ((runtime->output_voltage_mv + 200 < (unsigned)resistance_test.loaded_pack_mv) ||
-                ((int)(unsigned)resistance_test.loaded_pack_mv < (int)(runtime->output_voltage_mv - 200)))
+            if (runtime->output_voltage_mv + B6NEO_IR_SAMPLE_TOLERANCE_MV < resistance_test.loaded_pack_mv ||
+                resistance_test.loaded_pack_mv + B6NEO_IR_SAMPLE_TOLERANCE_MV < runtime->output_voltage_mv)
             {
                 resistance_test.loaded_pack_mv = runtime->output_voltage_mv;
             }
@@ -1311,15 +1311,15 @@ void adjust_task_power_limit(charger_runtime_measurements_t* runtime)
     uint32_t derating_step_mw     = 3000;
     if (runtime->output_mode == CHARGER_OUTPUT_DISCHARGE)
     {
-        power_budget_mw      = DISCHARGE_POWER_BUDGET_MW;
+        power_budget_mw      = B6NEO_DISCHARGE_POWER_BUDGET_MW;
         increase_headroom_mw = 3000;
         derating_step_mw     = 1000;
     }
 
     /* Hysteresis keeps the temperature derating steady between 78.0 and 80.0 C. */
-    if (charger_control_state.board_temperature_tenths_c <= 800)
+    if (charger_control_state.board_temperature_tenths_c <= B6NEO_THERMAL_DERATE_ABOVE_TENTHS_C)
     {
-        if (charger_control_state.board_temperature_tenths_c < 780)
+        if (charger_control_state.board_temperature_tenths_c < B6NEO_THERMAL_RECOVER_BELOW_TENTHS_C)
         {
             if (runtime->temperature_power_derating_mw > increase_headroom_mw - 2000u)
             {
@@ -1828,7 +1828,7 @@ static bool can_continue_on_pd_fallback(uint16_t input_mv)
 
 static uint32_t active_task_power_budget_mw(const charger_runtime_measurements_t* runtime)
 {
-    return task_uses_input_power(runtime) ? charger_power_budget_mw : DISCHARGE_POWER_BUDGET_MW;
+    return task_uses_input_power(runtime) ? charger_power_budget_mw : B6NEO_DISCHARGE_POWER_BUDGET_MW;
 }
 
 static bool task_uses_input_power(const charger_runtime_measurements_t* runtime)
@@ -1876,7 +1876,7 @@ bool charger_output_is_power_limited(void)
         if (runtime->task_state == DC_OUTPUT_REGULATE && dc_power_regulation_mode == DC_POWER_CONSTANT_VOLTAGE)
         {
             /* Regulated DC applies its power ceiling to voltage in CV, except at or below 500 mA. */
-            return runtime->balance_connected != 1 && measured_ma > 500 &&
+            return runtime->balance_connected != 1 && measured_ma > B6NEO_DC_CV_POWER_LIMIT_ABOVE_MA &&
                    power_limited_output_value(available_mw, measured_ma) < voltage_mv;
         }
         requested_ma = settings->fields.saved_dc_current_target_ma;
@@ -2033,7 +2033,7 @@ static bool update_discharge_current_request(charger_runtime_measurements_t*  ru
     {
         runtime->balance_mode = BALANCE_MODE_OFF;
     }
-    budget_current_ma = power_limited_output_value(available_output_power_mw(DISCHARGE_POWER_BUDGET_MW, runtime),
+    budget_current_ma = power_limited_output_value(available_output_power_mw(B6NEO_DISCHARGE_POWER_BUDGET_MW, runtime),
                                                    runtime->output_voltage_mv);
     if (budget_current_ma < settings->fields.task_discharge_current_ma)
     {
@@ -2226,7 +2226,7 @@ static charger_fault_code_t validate_standalone_resistance_test(void)
     {
         return CHARGER_FAULT_CONNECTION_BREAK;
     }
-    if (pack_mv > 28000)
+    if (pack_mv > B6NEO_BATTERY_PACK_MAXIMUM_MV)
     {
         return CHARGER_FAULT_BATTERY_TYPE;
     }
@@ -2335,15 +2335,15 @@ static void service_balance_discharge_pwm(void)
                     task_mode == LITHIUM_TASK_STORAGE || task_mode == LITHIUM_TASK_DISCHARGE ||
                     task->task_mode == BATTERY_TASK_DISCHARGE_KILL)
                 {
-                    if ((charger_runtime_state.cells.min_mv + 8 <
+                    if ((charger_runtime_state.cells.min_mv + B6NEO_BALANCE_CELL_START_ABOVE_MIN_MV <
                          (unsigned)charger_runtime_state.cells.measured_mv[cell_index]) ||
-                        (STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv + 5 <
+                        (STOCK_PRIMARY_SETTINGS.fields.task_cell_target_mv + B6NEO_BALANCE_CELL_ABOVE_TARGET_MV <
                          (unsigned)charger_runtime_state.cells.measured_mv[cell_index]))
                     {
                         balance_requested_cell_mask |= (uint8_t)(1u << cell_index);
                     }
                     else if ((unsigned)charger_runtime_state.cells.measured_mv[cell_index] <
-                             charger_runtime_state.cells.min_mv + 4)
+                             charger_runtime_state.cells.min_mv + B6NEO_BALANCE_CELL_STOP_ABOVE_MIN_MV)
                     {
                         balance_requested_cell_mask &= (uint8_t)~(1u << cell_index);
                     }
@@ -2886,7 +2886,8 @@ static battery_cutoff_result_t check_battery_voltage_cutoff(charger_runtime_meas
         }
         else if (settings->fields.task_cell_target_mv < runtime->cells.min_mv)
         {
-            if ((unsigned)runtime->cells.max_mv < settings->fields.task_cell_target_mv + 10)
+            if ((unsigned)runtime->cells.max_mv <
+                settings->fields.task_cell_target_mv + B6NEO_BALANCED_CUTOFF_SPREAD_MV)
             {
                 return BATTERY_CUTOFF_REACHED;
             }
@@ -3094,7 +3095,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
     }
     else if (settings->fields.task.chemistry < BATTERY_CHEMISTRY_LEAD_ACID)
     { /* NiMH / NiCd */
-        if (runtime->output_voltage_mv <= 28000)
+        if (runtime->output_voltage_mv <= B6NEO_BATTERY_PACK_MAXIMUM_MV)
         {
             if (task_fault_samples.pack_voltage_out_of_range != 0)
             {
@@ -3345,9 +3346,9 @@ void check_dc_power_output_protection(void)
     if (charger_runtime_state.output_mode == CHARGER_OUTPUT_DC_POWER)
     {
         /* Trip on the 251st consecutive check with Vout > request + 1000 mV or reverse/discharge current > 200 mA. */
-        if ((STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv + 1000 <
+        if ((STOCK_PRIMARY_SETTINGS.fields.dc_output_voltage_mv + B6NEO_DC_OUTPUT_OVERVOLTAGE_MARGIN_MV <
              (unsigned)charger_runtime_state.output_voltage_mv) ||
-            (200 < charger_runtime_state.discharge_current_ma))
+            (charger_runtime_state.discharge_current_ma > B6NEO_DC_OUTPUT_REVERSE_CURRENT_LIMIT_MA))
         {
             dc_power_feedback.overvoltage_or_reverse_current_samples =
                 dc_power_feedback.overvoltage_or_reverse_current_samples + 1;
@@ -3490,14 +3491,15 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
          * +/-100 mA of Ireq. While in CC, current ceiling in mA is available mW / requested V. */
         if (dc_power_regulation_mode == DC_POWER_CONSTANT_CURRENT)
         {
-            if (settings->fields.dc_output_voltage_mv + 100 < (unsigned)runtime->output_voltage_mv)
+            if (settings->fields.dc_output_voltage_mv + B6NEO_DC_CC_OVERSHOOT_TO_CV_MV <
+                (unsigned)runtime->output_voltage_mv)
             {
                 previous_switch_count                       = dc_power_feedback.regulation_switch_samples;
                 dc_power_feedback.regulation_switch_samples = dc_power_feedback.regulation_switch_samples + 1;
                 if (5 < previous_switch_count)
                 {
                     /* Intentionally keep the requested voltage at or below 500 mA, even with a reduced budget. */
-                    if (runtime->charge_current_ma <= 500)
+                    if (runtime->charge_current_ma <= B6NEO_DC_CV_POWER_LIMIT_ABOVE_MA)
                     {
                         power_limited_target = (unsigned)settings->fields.dc_output_voltage_mv;
                     }
@@ -3525,13 +3527,15 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
             else
             {
                 dc_power_feedback.regulation_switch_samples = 0;
-                if ((((int)(unsigned)runtime->output_voltage_mv < (int)(settings->fields.dc_output_voltage_mv - 200)) &&
-                     ((int)(settings->fields.saved_dc_current_target_ma - 100) <
-                      (int)(unsigned)runtime->charge_current_ma)) &&
-                    ((unsigned)runtime->charge_current_ma < settings->fields.saved_dc_current_target_ma + 100))
+                if (runtime->output_voltage_mv + B6NEO_DC_CC_UNDERSHOOT_TO_CV_MV <
+                        settings->fields.dc_output_voltage_mv &&
+                    settings->fields.saved_dc_current_target_ma <
+                        runtime->charge_current_ma + B6NEO_DC_CC_TO_CV_CURRENT_TOLERANCE_MA &&
+                    runtime->charge_current_ma <
+                        settings->fields.saved_dc_current_target_ma + B6NEO_DC_CC_TO_CV_CURRENT_TOLERANCE_MA)
                 {
                     /* Intentionally keep the requested voltage at or below 500 mA, even with a reduced budget. */
-                    if (runtime->charge_current_ma <= 500)
+                    if (runtime->charge_current_ma <= B6NEO_DC_CV_POWER_LIMIT_ABOVE_MA)
                     {
                         power_limited_target = (unsigned)settings->fields.dc_output_voltage_mv;
                     }
@@ -3577,7 +3581,8 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
          * measured A. At 500 mA or less, keep the requested voltage. */
         else if (dc_power_regulation_mode == DC_POWER_CONSTANT_VOLTAGE)
         {
-            if (settings->fields.saved_dc_current_target_ma + 50 < (unsigned)runtime->charge_current_ma)
+            if (settings->fields.saved_dc_current_target_ma + B6NEO_DC_CV_TO_CC_CURRENT_MARGIN_MA <
+                (unsigned)runtime->charge_current_ma)
             {
                 previous_switch_count                       = dc_power_feedback.regulation_switch_samples;
                 dc_power_feedback.regulation_switch_samples = dc_power_feedback.regulation_switch_samples + 1;
@@ -3608,7 +3613,7 @@ static void update_dc_power_cc_cv(charger_runtime_measurements_t* runtime, const
             if (!switched_to_cc)
             {
                 /* Intentionally keep the requested voltage at or below 500 mA, even with a reduced budget. */
-                if (runtime->charge_current_ma <= 500)
+                if (runtime->charge_current_ma <= B6NEO_DC_CV_POWER_LIMIT_ABOVE_MA)
                 {
                     power_limited_target = (unsigned)settings->fields.dc_output_voltage_mv;
                 }
@@ -4390,8 +4395,8 @@ static bool update_lithium_charge_current_request(charger_runtime_measurements_t
     {
         lithium_regulation.pack_overvoltage_samples = 0;
     }
-    if ((settings->fields.task_cell_target_mv + 70 < (unsigned)runtime->cells.min_mv) ||
-        (settings->fields.task_cell_target_mv + 120 < (unsigned)runtime->cells.max_mv))
+    if ((settings->fields.task_cell_target_mv + B6NEO_LITHIUM_LOW_CELL_OVERVOLTAGE_MARGIN_MV < runtime->cells.min_mv) ||
+        (settings->fields.task_cell_target_mv + B6NEO_LITHIUM_HIGH_CELL_OVERVOLTAGE_MARGIN_MV < runtime->cells.max_mv))
     {
         previous_sample_count                       = lithium_regulation.cell_overvoltage_samples;
         lithium_regulation.cell_overvoltage_samples = lithium_regulation.cell_overvoltage_samples + 1;
@@ -4437,7 +4442,7 @@ static bool update_lithium_charge_current_request(charger_runtime_measurements_t
         else
         {
             lithium_regulation.current_request_ramp_samples = 0;
-            if ((regulation_value + 10 < (unsigned)charger_output_request.current_ma) &&
+            if ((regulation_value + B6NEO_LITHIUM_CC_CURRENT_REDUCTION_MARGIN_MA < charger_output_request.current_ma) &&
                 (100 < charger_output_request.current_ma))
             {
                 charger_output_request.current_ma = charger_output_request.current_ma - 10;
@@ -4445,7 +4450,7 @@ static bool update_lithium_charge_current_request(charger_runtime_measurements_t
         }
         if (runtime->balance_connected != 0)
         {
-            if (settings->fields.task_cell_target_mv + 5 < (unsigned)runtime->cells.max_mv)
+            if (settings->fields.task_cell_target_mv + B6NEO_LITHIUM_CV_ENTRY_MARGIN_MV < runtime->cells.max_mv)
             {
                 previous_sample_count                        = lithium_regulation.above_target_cell_samples;
                 lithium_regulation.above_target_cell_samples = lithium_regulation.above_target_cell_samples + 1;
@@ -4738,12 +4743,12 @@ static bool should_check_charge_termination(charger_runtime_measurements_t*  run
     if (runtime->charge_current_ma < 400)
     {
         if ((runtime->balance_connected == 1) &&
-            (settings->fields.task_cell_target_mv + 5 < (unsigned)runtime->cells.min_mv))
+            (settings->fields.task_cell_target_mv + B6NEO_TERMINATION_LOW_CELL_MARGIN_MV < runtime->cells.min_mv))
         {
             return 1;
         }
         if ((runtime->balance_connected == 1) &&
-            (settings->fields.task_cell_target_mv + 30 < (unsigned)runtime->cells.max_mv))
+            (settings->fields.task_cell_target_mv + B6NEO_TERMINATION_HIGH_CELL_MARGIN_MV < runtime->cells.max_mv))
         {
             return 1;
         }
@@ -4757,8 +4762,10 @@ static bool should_check_charge_termination(charger_runtime_measurements_t*  run
         {
             return 1;
         }
-        if (((int)(runtime->output_voltage_mv - 2000) < (int)(unsigned)charger_input_state.input_voltage_mv) &&
-            ((unsigned)charger_input_state.input_voltage_mv < runtime->output_voltage_mv + 2000))
+        if ((runtime->output_voltage_mv <
+             charger_input_state.input_voltage_mv + B6NEO_TERMINATION_INPUT_OUTPUT_TOLERANCE_MV) &&
+            (charger_input_state.input_voltage_mv <
+             runtime->output_voltage_mv + B6NEO_TERMINATION_INPUT_OUTPUT_TOLERANCE_MV))
         {
             return 1;
         }
@@ -5645,7 +5652,8 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
                 charger_output_request.current_ma = charger_output_request.current_ma - 20;
             }
         }
-        if (charger_output_request.pack_voltage_ceiling_mv + 20 < (unsigned)runtime->output_voltage_mv)
+        if (charger_output_request.pack_voltage_ceiling_mv + B6NEO_LEAD_ACID_CV_ENTRY_MARGIN_MV <
+            runtime->output_voltage_mv)
         {
             previous_sample_count                          = lead_acid_regulation.above_target_pack_samples;
             lead_acid_regulation.above_target_pack_samples = lead_acid_regulation.above_target_pack_samples + 1;
@@ -5659,7 +5667,8 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
             lead_acid_regulation.above_target_pack_samples = lead_acid_regulation.above_target_pack_samples - 1;
         }
         sample_count = &lead_acid_regulation.at_output_limit_samples;
-        if ((charger_output_request.pack_voltage_ceiling_mv + 50 < (unsigned)runtime->output_voltage_mv) &&
+        if ((charger_output_request.pack_voltage_ceiling_mv + B6NEO_LEAD_ACID_AT_VOLTAGE_LIMIT_MARGIN_MV <
+             runtime->output_voltage_mv) &&
             (runtime->charge_current_ma < 50))
         {
             previous_sample_count                        = lead_acid_regulation.at_output_limit_samples;
@@ -5692,7 +5701,8 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
         else
         {
             lead_acid_regulation.current_request_ramp_samples = 0;
-            if ((regulation_value + 10 < (unsigned)measured_output_mv) && (charger_output_request.current_ma > 150))
+            if ((regulation_value + B6NEO_LEAD_ACID_CV_CURRENT_REDUCTION_MARGIN_MV < measured_output_mv) &&
+                (charger_output_request.current_ma > 150))
             {
                 charger_output_request.current_ma = charger_output_request.current_ma - 20;
             }
@@ -5824,16 +5834,16 @@ void clamp_dc_power_settings_to_input_budget(void)
     }
     else
     {
-        STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV = 27000;
+        STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV = B6NEO_REGULATED_OUTPUT_MAXIMUM_MV;
     }
 
     if (settings->fields.dc_output_voltage_mv > STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV)
     {
         settings->fields.dc_output_voltage_mv = (uint16_t)STOCK_DC_OUTPUT_VOLTAGE_LIMIT_MV;
     }
-    if (settings->fields.dc_output_voltage_mv < 5000)
+    if (settings->fields.dc_output_voltage_mv < B6NEO_REGULATED_OUTPUT_MINIMUM_MV)
     {
-        settings->fields.dc_output_voltage_mv = 5000;
+        settings->fields.dc_output_voltage_mv = B6NEO_REGULATED_OUTPUT_MINIMUM_MV;
     }
 
     STOCK_DC_OUTPUT_CURRENT_LIMIT_MA =
