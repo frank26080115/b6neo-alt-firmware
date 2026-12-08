@@ -62,7 +62,8 @@ typedef enum
     CHARGER_FAULT_DC_OUTPUT_ABOVE_SETPOINT       = 39,
     CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE     = 40,
     CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST         = 41,
-    CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE       = 42,
+    CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE        = 42,
+    CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT         = 43,
 } charger_fault_code_t;
 
 /* Shared numeric latch for LCD power handling and automatic monitor entry. */
@@ -251,6 +252,8 @@ bool                 is_nickel_repeak_task_selected(void);
 uint8_t              stop_charger_output_and_clear_mode(void);
 bool                 charger_fault_is_active(void);
 void                 run_boot_output_short_test(void);
+void                 schedule_boot_output_leak_check(void);
+bool                 charger_startup_checks_allow_output(void);
 charger_fault_code_t charger_fatal_fault(void);
 bool                 charger_outputs_are_idle(void);
 void                 clear_session_measurements_on_fault(void);

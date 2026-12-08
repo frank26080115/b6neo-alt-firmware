@@ -106,7 +106,7 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
 {
     (void)driver;
     (void)key_data;
-    if (charger_fatal_fault() != CHARGER_FAULT_NONE)
+    if (charger_fatal_fault() != CHARGER_FAULT_NONE || !charger_startup_checks_allow_output())
     {
         return false;
     }

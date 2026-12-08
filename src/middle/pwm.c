@@ -52,7 +52,8 @@ bool enable_output_power_stage(void)
 {
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
-    const bool can_enable = adc_scan_is_ready() && !charger_fault_is_active() && !internal_flash_write_in_progress();
+    const bool can_enable = charger_startup_checks_allow_output() && adc_scan_is_ready() &&
+                            !charger_fault_is_active() && !internal_flash_write_in_progress();
     if (can_enable)
     {
         board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN, B6NEO_OUTPUT_ENABLE_STATE);

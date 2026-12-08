@@ -36,6 +36,9 @@ enum
     BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA       = 500,
     BOOT_OUTPUT_TEST_RAMP_MS                = 100,
     BOOT_OUTPUT_TEST_HOLD_MS                = 300,
+    BOOT_OUTPUT_LEAK_CHECK_DELAY_MS         = 500,
+    BOOT_OUTPUT_LEAK_BELOW_INPUT_MV         = 2000,
+    BOOT_OUTPUT_LEAK_ABOVE_INPUT_MV         = 500,
     INPUT_POWER_RESERVE_MW                  = 2000,
     DC_INPUT_CURRENT_LIMIT_MA               = 12000,
     DC_POWER_BUDGET_CEILING_MW              = 200000,
@@ -75,6 +78,9 @@ typedef enum
     BOOT_OUTPUT_TEST_DONE,
     BOOT_OUTPUT_TEST_FAILED,
     BOOT_OUTPUT_TEST_OVERVOLTAGE,
+    BOOT_OUTPUT_LEAK_CHECK_WAITING,
+    BOOT_OUTPUT_CHECKS_COMPLETE,
+    BOOT_OUTPUT_NEAR_INPUT,
 } boot_output_test_state_t;
 
 /* These values are shared by feedback control, the PWM driver and dashboard. */
@@ -499,6 +505,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
 static uint8_t              update_cell_voltage_extrema_and_sum(charger_runtime_measurements_t* runtime);
 static float                calibrated_adc_voltage_mv(adc1_result_slot_t result_slot, unsigned calibration_index);
 static void                 service_boot_output_short_test(uint16_t adc2_count);
+static void                 service_boot_output_leak_check(void);
 static void                 finish_boot_output_short_test(boot_output_test_state_t result);
 static void                 update_boot_output_short_test(float measured_ma);
 static float                decode_calibration_coefficient(unsigned coefficient_index);
@@ -571,6 +578,10 @@ void service_charger_systick(void)
     {
         service_boot_output_short_test(adc_value);
         return;
+    }
+    if (boot_output_test_state == BOOT_OUTPUT_LEAK_CHECK_WAITING)
+    {
+        service_boot_output_leak_check();
     }
 
     if (charger_fault_is_active())
@@ -1244,6 +1255,10 @@ charger_fault_code_t charger_fatal_fault(void)
     {
         return CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE;
     }
+    if (boot_output_test_state == BOOT_OUTPUT_NEAR_INPUT)
+    {
+        return CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT;
+    }
     return boot_output_test_state == BOOT_OUTPUT_TEST_FAILED ? CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST
                                                              : CHARGER_FAULT_NONE;
 }
@@ -1386,6 +1401,43 @@ static void update_boot_output_short_test(float measured_ma)
         }
     }
     __set_PRIMASK(interrupt_mask);
+}
+
+void schedule_boot_output_leak_check(void)
+{
+    if (boot_output_test_state == BOOT_OUTPUT_TEST_DONE)
+    {
+        disable_pb5_and_clear_output_pwm();
+        boot_output_test_started_ms = HAL_GetTick();
+        boot_output_test_state      = BOOT_OUTPUT_LEAK_CHECK_WAITING;
+    }
+}
+
+bool charger_startup_checks_allow_output(void)
+{
+    return boot_output_test_state == BOOT_OUTPUT_CHECKS_COMPLETE || boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING;
+}
+
+static void service_boot_output_leak_check(void)
+{
+    if (HAL_GetTick() - boot_output_test_started_ms < BOOT_OUTPUT_LEAK_CHECK_DELAY_MS)
+    {
+        return;
+    }
+
+    const float input_mv  = calibrated_adc_voltage_mv(ADC1_RESULT_INPUT_VOLTAGE, ADC_CAL_INPUT_VOLTAGE_GAIN);
+    const float output_mv = calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN);
+    if (input_mv >= B6NEO_INPUT_PRESENT_THRESHOLD_MV && output_mv >= input_mv - BOOT_OUTPUT_LEAK_BELOW_INPUT_MV &&
+        output_mv <= input_mv + BOOT_OUTPUT_LEAK_ABOVE_INPUT_MV)
+    {
+        /* A connected pack could produce the same voltage. Keep the output isolated until a fresh boot. */
+        boot_output_test_state = BOOT_OUTPUT_NEAR_INPUT;
+        stop_output_pwm_channels();
+    }
+    else
+    {
+        boot_output_test_state = BOOT_OUTPUT_CHECKS_COMPLETE;
+    }
 }
 
 bool charger_outputs_are_idle(void)

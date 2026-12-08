@@ -1226,6 +1226,10 @@ const char* const boot_output_overvoltage_fault_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Self-test detected hardware fault. Do not connect battery! Hardware inspection required.",
 };
 
+const char* const boot_output_near_input_fault_message[UI_LANGUAGE_COUNT] = {
+    [UI_LANGUAGE_ENGLISH] = "Unexpected output voltage. Please disconnect the battery and reboot the charger.",
+};
+
 const char* const upgrade_write_failed_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Upgrade write failed. Retry?",
     [UI_LANGUAGE_DOGLISH] = "Upbark failed. Retry?",

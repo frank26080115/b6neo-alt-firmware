@@ -1511,6 +1511,10 @@ static void show_startup_warning_if_enabled(void)
         startup_warning_widget = NULL;
     }
     startup_warning_active = startup_warning_widget != NULL;
+    if (!startup_warning_active || startup_panel_started_ms != 0u || lcd_backlight_state == LCD_BACKLIGHT_LIT)
+    {
+        schedule_boot_output_leak_check();
+    }
 }
 
 static void create_screen_containers(void)
@@ -3695,6 +3699,10 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
         (lcd_backlight_state == LCD_BACKLIGHT_LIT || now_ms >= STARTUP_BACKLIGHT_WAIT_LIMIT_MS))
     {
         startup_panel_started_ms = now_ms;
+        if (!startup_splash_is_active())
+        {
+            schedule_boot_output_leak_check();
+        }
     }
     const bool startup_panel_elapsed =
         startup_panel_started_ms != 0u && now_ms - startup_panel_started_ms >= STARTUP_PANEL_DURATION_MS;
@@ -3734,7 +3742,7 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
     }
     show_main_screen_fault_overlay_if_pending(dashboard_content_panel);
     /* Independent input transition used for the balance-port-powered meter. */
-    if (input_transition_state == INPUT_TRANSITION_REQUEST_BALANCE_MONITOR)
+    if (input_transition_state == INPUT_TRANSITION_REQUEST_BALANCE_MONITOR && charger_startup_checks_allow_output())
     {
         input_transition_state = INPUT_TRANSITION_ENTERING_BALANCE_MONITOR;
         active_screen_id       = B6NEO_SCREEN_CELL_MONITOR;
@@ -5193,8 +5201,9 @@ void show_fatal_fault_dialog(charger_fault_code_t fault)
     if (dialog != NULL)
     {
         init_fault_dialog_style(&output_validation_fault_box_style);
-        const bool boot_test_fault =
-            fault == CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST || fault == CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE;
+        const bool boot_test_fault = fault == CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST ||
+                                     fault == CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE ||
+                                     fault == CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT;
         if (boot_test_fault)
         {
             output_validation_fault_box_style.text.font = B6NEO_SMALL_FONT;
@@ -5210,6 +5219,10 @@ void show_fatal_fault_dialog(charger_fault_code_t fault)
         if (fault == CHARGER_FAULT_ADC2_TIMEOUT)
         {
             tag = "dialog/adc2-timeout";
+        }
+        else if (fault == CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT)
+        {
+            tag = "dialog/boot-output-near-input";
         }
         else if (boot_test_fault)
         {
@@ -5875,6 +5888,10 @@ static const char* get_charger_fault_message(charger_fault_code_t fault)
     if (fault == CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE)
     {
         return UI_TEXT(boot_output_overvoltage_fault_message, language);
+    }
+    if (fault == CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT)
+    {
+        return UI_TEXT(boot_output_near_input_fault_message, language);
     }
     if (fault == CHARGER_FAULT_NO_AVAILABLE_POWER)
     {
