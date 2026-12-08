@@ -1209,10 +1209,12 @@ const char* const dc_output_zero_setpoint_message[UI_LANGUAGE_COUNT] = {
 
 const char* const dc_output_above_setpoint_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Output voltage too high before start.",
+    [UI_LANGUAGE_DOGLISH] = "Outpawt voltarf too high barfore starf.",
 };
 
 const char* const dc_output_voltage_collapse_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Output voltage fell too low.",
+    [UI_LANGUAGE_DOGLISH] = "Outpawt voltarf fell too low.",
 };
 
 const char* const upgrade_write_failed_message[UI_LANGUAGE_COUNT] = {
