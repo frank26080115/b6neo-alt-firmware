@@ -127,6 +127,7 @@ extern const char* const dc_output_zero_setpoint_message[UI_LANGUAGE_COUNT];
 extern const char* const dc_output_above_setpoint_message[UI_LANGUAGE_COUNT];
 extern const char* const dc_output_voltage_collapse_message[UI_LANGUAGE_COUNT];
 extern const char* const boot_output_short_test_fault_message[UI_LANGUAGE_COUNT];
+extern const char* const boot_output_overvoltage_fault_message[UI_LANGUAGE_COUNT];
 extern const char* const upgrade_simulated_message[UI_LANGUAGE_COUNT];
 extern const char* const upgrade_write_failed_message[UI_LANGUAGE_COUNT];
 

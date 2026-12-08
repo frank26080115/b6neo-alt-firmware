@@ -74,6 +74,7 @@ typedef enum
     BOOT_OUTPUT_TEST_RUNNING,
     BOOT_OUTPUT_TEST_DONE,
     BOOT_OUTPUT_TEST_FAILED,
+    BOOT_OUTPUT_TEST_OVERVOLTAGE,
 } boot_output_test_state_t;
 
 /* These values are shared by feedback control, the PWM driver and dashboard. */
@@ -498,7 +499,7 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
 static uint8_t              update_cell_voltage_extrema_and_sum(charger_runtime_measurements_t* runtime);
 static float                calibrated_adc_voltage_mv(adc1_result_slot_t result_slot, unsigned calibration_index);
 static void                 service_boot_output_short_test(uint16_t adc2_count);
-static void                 finish_boot_output_short_test(bool passed);
+static void                 finish_boot_output_short_test(boot_output_test_state_t result);
 static void                 update_boot_output_short_test(float measured_ma);
 static float                decode_calibration_coefficient(unsigned coefficient_index);
 static uint16_t             apply_terminal_voltage_correction(uint16_t voltage_mv);
@@ -1239,6 +1240,10 @@ charger_fault_code_t charger_fatal_fault(void)
     {
         return CHARGER_FAULT_ADC2_TIMEOUT;
     }
+    if (boot_output_test_state == BOOT_OUTPUT_TEST_OVERVOLTAGE)
+    {
+        return CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE;
+    }
     return boot_output_test_state == BOOT_OUTPUT_TEST_FAILED ? CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST
                                                              : CHARGER_FAULT_NONE;
 }
@@ -1274,7 +1279,7 @@ void run_boot_output_short_test(void)
             boot_output_test_state      = BOOT_OUTPUT_TEST_RUNNING;
             if (!enable_output_power_stage())
             {
-                finish_boot_output_short_test(false);
+                finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
             }
         }
     }
@@ -1289,24 +1294,24 @@ void run_boot_output_short_test(void)
     {
         if (charger_fault_is_active())
         {
-            finish_boot_output_short_test(false);
+            finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
         }
         HAL_Delay(1);
     }
 }
 
-static void finish_boot_output_short_test(bool passed)
+static void finish_boot_output_short_test(boot_output_test_state_t result)
 {
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
     if (boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING)
     {
         disable_pb5_and_clear_output_pwm();
-        if (!passed)
+        if (result != BOOT_OUTPUT_TEST_DONE)
         {
             stop_output_pwm_channels();
         }
-        boot_output_test_state = passed ? BOOT_OUTPUT_TEST_DONE : BOOT_OUTPUT_TEST_FAILED;
+        boot_output_test_state = result;
     }
     __set_PRIMASK(interrupt_mask);
 }
@@ -1315,14 +1320,26 @@ static void service_boot_output_short_test(uint16_t adc2_count)
 {
     const float fast_output_mv =
         (float)((uint32_t)adc2_count << 4) * decode_calibration_coefficient(ADC_CAL_OUTPUT_VOLTAGE_GAIN);
-    if (fast_output_mv > BOOT_OUTPUT_TEST_OVERVOLTAGE_MV || charger_fault_is_active())
+    if (fast_output_mv > BOOT_OUTPUT_TEST_OVERVOLTAGE_MV)
     {
-        finish_boot_output_short_test(false);
+        finish_boot_output_short_test(BOOT_OUTPUT_TEST_OVERVOLTAGE);
+    }
+    else if (charger_fault_is_active())
+    {
+        finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
     }
     else if (HAL_GetTick() - boot_output_test_started_ms >= BOOT_OUTPUT_TEST_RAMP_MS + BOOT_OUTPUT_TEST_HOLD_MS)
     {
         const float measured_mv = calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN);
-        finish_boot_output_short_test(measured_mv > BOOT_OUTPUT_TEST_PASS_ABOVE_MV);
+        if (measured_mv > BOOT_OUTPUT_TEST_OVERVOLTAGE_MV)
+        {
+            finish_boot_output_short_test(BOOT_OUTPUT_TEST_OVERVOLTAGE);
+        }
+        else
+        {
+            finish_boot_output_short_test(measured_mv > BOOT_OUTPUT_TEST_PASS_ABOVE_MV ? BOOT_OUTPUT_TEST_DONE
+                                                                                      : BOOT_OUTPUT_TEST_FAILED);
+        }
     }
 }
 
@@ -1334,12 +1351,16 @@ static void update_boot_output_short_test(float measured_ma)
     {
         const uint16_t input_mv    = charger_input_state.input_voltage_mv;
         const float    measured_mv = calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN);
-        if (measured_ma > BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA ||
-            measured_ma < -(float)BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA || measured_mv > BOOT_OUTPUT_TEST_OVERVOLTAGE_MV ||
+        if (measured_mv > BOOT_OUTPUT_TEST_OVERVOLTAGE_MV)
+        {
+            finish_boot_output_short_test(BOOT_OUTPUT_TEST_OVERVOLTAGE);
+        }
+        else if (measured_ma > BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA ||
+            measured_ma < -(float)BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA ||
             input_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV || input_mv > B6NEO_DC_INPUT_MAXIMUM_MV ||
             charger_fault_is_active())
         {
-            finish_boot_output_short_test(false);
+            finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
         }
         else
         {

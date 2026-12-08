@@ -5193,9 +5193,16 @@ void show_fatal_fault_dialog(charger_fault_code_t fault)
     if (dialog != NULL)
     {
         init_fault_dialog_style(&output_validation_fault_box_style);
+        const bool boot_test_fault =
+            fault == CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST || fault == CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE;
+        if (boot_test_fault)
+        {
+            output_validation_fault_box_style.text.font = B6NEO_SMALL_FONT;
+            output_validation_fault_box_style.body.padding.right = output_validation_fault_box_style.body.padding.left;
+        }
         lv_mbox_set_style(dialog, LV_MBOX_STYLE_BG, &output_validation_fault_box_style);
+        lv_obj_set_width(dialog, boot_test_fault ? B6NEO_LCD_WIDTH_PIXELS - 4u : B6NEO_LCD_WIDTH_PIXELS);
         lv_mbox_set_text(dialog, get_charger_fault_message(fault));
-        lv_obj_set_width(dialog, 160);
         lv_obj_align(dialog, overlay, LV_ALIGN_CENTER, 0, 0);
         request_repeating_buzzer_alert();
 #if B6NEO_MEMORY_TRACE
@@ -5204,7 +5211,7 @@ void show_fatal_fault_dialog(charger_fault_code_t fault)
         {
             tag = "dialog/adc2-timeout";
         }
-        else if (fault == CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST)
+        else if (boot_test_fault)
         {
             tag = "dialog/boot-output-short-test";
         }
@@ -5864,6 +5871,10 @@ static const char* get_charger_fault_message(charger_fault_code_t fault)
     if (fault == CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST)
     {
         return UI_TEXT(boot_output_short_test_fault_message, language);
+    }
+    if (fault == CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE)
+    {
+        return UI_TEXT(boot_output_overvoltage_fault_message, language);
     }
     if (fault == CHARGER_FAULT_NO_AVAILABLE_POWER)
     {

@@ -1218,7 +1218,12 @@ const char* const dc_output_voltage_collapse_message[UI_LANGUAGE_COUNT] = {
 };
 
 const char* const boot_output_short_test_fault_message[UI_LANGUAGE_COUNT] = {
-    [UI_LANGUAGE_ENGLISH] = "Output short test failed.\nPower off and check output.",
+    [UI_LANGUAGE_ENGLISH] =
+        "Self-test detected short circuit hardware fault. Do not connect battery! Hardware inspection required.",
+};
+
+const char* const boot_output_overvoltage_fault_message[UI_LANGUAGE_COUNT] = {
+    [UI_LANGUAGE_ENGLISH] = "Self-test detected hardware fault. Do not connect battery! Hardware inspection required.",
 };
 
 const char* const upgrade_write_failed_message[UI_LANGUAGE_COUNT] = {
