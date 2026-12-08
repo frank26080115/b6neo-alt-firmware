@@ -1499,7 +1499,9 @@ bool startup_splash_is_active(void)
 
 static void show_startup_warning_if_enabled(void)
 {
-    if (startup_warning_active == 1 && input_transition_state <= INPUT_TRANSITION_MAIN_SUPPLY_PRESENT &&
+    run_boot_output_short_test();
+    if (charger_fatal_fault() == CHARGER_FAULT_NONE && startup_warning_active == 1 &&
+        input_transition_state <= INPUT_TRANSITION_MAIN_SUPPLY_PRESENT &&
         STOCK_SECONDARY_SETTINGS.fields.startup_warning_enabled == 1)
     {
         startup_warning_widget = build_startup_warning_overlay(main_charger_screen_root);
@@ -3704,9 +3706,9 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
             return;
         }
         lv_obj_del(startup_splash_widget);
-        startup_splash_widget    = NULL;
-        startup_panel_started_ms = now_ms;
+        startup_splash_widget = NULL;
         show_startup_warning_if_enabled();
+        startup_panel_started_ms = HAL_GetTick();
     }
     else
 #endif
@@ -5196,8 +5198,18 @@ void show_fatal_fault_dialog(charger_fault_code_t fault)
         lv_obj_set_width(dialog, 160);
         lv_obj_align(dialog, overlay, LV_ALIGN_CENTER, 0, 0);
         request_repeating_buzzer_alert();
-        usb_cli_report_memory(fault == CHARGER_FAULT_ADC2_TIMEOUT ? "dialog/adc2-timeout"
-                                                                  : "dialog/temperature-sensor-fault");
+#if B6NEO_MEMORY_TRACE
+        const char* tag = "dialog/temperature-sensor-fault";
+        if (fault == CHARGER_FAULT_ADC2_TIMEOUT)
+        {
+            tag = "dialog/adc2-timeout";
+        }
+        else if (fault == CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST)
+        {
+            tag = "dialog/boot-output-short-test";
+        }
+        usb_cli_report_memory(tag);
+#endif
     }
 }
 
@@ -5848,6 +5860,10 @@ static const char* get_charger_fault_message(charger_fault_code_t fault)
     if (fault == CHARGER_FAULT_TEMPERATURE_SENSOR)
     {
         return UI_TEXT(temperature_sensor_fault_message, ui_selected_language());
+    }
+    if (fault == CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST)
+    {
+        return UI_TEXT(boot_output_short_test_fault_message, language);
     }
     if (fault == CHARGER_FAULT_NO_AVAILABLE_POWER)
     {

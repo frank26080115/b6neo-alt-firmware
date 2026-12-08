@@ -1217,6 +1217,10 @@ const char* const dc_output_voltage_collapse_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_DOGLISH] = "Outpawt voltarf fell too low.",
 };
 
+const char* const boot_output_short_test_fault_message[UI_LANGUAGE_COUNT] = {
+    [UI_LANGUAGE_ENGLISH] = "Output short test failed.\nPower off and check output.",
+};
+
 const char* const upgrade_write_failed_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Upgrade write failed. Retry?",
     [UI_LANGUAGE_DOGLISH] = "Upbark failed. Retry?",
