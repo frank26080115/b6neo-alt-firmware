@@ -2,16 +2,17 @@ CROSS_COMPILE ?= arm-none-eabi-
 TOOLCHAIN ?= gcc
 PYTHON ?= python
 B6NEO_DEBUG ?= 0
+B6NEO_DEMO ?= 0
 B6NEO_SPLASH ?= 1
 B6NEO_GAME ?= 1
 
-ifeq ($(B6NEO_DEBUG),1)
-override ENABLE_SPLASH := 0
-override ENABLE_GAME := 0
-else
+# Debug builds previously forced these features off.
+# ifeq ($(B6NEO_DEBUG),1)
+# override ENABLE_SPLASH := 0
+# override ENABLE_GAME := 0
+# endif
 ENABLE_SPLASH := $(B6NEO_SPLASH)
 ENABLE_GAME := $(B6NEO_GAME)
-endif
 
 ifeq ($(TOOLCHAIN),keil)
 KEIL_DIR ?= C:/Keil_v5
@@ -31,10 +32,12 @@ else
 $(error Unsupported TOOLCHAIN '$(TOOLCHAIN)'. Use gcc or keil)
 endif
 
-ifeq ($(B6NEO_DEBUG),0)
+ifeq ($(B6NEO_DEMO),1)
+BUILD_DIR := $(BUILD_DIR)/demo
+endif
+
 ifneq ($(ENABLE_SPLASH)$(ENABLE_GAME),11)
 BUILD_DIR := $(BUILD_DIR)/splash-$(ENABLE_SPLASH)-game-$(ENABLE_GAME)
-endif
 endif
 
 TARGET := $(BUILD_DIR)/b6neo
@@ -69,7 +72,7 @@ ARCH_FLAGS := $(TARGET_FLAGS) -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DSTM32F103xE -DLV_CONF_INCLUDE_SIMPLE -Iinc -I$(LVGL_DIR) -I"$(CMSIS_CORE_INC)" -I"$(CMSIS_DEVICE_INC)" \
             -I$(HAL_DIR)/Inc -I$(USB_DEVICE_DIR)/Core/Inc -I$(USB_DEVICE_DIR)/Class/CDC/Inc -Ilibs/embedded_cli \
             -DB6NEO_MEMORY_TRACE=$(B6NEO_MEMORY_TRACE) -DB6NEO_DEBUG=$(B6NEO_DEBUG) \
-            -DB6NEO_SPLASH=$(ENABLE_SPLASH) -DB6NEO_GAME=$(ENABLE_GAME)
+            -DB6NEO_SPLASH=$(ENABLE_SPLASH) -DB6NEO_GAME=$(ENABLE_GAME) -DB6NEO_DEMO=$(B6NEO_DEMO)
 CFLAGS := -std=c11 -Os -g3 -Wall -Wextra -ffreestanding -ffunction-sections -fdata-sections
 ifeq ($(TOOLCHAIN),keil)
 LDFLAGS := --scatter="$(LINKER_SCRIPT)" --entry=Reset_Handler --keep="startup_stm32f103xe.o(.isr_vector)" --map --list="$(TARGET).map"

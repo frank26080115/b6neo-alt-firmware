@@ -40,6 +40,9 @@ static const char* const system_rows[] = {"dc-input-source",
                                           "battery-meter",
                                           "factory-settings",
                                           "system-info",
+#if B6NEO_DEMO
+                                          "demo",
+#endif
                                           "system-upgrade",
 #if B6NEO_ENABLE_REGULATORY
                                           "regulatory",

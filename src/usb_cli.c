@@ -31,6 +31,7 @@
 #include "middle/flash_nvm.h"
 #include "ui_debug.h"
 #endif
+#include "ui_demo.h"
 
 #if B6NEO_MEMORY_TRACE
 #include <stddef.h>
@@ -50,7 +51,7 @@ enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
     CLI_STORAGE_BYTES     = 736 + sizeof(CliCommandBinding) + CLI_UINT_SIZE +
-                            (B6NEO_DEBUG ? 6 * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
+                            (B6NEO_DEBUG ? (6 + 2 * B6NEO_DEMO) * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
     CLI_OUTPUT_BYTES      = 688,
 };
 
@@ -159,6 +160,10 @@ static void print_log_columns(EmbeddedCli* cli, char* args, void* context);
 static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context);
 static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* context);
 static void request_hardware_bleed_test(EmbeddedCli* cli, char* args, void* context);
+#if B6NEO_DEMO
+static void request_splash_preview(EmbeddedCli* cli, char* args, void* context);
+static void request_charge_demo(EmbeddedCli* cli, char* args, void* context);
+#endif
 static bool parse_hardware_test_number(const char* token, uint16_t* value);
 static bool service_pending_hardware_output_test(void);
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context);
@@ -202,6 +207,13 @@ void usb_cli_init(void)
          .help         = "Test cell 1-6 bleed pins (six 0/1 args), then seconds.",
          .tokenizeArgs = true,
          .binding      = request_hardware_bleed_test},
+#if B6NEO_DEMO
+        {.name         = "splash",
+         .help         = "Preview a splash: 1=ChargeBoy Color, 2=ChargeMon, 3=Pip-Boy; then seconds.",
+         .tokenizeArgs = true,
+         .binding      = request_splash_preview},
+        {.name = "charge_demo", .help = "Show the simulated 6S charging dashboard.", .binding = request_charge_demo},
+#endif
         {.name         = "ta_cells",
          .help         = "Set six cell ADC slots.",
          .tokenizeArgs = true,
@@ -514,6 +526,13 @@ static void stop_output(EmbeddedCli* cli, char* args, void* context)
         return;
     }
 #endif
+#if B6NEO_DEMO
+    if (stop_debug_charge_demo())
+    {
+        embeddedCliPrint(cli, "OK stopped");
+        return;
+    }
+#endif
     embeddedCliPrint(cli, stop_charging_from_console() ? "OK stopped" : "OK already idle");
 }
 
@@ -539,6 +558,14 @@ static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context
         embeddedCliPrint(cli, "ERR: Hardware test running; use stop to cancel");
         return;
     }
+#if B6NEO_DEMO
+    if (get_debug_charge_demo() != NULL &&
+        (binding->binding == request_hardware_output_test || binding->binding == request_hardware_bleed_test))
+    {
+        embeddedCliPrint(cli, "ERR: Use stop to exit the charge demo first");
+        return;
+    }
+#endif
     binding->binding(cli, args, binding->context);
 }
 
@@ -605,6 +632,40 @@ static void request_hardware_bleed_test(EmbeddedCli* cli, char* args, void* cont
     }
     embeddedCliPrint(cli, "Usage: hw_bleed_test <cell1> <cell2> <cell3> <cell4> <cell5> <cell6> <seconds>");
 }
+
+#if B6NEO_DEMO
+static void request_splash_preview(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+#if B6NEO_SPLASH
+    uint16_t image, seconds;
+    if (embeddedCliGetTokenCount(args) != 2 || !parse_hardware_test_number(embeddedCliGetToken(args, 1), &image) ||
+        image < 1 || image > 3 || !parse_hardware_test_number(embeddedCliGetToken(args, 2), &seconds) || seconds == 0)
+    {
+        embeddedCliPrint(cli, "Usage: splash <1|2|3> <seconds>");
+        return;
+    }
+    clear_queued_keypad_actions();
+    embeddedCliPrint(cli, show_debug_splash(image - 1u, seconds) ? "OK" : "ERR: Splash preview unavailable");
+#else
+    (void)args;
+    embeddedCliPrint(cli, "ERR: Splash images are disabled in this build");
+#endif
+}
+
+static void request_charge_demo(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "Usage: charge_demo");
+        return;
+    }
+    embeddedCliPrint(cli, start_debug_charge_demo() ? "OK: Charge demo active; use stop to exit"
+                                                  : "ERR: Charge demo requires idle hardware after startup and valid ADC calibration");
+}
+
+#endif
 
 static bool parse_hardware_test_number(const char* token, uint16_t* value)
 {

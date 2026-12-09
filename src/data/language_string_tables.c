@@ -854,6 +854,9 @@ const char* const system_setting_row_titles[SYSTEM_SETTING_ROW_COUNT][UI_LANGUAG
             "Сист.инфо",
             "Sniffstem Infurm.",
         },
+#if B6NEO_DEMO
+    [SYSTEM_SETTING_ROW_DEMO] = {"Demo", "Demo", "Demo", "Demo", "Demo", "Demo", "Demo"},
+#endif
     [SYSTEM_SETTING_ROW_SYSTEM_UPGRADE] =
         {
             "System Upgrade",

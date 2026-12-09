@@ -32,6 +32,16 @@ Build with `make B6NEO_DEBUG=1` to enable these commands. [Debug build options](
 | --- | --- |
 | `enable_sim_outputs` | Simulate actuator commands until reset. |
 | `freeze_flash` | Acknowledge valid flash writes without erasing or programming flash until reset. |
+| `splash <image> <seconds>` | Preview a bundled splash, then return to the previous screen. Use `1` for ChargeBoy Color, `2` for ChargeMon, or `3` for Pip-Boy. Requires `B6NEO_SPLASH=1`. |
+| `charge_demo` | Freeze the dashboard at a simulated 6S LiPo balance charge with yellow `P: 200.0W` and cell 2 highlighted. Use `stop` to restore the previous ADC overrides. Physical outputs stay in simulation mode until reset. |
+
+The `splash` and `charge_demo` USB commands also require `B6NEO_DEMO=1`.
+
+## On-device photo demos
+
+Build with `B6NEO_DEMO=1` and open **System Setting → Demo**, directly below **System Info**. The menu works from the charger buttons without a USB console. The three splash previews last 30 seconds or until Confirm. Confirm also exits the game and the static 6S charge preview. The menu omits the game or splash choices when those assets are disabled at build time.
+
+The on-device charge preview uses fixed display values while the charger stays idle. It leaves live ADC readings in place.
 | `sim_pd off\|none\|27\|65\|100` | Restore real PD polling or simulate no connection, 27 W, 65 W, or 100 W. |
 | `ta_cells <c1> <c2> <c3> <c4> <c5> <c6>` | Override the six cell ADC slots. |
 | `ta_io <input> <output> <current> <adc2>` | Override the input voltage, output voltage, output current, and fast output voltage ADC slots. |

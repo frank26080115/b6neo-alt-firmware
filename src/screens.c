@@ -2,6 +2,7 @@
  * interactions in ui_handle.c and display transfers in middle/lcd.c. Run LVGL updates from the UI service context. */
 
 #include "screens.h"
+#include "ui_demo.h"
 
 #if B6NEO_DEBUG
 #include "ui_debug.h"
@@ -497,6 +498,9 @@ static const char* const screen_tags[B6NEO_SCREEN_COUNT] = {
     [B6NEO_SCREEN_DC_POWER]            = "screen/dc-power",
     [B6NEO_SCREEN_SMOKE_STOPPER]       = "screen/smoke-stopper",
     [B6NEO_SCREEN_GAME]                = "screen/game",
+#if B6NEO_DEMO
+    [B6NEO_SCREEN_DEMO]                = "screen/demo",
+#endif
     [B6NEO_SCREEN_BATTERY_METER]       = "screen/battery-meter",
     [B6NEO_SCREEN_SYSTEM_UPGRADE]      = "screen/system-upgrade",
     [B6NEO_SCREEN_REGULATORY]          = "screen/regulatory",
@@ -687,6 +691,14 @@ static void                  refresh_cell_monitor_measurements_or_input_view(voi
 static charger_output_mode_t get_dashboard_output_direction(void);
 static void
 refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_current_ma, uint16_t display_voltage_mv);
+#if B6NEO_DEMO
+static void        refresh_debug_charge_dashboard(const ui_charge_demo_t* demo);
+#endif
+static void        show_dashboard_voltage_and_current(uint16_t current_ma, uint16_t voltage_mv);
+static void        render_dashboard_cell_voltages(const uint16_t* cell_mv,
+                                                  unsigned cell_count,
+                                                  unsigned measured_cells,
+                                                  uint8_t discharge_mask);
 static void        refresh_dashboard_cell_voltages(void);
 static void        refresh_dashboard_detail(uint32_t power_uw);
 static void        refresh_dc_power_dashboard(void);
@@ -903,6 +915,9 @@ static void register_application_screens(void)
     register_regulatory_screen(B6NEO_SCREEN_REGULATORY);
 #endif
     register_dc_input_source_screen(B6NEO_SCREEN_DC_INPUT_SOURCE);
+#if B6NEO_DEMO
+    register_screen_callbacks(B6NEO_SCREEN_DEMO, open_demo_menu, NULL, close_demo_menu, ignore_screen_event);
+#endif
 #if B6NEO_GAME
     register_screen_callbacks(B6NEO_SCREEN_GAME, game_open, game_update, game_close, ignore_screen_event);
 #endif
@@ -1158,19 +1173,19 @@ static void initialize_regulatory_screen(void)
     lv_obj_align(label, content_widget, LV_ALIGN_IN_LEFT_MID, 5, 0);
     content_widget = lv_label_create(panel, 0);
     lv_obj_set_style(content_widget, &regulatory_label_style);
-    lv_label_set_text_fmt(content_widget, "");
+    lv_label_set_text_fmt(content_widget, "î™¡");
     lv_obj_align(content_widget, panel, LV_ALIGN_IN_TOP_LEFT, 40, 10);
     label = lv_label_create(panel, 0);
     lv_obj_set_style(label, &regulatory_label_style);
-    lv_label_set_text_fmt(label, "");
+    lv_label_set_text_fmt(label, "î˜¶");
     lv_obj_align(label, panel, LV_ALIGN_IN_TOP_LEFT, 90, 10);
     regulatory_label = lv_label_create(panel, 0);
     lv_obj_set_style(regulatory_label, &regulatory_label_style);
-    lv_label_set_text_fmt(regulatory_label, "");
+    lv_label_set_text_fmt(regulatory_label, "î˜Ž");
     lv_obj_align(regulatory_label, content_widget, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 10);
     content_widget = lv_label_create(panel, 0);
     lv_obj_set_style(content_widget, &regulatory_label_style);
-    lv_label_set_text_fmt(content_widget, "");
+    lv_label_set_text_fmt(content_widget, "î˜Š");
     lv_obj_align(content_widget, label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 10);
     return;
 }
@@ -1777,7 +1792,7 @@ static void build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj
         lv_style_copy(&voltage_reference_styles[VOLTAGE_CALIBRATION_PACK_INDEX], reference_style);
         lv_obj_set_style(label, &voltage_reference_styles[VOLTAGE_CALIBRATION_PACK_INDEX]);
         lv_label_set_text_fmt(label,
-                              "Σ: %0.3fV",
+                              "Î£: %0.3fV",
                               voltage_calibration_editor.reference_mv[VOLTAGE_CALIBRATION_PACK_INDEX] / 1000.0f);
         lv_obj_align(label, panel, LV_ALIGN_CENTER, 0, -10);
     }
@@ -1792,7 +1807,7 @@ static void build_battery_meter_cell_readouts(lv_obj_t* label_template)
     build_cell_voltage_grid(panel, label_template, battery_meter_widgets.cell_labels);
     battery_meter_widgets.total_label = lv_label_create(panel, battery_meter_widgets.cell_labels[0]);
     double pack_volts                 = (double)(charger_runtime_state.displayed_pack_voltage_mv / 1000.0f);
-    lv_label_set_text_fmt(battery_meter_widgets.total_label, "Σ: %0.2fV", pack_volts);
+    lv_label_set_text_fmt(battery_meter_widgets.total_label, "Î£: %0.2fV", pack_volts);
     lv_obj_align(battery_meter_widgets.total_label, panel, LV_ALIGN_IN_BOTTOM_LEFT, 10, -5);
     battery_meter_widgets.test_status_label = lv_label_create(panel, battery_meter_widgets.cell_labels[0]);
 }
@@ -3056,7 +3071,7 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
             STOCK_PRIMARY_SETTINGS.fields.temperature_cutoff_c = 50;
         }
         lv_label_set_text_fmt(charge_setting_widgets.temperature_cutoff_label,
-                              "%d℃ ",
+                              "%dâ„ƒ ",
                               STOCK_PRIMARY_SETTINGS.fields.temperature_cutoff_c);
         lv_obj_align(charge_setting_widgets.temperature_cutoff_label,
                      charge_setting_rows[CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF],
@@ -3365,7 +3380,7 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
     /* A cutoff setting up to 100 represents a drop in mV. Larger settings are absolute. */
     if (cutoff_setting <= 100)
     {
-        lv_snprintf(cutoff_text, sizeof(cutoff_text), "-%dΔmV", cutoff_setting);
+        lv_snprintf(cutoff_text, sizeof(cutoff_text), "-%dÎ”mV", cutoff_setting);
     }
     else
     {
@@ -3920,6 +3935,14 @@ void update_stop_confirm_dialog(lv_obj_t* parent)
 /* 0x08020AA4 - Dispatch to the DC dashboard when DC Power is active or its layout is latched for the current screen. */
 void refresh_main_charger_readouts(void)
 {
+#if B6NEO_DEMO
+    const ui_charge_demo_t* demo = get_debug_charge_demo();
+    if (demo != NULL && !dashboard_dc_view_latched)
+    {
+        refresh_debug_charge_dashboard(demo);
+        return;
+    }
+#endif
     uint16_t display_current_ma = charger_runtime_state.displayed_output_current_ma;
     uint16_t display_voltage_mv;
 
@@ -3954,7 +3977,7 @@ static void update_cellmonitor_screen(lv_obj_t* panel, lv_obj_t* label_template)
     const battery_cell_readings_t* cells      = &charger_runtime_state.cells;
     double                         pack_volts = (double)(charger_runtime_state.displayed_pack_voltage_mv / 1000.0f);
     int                            spread_mv  = (int)cells->max_mv - cells->min_mv;
-    lv_label_set_text_fmt(cell_monitor_total_label, "Σ: %0.2fV  Δ:%dmV", pack_volts, spread_mv);
+    lv_label_set_text_fmt(cell_monitor_total_label, "Î£: %0.2fV  Î”:%dmV", pack_volts, spread_mv);
     lv_obj_align(cell_monitor_total_label, cell_monitor_cell_labels[2], LV_ALIGN_OUT_BOTTOM_LEFT, 0, 3);
 }
 
@@ -4066,16 +4089,7 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
     refresh_dashboard_battery_gauge(dashboard_charge_percent, charger_runtime_state.output_mode);
     if (charger_runtime_state.task_status < CHARGER_TASK_STATUS_COMPLETE)
     {
-        lv_label_set_text_fmt(dashboard.current_label, "%0.2f", display_current_ma / 1000.0f);
-        lv_label_set_text_fmt(dashboard.voltage_label, "%0.2f", display_voltage_mv / 1000.0f);
-        lv_obj_align(dashboard.current_label, dashboard.current_unit_label, LV_ALIGN_OUT_LEFT_BOTTOM, -2, 4);
-        lv_obj_align(dashboard.voltage_label, dashboard.voltage_unit_label, LV_ALIGN_OUT_LEFT_BOTTOM, -2, 4);
-        lv_obj_set_hidden(dashboard.current_label, 0);
-        lv_obj_set_hidden(dashboard.voltage_label, 0);
-        lv_obj_set_hidden(dashboard.current_unit_label, 0);
-        lv_obj_set_hidden(dashboard.voltage_unit_label, 0);
-        lv_obj_set_hidden(dashboard.status_label, 1);
-        lv_obj_set_hidden(rest_countdown_label, 1);
+        show_dashboard_voltage_and_current(display_current_ma, display_voltage_mv);
         const bool    nickel_chemistry = chemistry == BATTERY_CHEMISTRY_NIMH || chemistry == BATTERY_CHEMISTRY_NICD;
         const bool    has_rest_phase   = task_mode == NICKEL_TASK_REPEAK ||
                                          task_mode == NICKEL_TASK_CYCLE_CHARGE_THEN_DISCHARGE ||
@@ -4158,6 +4172,41 @@ refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_curr
     return;
 }
 
+static void show_dashboard_voltage_and_current(uint16_t current_ma, uint16_t voltage_mv)
+{
+    lv_label_set_text_fmt(dashboard.current_label, "%0.2f", current_ma / 1000.0f);
+    lv_label_set_text_fmt(dashboard.voltage_label, "%0.2f", voltage_mv / 1000.0f);
+    lv_obj_align(dashboard.current_label, dashboard.current_unit_label, LV_ALIGN_OUT_LEFT_BOTTOM, -2, 4);
+    lv_obj_align(dashboard.voltage_label, dashboard.voltage_unit_label, LV_ALIGN_OUT_LEFT_BOTTOM, -2, 4);
+    lv_obj_set_hidden(dashboard.current_label, false);
+    lv_obj_set_hidden(dashboard.voltage_label, false);
+    lv_obj_set_hidden(dashboard.current_unit_label, false);
+    lv_obj_set_hidden(dashboard.voltage_unit_label, false);
+    lv_obj_set_hidden(dashboard.status_label, true);
+    lv_obj_set_hidden(rest_countdown_label, true);
+}
+
+#if B6NEO_DEMO
+static void refresh_debug_charge_dashboard(const ui_charge_demo_t* demo)
+{
+    set_dashboard_battery_gauge_colors(LV_COLOR_WHITE);
+    /* Use the steady gauge bars while the photo preview is active. */
+    refresh_dashboard_battery_gauge(demo->charge_percent, CHARGER_OUTPUT_IDLE);
+    show_dashboard_voltage_and_current(demo->current_ma, demo->pack_mv);
+    render_dashboard_cell_voltages(demo->cell_mv, B6NEO_MAX_BALANCE_CELLS, B6NEO_MAX_BALANCE_CELLS, demo->bleed_mask);
+    lv_label_set_text_fmt(dashboard_title_label, "%s/%uS/%s", battery_type_names[BATTERY_CHEMISTRY_LIPO],
+                          (unsigned)B6NEO_MAX_BALANCE_CELLS,
+                          get_task_mode_label(ui_selected_language(), BATTERY_CHEMISTRY_LIPO, LITHIUM_TASK_BALANCE_CHARGE));
+    lv_label_set_text_fmt(dashboard.capacity_label, "%u mAh", (unsigned)demo->capacity_mah);
+    lv_label_set_text_fmt(dashboard.elapsed_or_cycle_label, "%02lu:%02lu:%02lu",
+                          (unsigned long)(demo->elapsed_s / 3600u), (unsigned long)(demo->elapsed_s % 3600u / 60u),
+                          (unsigned long)(demo->elapsed_s % 60u));
+    const unsigned tenths = ((uint32_t)demo->pack_mv * demo->current_ma + 50000u) / 100000u;
+    lv_obj_set_style(dashboard.detail_label, &dashboard_power_limited_detail_style);
+    lv_label_set_text_fmt(dashboard.detail_label, "P: %u.%uW", tenths / 10u, tenths % 10u);
+}
+#endif
+
 static void refresh_dashboard_cell_voltages(void)
 {
     const unsigned selected_cells = STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells;
@@ -4165,14 +4214,21 @@ static void refresh_dashboard_cell_voltages(void)
     const unsigned measured_cells =
         charger_runtime_state.balance_connected != 0 ? charger_runtime_state.detected_series_cells : 0;
     const uint8_t discharge_mask = get_recent_balance_discharge_mask(CELL_BLEED_HIGHLIGHT_HOLD_MS);
+    render_dashboard_cell_voltages(charger_runtime_state.cells.measured_mv, cell_count, measured_cells, discharge_mask);
+}
 
+static void render_dashboard_cell_voltages(const uint16_t* cell_mv,
+                                           unsigned cell_count,
+                                           unsigned measured_cells,
+                                           uint8_t discharge_mask)
+{
     char   text[B6NEO_MAX_BALANCE_CELLS * (sizeof("#FFFF00 65.535#\n") - 1) + sizeof("V")];
     size_t length = 0;
     for (unsigned cell = 0; cell < cell_count; ++cell)
     {
         if (cell < measured_cells)
         {
-            const unsigned millivolts = charger_runtime_state.cells.measured_mv[cell];
+            const unsigned millivolts = cell_mv[cell];
             const char*    format     = (discharge_mask & (1u << cell)) != 0 ? "#FFFF00 %u.%03u#\n" : "%u.%03u\n";
             length +=
                 (size_t)lv_snprintf(text + length, sizeof(text) - length, format, millivolts / 1000, millivolts % 1000);
@@ -4231,11 +4287,11 @@ static void refresh_dashboard_detail(uint32_t power_uw)
         const char*         unit = "C";
         if (lv_font_get_glyph_dsc(B6NEO_SMALL_FONT, &glyph, 0x00B0, 'C'))
         {
-            unit = "°C";
+            unit = "Â°C";
         }
         else if (lv_font_get_glyph_dsc(B6NEO_SMALL_FONT, &glyph, 0x2103, 0))
         {
-            unit = "℃";
+            unit = "â„ƒ";
         }
         tenths = charger_control_state.board_temperature_tenths_c;
         lv_label_set_text_fmt(dashboard.detail_label, "T: %u.%u%s", tenths / 10u, tenths % 10u, unit);
@@ -4464,14 +4520,14 @@ static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
         }
         else
         {
-            lv_label_set_text_fmt(cell_monitor_total_label, "Σ: %dmΩ", (int)runtime->pack_resistance_mohm);
+            lv_label_set_text_fmt(cell_monitor_total_label, "Î£: %dmÎ©", (int)runtime->pack_resistance_mohm);
         }
     }
     else if (cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY)
     {
         int    spread_mv  = (int)runtime->cells.max_mv - runtime->cells.min_mv;
         double pack_volts = (double)(displayed_pack_mv / 1000.0f);
-        lv_label_set_text_fmt(cell_monitor_total_label, "Σ: %0.2fV  Δ:%dmV", pack_volts, spread_mv);
+        lv_label_set_text_fmt(cell_monitor_total_label, "Î£: %0.2fV  Î”:%dmV", pack_volts, spread_mv);
     }
     else
     {
@@ -4496,7 +4552,7 @@ void refresh_voltage_calibration_reference_readouts(void)
     else if (charger_runtime_state.voltage_calibration_mode == VOLTAGE_CALIBRATION_PACK)
     {
         lv_label_set_text_fmt(voltage_reference_labels[VOLTAGE_CALIBRATION_PACK_INDEX],
-                              "Σ: %0.3fV",
+                              "Î£: %0.3fV",
                               voltage_calibration_editor.reference_mv[VOLTAGE_CALIBRATION_PACK_INDEX] / 1000.0f);
     }
 }
@@ -4523,7 +4579,7 @@ static void refresh_cell_monitor_measurements_or_input_view(void)
         lv_label_set_text(cell_monitor_header.title_label,
                           UI_TEXT_OPTION(cell_monitor_titles, language, cell_monitor_page));
         lv_label_set_text(cell_monitor_header.units_label,
-                          cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY ? "V" : "mΩ");
+                          cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY ? "V" : "mÎ©");
         lv_obj_align(cell_monitor_header.units_label, cell_monitor_header.panel, LV_ALIGN_IN_RIGHT_MID, -10, 0);
         lv_obj_set_hidden(cell_monitor_input_panel, true);
     }
@@ -4671,7 +4727,7 @@ static void refresh_battery_meter_screen(void)
 static void refresh_battery_meter_units(void)
 {
     lv_label_set_text(battery_meter_widgets.units_label,
-                      battery_meter_resistance_view == BATTERY_METER_VIEW_VOLTAGE ? "V" : "mΩ");
+                      battery_meter_resistance_view == BATTERY_METER_VIEW_VOLTAGE ? "V" : "mÎ©");
     lv_obj_align(battery_meter_widgets.units_label, battery_meter_widgets.header, LV_ALIGN_IN_RIGHT_MID, -10, 0);
 }
 
@@ -4996,7 +5052,7 @@ static void refresh_battery_meter_readouts(void)
     }
     if (battery_meter_resistance_view == BATTERY_METER_VIEW_RESISTANCE)
     {
-        lv_label_set_text_fmt(battery_meter_widgets.total_label, "Σ: %dmΩ", (int)runtime->pack_resistance_mohm);
+        lv_label_set_text_fmt(battery_meter_widgets.total_label, "Î£: %dmÎ©", (int)runtime->pack_resistance_mohm);
     }
     else
     {
@@ -5005,7 +5061,7 @@ static void refresh_battery_meter_readouts(void)
         {
             pack_mv = 0;
         }
-        lv_label_set_text_fmt(battery_meter_widgets.total_label, "Σ: %0.2fV", (double)(pack_mv / 1000.0f));
+        lv_label_set_text_fmt(battery_meter_widgets.total_label, "Î£: %0.2fV", (double)(pack_mv / 1000.0f));
     }
     uint8_t language = ui_selected_language();
     lv_label_set_text(battery_meter_widgets.test_status_label,

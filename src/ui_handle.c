@@ -1459,6 +1459,15 @@ void system_settings_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
             system_setting_widgets.last_opened_row = SYSTEM_SETTING_ROW_SYSTEM_INFO;
         }
     }
+#if B6NEO_DEMO
+    else if (system_setting_rows[SYSTEM_SETTING_ROW_DEMO] == event_target)
+    {
+        if (event == LV_EVENT_REFRESH && push_screen_and_request_transition(B6NEO_SCREEN_DEMO))
+        {
+            system_setting_widgets.last_opened_row = SYSTEM_SETTING_ROW_DEMO;
+        }
+    }
+#endif
     else if (system_setting_rows[SYSTEM_SETTING_ROW_SYSTEM_UPGRADE] == event_target)
     {
         if ((event == LV_EVENT_REFRESH) && (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE))

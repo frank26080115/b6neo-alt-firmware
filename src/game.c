@@ -216,7 +216,11 @@ void game_handle_key(b6neo_keypad_action_t action)
 {
     if (action == B6NEO_KEY_PC15_TAP || action == B6NEO_KEY_PC15_HOLD)
     {
+#if B6NEO_DEMO
+        pop_screen_and_request_transition();
+#else
         show_idle_charger_dashboard();
+#endif
         return;
     }
     if (game.board == NULL || game.lost || (action != B6NEO_KEY_PA10_TAP && action != B6NEO_KEY_PC14_TAP))

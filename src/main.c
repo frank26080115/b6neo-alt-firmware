@@ -20,6 +20,7 @@
 #include "stm32f1xx_hal.h"
 #include "b6neo_config.h"
 #include "ui_color.h"
+#include "ui_demo.h"
 #include "ui_handle.h"
 #include "usb_cli.h"
 #include "usb_pd.h"
@@ -117,6 +118,12 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     }
 #endif
     const b6neo_keypad_action_t action = poll_keypad_action_and_beep();
+#if B6NEO_DEMO
+    if (handle_demo_preview_key(action))
+    {
+        return false;
+    }
+#endif
 #if B6NEO_GAME
     if (game_check_entry_gesture(action, active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active()))
     {
@@ -174,6 +181,11 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     case B6NEO_SCREEN_DC_INPUT_SOURCE:
         handle_dc_input_source_menu_input();
         break;
+#if B6NEO_DEMO
+    case B6NEO_SCREEN_DEMO:
+        handle_demo_menu_key(action);
+        break;
+#endif
 #if B6NEO_GAME
     case B6NEO_SCREEN_GAME:
         game_handle_key(action);
