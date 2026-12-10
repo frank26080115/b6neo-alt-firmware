@@ -1,0 +1,15 @@
+{
+  "id": "charge_lead_acid_6s",
+  "description": "Normal Lead acid charge, 6S 1300 mAh at 500 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "lead_acid",
+    "series_cells": 6,
+    "capacity_mah": 1300,
+    "initial_soc": 0.65
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 2400
+  }
+}

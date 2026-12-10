@@ -1,0 +1,15 @@
+{
+  "id": "charge_life_4s",
+  "description": "Normal LiFe charge, 4S 850 mAh at 600 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "life",
+    "series_cells": 4,
+    "capacity_mah": 850,
+    "initial_soc": 0.65
+  },
+  "settings": {
+    "charge_current_ma": 600,
+    "condition": 3650
+  }
+}

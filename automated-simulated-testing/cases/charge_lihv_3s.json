@@ -1,0 +1,15 @@
+{
+  "id": "charge_lihv_3s",
+  "description": "Normal LiHV charge, 3S 650 mAh at 500 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "lihv",
+    "series_cells": 3,
+    "capacity_mah": 650,
+    "initial_soc": 0.65
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4350
+  }
+}

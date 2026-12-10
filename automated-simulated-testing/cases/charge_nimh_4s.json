@@ -1,0 +1,15 @@
+{
+  "id": "charge_nimh_4s",
+  "description": "Normal NiMH charge, 4S 600 mAh at 400 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "nimh",
+    "series_cells": 4,
+    "capacity_mah": 600,
+    "initial_soc": 0.35
+  },
+  "settings": {
+    "charge_current_ma": 400,
+    "condition": -5
+  }
+}

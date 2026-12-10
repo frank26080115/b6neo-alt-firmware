@@ -1,0 +1,15 @@
+{
+  "id": "charge_life_2s",
+  "description": "Normal LiFe charge, 2S 600 mAh at 400 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "life",
+    "series_cells": 2,
+    "capacity_mah": 600,
+    "initial_soc": 0.3
+  },
+  "settings": {
+    "charge_current_ma": 400,
+    "condition": 3650
+  }
+}

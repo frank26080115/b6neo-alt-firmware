@@ -1,0 +1,15 @@
+{
+  "id": "charge_nicd_6s",
+  "description": "Normal NiCd charge, 6S 800 mAh at 500 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "nicd",
+    "series_cells": 6,
+    "capacity_mah": 800,
+    "initial_soc": 0.6
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": -8
+  }
+}

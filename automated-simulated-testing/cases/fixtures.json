@@ -1,0 +1,9 @@
+{
+  "nominal_20v_idle": {
+    "input_adc": 2300,
+    "output_adc": 200,
+    "adc2": 200,
+    "thermistor_adc": 1800,
+    "pd": "65"
+  }
+}

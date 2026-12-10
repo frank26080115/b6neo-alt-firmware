@@ -1,0 +1,15 @@
+{
+  "id": "charge_li_ion_1s",
+  "description": "Normal Li-ion charge, 1S 800 mAh at 400 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "li_ion",
+    "series_cells": 1,
+    "capacity_mah": 800,
+    "initial_soc": 0.35
+  },
+  "settings": {
+    "charge_current_ma": 400,
+    "condition": 4100
+  }
+}

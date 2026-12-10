@@ -1,0 +1,15 @@
+{
+  "id": "charge_nimh_6s",
+  "description": "Normal NiMH charge, 6S 900 mAh at 500 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "nimh",
+    "series_cells": 6,
+    "capacity_mah": 900,
+    "initial_soc": 0.6
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": -5
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "charge_li_ion_2s",
+  "description": "Normal Li-ion charge, 2S 1200 mAh at 600 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "li_ion",
+    "series_cells": 2,
+    "capacity_mah": 1200,
+    "initial_soc": 0.65
+  },
+  "settings": {
+    "charge_current_ma": 600,
+    "condition": 4100
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "charge_lihv_1s",
+  "description": "Normal LiHV charge, 1S 350 mAh at 400 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "lihv",
+    "series_cells": 1,
+    "capacity_mah": 350,
+    "initial_soc": 0.35
+  },
+  "settings": {
+    "charge_current_ma": 400,
+    "condition": 4350
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": "adc2_watchdog",
+  "description": "Stale ADC2 conversion stops simulated output after a 5 ms freshness timeout.",
+  "kind": "adc_watchdog",
+  "fixture": "nominal_20v_idle",
+  "adc": 2,
+  "fault_code": 36,
+  "timeout_ms": 5,
+  "shutdown_ms": 1
+}

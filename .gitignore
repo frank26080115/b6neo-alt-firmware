@@ -62,3 +62,16 @@ libs/stm32-mw-usb-device-2.11.7/.github
 libs/stm32-mw-usb-device-2.11.7/_htmlresc
 libs/lvgl-6.1.2/.github
 /build/
+
+# Python bytecode, tool caches, and local virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+*.egg-info/

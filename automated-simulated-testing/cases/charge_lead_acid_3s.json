@@ -1,0 +1,15 @@
+{
+  "id": "charge_lead_acid_3s",
+  "description": "Normal Lead acid charge, 3S 1200 mAh at 400 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "lead_acid",
+    "series_cells": 3,
+    "capacity_mah": 1200,
+    "initial_soc": 0.35
+  },
+  "settings": {
+    "charge_current_ma": 400,
+    "condition": 2400
+  }
+}

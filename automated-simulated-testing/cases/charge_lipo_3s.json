@@ -1,0 +1,15 @@
+{
+  "id": "charge_lipo_3s",
+  "description": "Normal LiPo charge, 3S 850 mAh at 600 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 3,
+    "capacity_mah": 850,
+    "initial_soc": 0.65
+  },
+  "settings": {
+    "charge_current_ma": 600,
+    "condition": 4200
+  }
+}

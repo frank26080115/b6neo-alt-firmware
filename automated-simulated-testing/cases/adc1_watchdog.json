@@ -1,0 +1,10 @@
+{
+  "id": "adc1_watchdog",
+  "description": "Stale ADC1 scan stops simulated output after a 50 ms acquisition timeout.",
+  "kind": "adc_watchdog",
+  "fixture": "nominal_20v_idle",
+  "adc": 1,
+  "fault_code": 31,
+  "timeout_ms": 50,
+  "shutdown_ms": 1
+}

@@ -1,0 +1,15 @@
+{
+  "id": "charge_nicd_4s",
+  "description": "Normal NiCd charge, 4S 500 mAh at 400 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "nicd",
+    "series_cells": 4,
+    "capacity_mah": 500,
+    "initial_soc": 0.35
+  },
+  "settings": {
+    "charge_current_ma": 400,
+    "condition": -8
+  }
+}

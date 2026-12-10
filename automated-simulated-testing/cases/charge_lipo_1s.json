@@ -1,0 +1,15 @@
+{
+  "id": "charge_lipo_1s",
+  "description": "Normal LiPo charge, 1S 450 mAh at 400 mA.",
+  "kind": "normal_charge",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 1,
+    "capacity_mah": 450,
+    "initial_soc": 0.35
+  },
+  "settings": {
+    "charge_current_ma": 400,
+    "condition": 4200
+  }
+}
