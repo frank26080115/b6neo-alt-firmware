@@ -29,6 +29,7 @@
 #if B6NEO_DEBUG
 #include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
+#include "middle/pwm.h"
 #include "ui_debug.h"
 #endif
 #include "ui_demo.h"
@@ -100,6 +101,7 @@ static struct
     uint16_t                ccr1;
     uint16_t                ccr2;
     uint16_t                duration_ms;
+    uint16_t                arr;
     uint32_t                bleed_duration_s;
     uint8_t                 bleed_mask;
     output_enable_command_t enable_command;
@@ -200,7 +202,7 @@ void usb_cli_init(void)
         {.name = "log_columns", .help = "Print hardware CSV columns.", .binding = print_log_columns},
 #if B6NEO_DEBUG
         {.name         = "hw_out_test",
-         .help         = "Test CCR1 CCR2 on|off|freq duration_ms.",
+         .help         = "Test CCR1 CCR2 on|off|freq duration_ms [ARR].",
          .tokenizeArgs = true,
          .binding      = request_hardware_output_test},
         {.name         = "hw_bleed_test",
@@ -573,11 +575,19 @@ static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* con
 {
     (void)context;
     uint16_t ccr1, ccr2, duration_ms;
-    if (embeddedCliGetTokenCount(args) == 4 && parse_hardware_test_number(embeddedCliGetToken(args, 1), &ccr1) &&
+    uint16_t arr = 0;
+    const unsigned count = embeddedCliGetTokenCount(args);
+    if ((count == 4 || count == 5) && parse_hardware_test_number(embeddedCliGetToken(args, 1), &ccr1) &&
         parse_hardware_test_number(embeddedCliGetToken(args, 2), &ccr2) &&
         parse_hardware_test_number(embeddedCliGetToken(args, 4), &duration_ms) && duration_ms > 0 &&
-        duration_ms <= HARDWARE_OUTPUT_TEST_MAX_MS)
+        duration_ms <= HARDWARE_OUTPUT_TEST_MAX_MS &&
+        (count == 4 || parse_hardware_test_number(embeddedCliGetToken(args, 5), &arr)))
     {
+        if (arr != 0 && arr != OUTPUT_PWM_ARR_200_KHZ && arr != OUTPUT_PWM_ARR_50_KHZ && arr != OUTPUT_PWM_ARR_10_KHZ)
+        {
+            embeddedCliPrint(cli, "ERR: ARR must be 0, 359, 1439, or 7199");
+            return;
+        }
         const char*                   state   = embeddedCliGetToken(args, 3);
         const output_enable_command_t command = strcmp(state, "on") == 0     ? OUTPUT_ENABLE_ON
                                                 : strcmp(state, "off") == 0  ? OUTPUT_ENABLE_OFF
@@ -588,6 +598,7 @@ static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* con
             hardware_test_request.ccr1             = ccr1;
             hardware_test_request.ccr2             = ccr2;
             hardware_test_request.duration_ms      = duration_ms;
+            hardware_test_request.arr              = arr;
             hardware_test_request.enable_command   = command;
             hardware_test_request.bleed_duration_s = 0;
             hardware_test_request.pending          = true;
@@ -595,7 +606,7 @@ static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* con
             return;
         }
     }
-    embeddedCliPrint(cli, "Usage: hw_out_test <CCR1> <CCR2> <on|off|freq> <1-2000 ms>");
+    embeddedCliPrint(cli, "Usage: hw_out_test <CCR1> <CCR2> <on|off|freq> <1-2000 ms> [ARR]");
 }
 
 static void request_hardware_bleed_test(EmbeddedCli* cli, char* args, void* context)
@@ -661,8 +672,10 @@ static void request_charge_demo(EmbeddedCli* cli, char* args, void* context)
         embeddedCliPrint(cli, "Usage: charge_demo");
         return;
     }
-    embeddedCliPrint(cli, start_debug_charge_demo() ? "OK: Charge demo active; use stop to exit"
-                                                  : "ERR: Charge demo requires idle hardware after startup and valid ADC calibration");
+    embeddedCliPrint(cli,
+                     start_debug_charge_demo()
+                         ? "OK: Charge demo active; use stop to exit"
+                         : "ERR: Charge demo requires idle hardware after startup and valid ADC calibration");
 }
 
 #endif
@@ -700,7 +713,8 @@ static bool service_pending_hardware_output_test(void)
                    : start_hardware_output_test(hardware_test_request.ccr1,
                                                 hardware_test_request.ccr2,
                                                 hardware_test_request.enable_command,
-                                                hardware_test_request.duration_ms);
+                                                hardware_test_request.duration_ms,
+                                                hardware_test_request.arr);
     if (started)
     {
         usb_log_start_hardware_test(bleed_test ? USB_LOG_NORMAL : USB_LOG_HARDWARE);
