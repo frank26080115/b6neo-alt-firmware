@@ -47,13 +47,19 @@ void run_boot_output_short_test(void)
         boot_output_test_state = BOOT_OUTPUT_TEST_FAILED;
     }
     else if (!charger_fault_is_active() && charger_outputs_are_idle() &&
-             charger_input_state.input_voltage_mv >= BOOT_OUTPUT_TEST_INPUT_MIN_MV &&
-             charger_input_state.input_voltage_mv <= BOOT_OUTPUT_TEST_INPUT_MAX_MV &&
              calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN) <
                  BOOT_OUTPUT_TEST_START_BELOW_MV)
     {
         if (charger_boot_output_probe_allowed())
         {
+            if (charger_input_state.input_voltage_mv < BOOT_OUTPUT_TEST_INPUT_MIN_MV ||
+                charger_input_state.input_voltage_mv > BOOT_OUTPUT_TEST_INPUT_MAX_MV)
+            {
+                debug_capture_fault(CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST);
+                boot_output_test_state = BOOT_OUTPUT_TEST_FAILED;
+                __set_PRIMASK(interrupt_mask);
+                return;
+            }
             set_output_pwm_period_profile(OUTPUT_PWM_PROFILE_50_KHZ);
             write_output_pwm_compares(OUTPUT_PWM_BUCK, 0, 0);
             start_output_pwm_channels();
@@ -232,7 +238,8 @@ static void service_boot_output_leak_check(void)
 
     const float input_mv  = calibrated_adc_voltage_mv(ADC1_RESULT_INPUT_VOLTAGE, ADC_CAL_INPUT_VOLTAGE_GAIN);
     const float output_mv = calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN);
-    if (input_mv >= BOOT_OUTPUT_LEAK_MIN_INPUT_MV && output_mv >= input_mv - BOOT_OUTPUT_LEAK_BELOW_INPUT_MV &&
+    /* At low input voltage the comparison window can include zero. Require an energized output. */
+    if (output_mv >= BOOT_OUTPUT_TEST_START_BELOW_MV && output_mv >= input_mv - BOOT_OUTPUT_LEAK_BELOW_INPUT_MV &&
         output_mv <= input_mv + BOOT_OUTPUT_LEAK_ABOVE_INPUT_MV)
     {
         /* A connected pack could produce the same voltage. Keep the output isolated until a fresh boot. */

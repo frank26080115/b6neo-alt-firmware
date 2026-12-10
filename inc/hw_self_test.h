@@ -23,15 +23,14 @@
 #define BOOT_OUTPUT_TEST_HOLD_MS          300u
 
 /* The duty cap bounds the buck compare independently of the feedback target.
- * The input must remain within this inclusive range throughout the pulse. */
+ * Require enough input to regulate the pulse without using the normal input-present threshold. */
 #define BOOT_OUTPUT_TEST_DUTY_CAP_MV  BOOT_OUTPUT_TEST_OVERVOLTAGE_MV
-#define BOOT_OUTPUT_TEST_INPUT_MIN_MV B6NEO_INPUT_PRESENT_THRESHOLD_MV
+#define BOOT_OUTPUT_TEST_INPUT_MIN_MV BOOT_OUTPUT_TEST_DUTY_CAP_MV
 #define BOOT_OUTPUT_TEST_INPUT_MAX_MV B6NEO_DC_INPUT_MAXIMUM_MV
 
 /* With output off, fault if output falls inside this inclusive window around input.
  * The delay starts when the startup UI schedules the leak check. */
 #define BOOT_OUTPUT_LEAK_CHECK_DELAY_MS 500u
-#define BOOT_OUTPUT_LEAK_MIN_INPUT_MV   B6NEO_INPUT_PRESENT_THRESHOLD_MV
 #define BOOT_OUTPUT_LEAK_BELOW_INPUT_MV 2000u
 #define BOOT_OUTPUT_LEAK_ABOVE_INPUT_MV 500u
 

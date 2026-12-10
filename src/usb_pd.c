@@ -19,7 +19,9 @@ enum
     USB_PD_CONTROL_REGISTER       = 0x20,
     USB_PD_STATUS_READ_LENGTH     = USB_PD_CONTROL_REGISTER + 1,
     USB_PD_HAL_ADDRESS            = B6NEO_USB_PD_I2C_ADDRESS_7BIT << 1,
-    USB_PD_I2C_TIMEOUT_MS         = 1000,
+    /* At 100 kHz, the 33-byte register read takes about 3.24 ms on the wire.
+     * The HAL's interrupt-masked final-byte wait has a separate cycle counter. */
+    USB_PD_I2C_TIMEOUT_MS         = 5,
     USB_PD_POLL_INTERVAL_MS       = 300,
     USB_PD_STATUS_MAX_AGE_MS      = 750, /* Two 300 ms polls plus scheduling margin. */
     USB_PD_INPUT_STATUS_BIT       = 0x01,
