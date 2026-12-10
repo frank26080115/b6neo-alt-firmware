@@ -8,6 +8,7 @@
 #if B6NEO_DEBUG
 void enable_simulated_outputs(void);
 bool board_outputs_are_simulated(void);
+bool board_simulated_pwm_is_enabled(void);
 bool simulate_power_pwm_enable(bool enabled);
 
 void     board_write_output_pin(GPIO_TypeDef* port, uint16_t pins, GPIO_PinState state);

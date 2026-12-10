@@ -6,6 +6,7 @@
  */
 
 #include "misc_io.h"
+#include "debug_fault_log.h"
 #include "stm32f1xx_hal_gpio.h"
 #include "b6neo_hardware.h"
 
@@ -124,9 +125,18 @@ void set_charger_output_enable(output_enable_command_t command)
         {
             output_enable_frequency = command == OUTPUT_ENABLE_FREQUENCY;
         }
+#if B6NEO_DEBUG
+        const bool changed = enabled != board_output_pin_is_high(B6NEO_OUTPUT_ENABLE_PORT, B6NEO_OUTPUT_ENABLE_PIN);
+#endif
         board_write_output_pin(B6NEO_OUTPUT_ENABLE_PORT,
                                B6NEO_OUTPUT_ENABLE_PIN,
                                enabled ? B6NEO_OUTPUT_ENABLE_STATE : B6NEO_OUTPUT_DISABLE_STATE);
+#if B6NEO_DEBUG
+        if (changed)
+        {
+            debug_trace_event(DEBUG_TRACE_PB5, enabled);
+        }
+#endif
     }
     __set_PRIMASK(irq_mask);
 }

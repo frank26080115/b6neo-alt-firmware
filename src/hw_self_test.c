@@ -1,6 +1,7 @@
 /* Boot-only output pulse and input-to-output leakage checks. */
 
 #include "hw_self_test.h"
+#include "debug_fault_log.h"
 
 #include "calibration.h"
 #include "middle/adc.h"
@@ -29,6 +30,7 @@ static uint16_t                          boot_output_test_compare;
 static void finish_boot_output_short_test(boot_output_test_state_t result);
 static void service_boot_output_short_test(uint16_t adc2_count);
 static void service_boot_output_leak_check(void);
+static charger_fault_code_t boot_output_fault_for_state(boot_output_test_state_t state);
 
 void run_boot_output_short_test(void)
 {
@@ -41,6 +43,7 @@ void run_boot_output_short_test(void)
     __disable_irq();
     if (!adc_scan_is_ready())
     {
+        debug_capture_fault(CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST);
         boot_output_test_state = BOOT_OUTPUT_TEST_FAILED;
     }
     else if (!charger_fault_is_active() && charger_outputs_are_idle() &&
@@ -97,16 +100,20 @@ bool charger_startup_checks_allow_output(void)
 
 charger_fault_code_t boot_output_self_test_fault(void)
 {
-    if (boot_output_test_state == BOOT_OUTPUT_TEST_OVERVOLTAGE)
+    return boot_output_fault_for_state(boot_output_test_state);
+}
+
+static charger_fault_code_t boot_output_fault_for_state(boot_output_test_state_t state)
+{
+    if (state == BOOT_OUTPUT_TEST_OVERVOLTAGE)
     {
         return CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE;
     }
-    if (boot_output_test_state == BOOT_OUTPUT_NEAR_INPUT)
+    if (state == BOOT_OUTPUT_NEAR_INPUT)
     {
         return CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT;
     }
-    return boot_output_test_state == BOOT_OUTPUT_TEST_FAILED ? CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST
-                                                             : CHARGER_FAULT_NONE;
+    return state == BOOT_OUTPUT_TEST_FAILED ? CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST : CHARGER_FAULT_NONE;
 }
 
 bool service_boot_output_self_tests(uint16_t adc2_count)
@@ -178,6 +185,7 @@ static void finish_boot_output_short_test(boot_output_test_state_t result)
     __disable_irq();
     if (boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING)
     {
+        debug_capture_fault(boot_output_fault_for_state(result));
         disable_pb5_and_clear_output_pwm();
         if (result != BOOT_OUTPUT_TEST_DONE)
         {
@@ -228,6 +236,7 @@ static void service_boot_output_leak_check(void)
         output_mv <= input_mv + BOOT_OUTPUT_LEAK_ABOVE_INPUT_MV)
     {
         /* A connected pack could produce the same voltage. Keep the output isolated until a fresh boot. */
+        debug_capture_fault(CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT);
         boot_output_test_state = BOOT_OUTPUT_NEAR_INPUT;
         stop_output_pwm_channels();
     }

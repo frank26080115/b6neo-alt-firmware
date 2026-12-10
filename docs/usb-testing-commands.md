@@ -49,12 +49,26 @@ The on-device charge preview uses fixed display values while the charger stays i
 | `ta_io <input> <output> <current> <adc2>` | Override the input voltage, output voltage, output current, and fast output voltage ADC slots. |
 | `ta_others <aux> <thermistor> <polarity>` | Override the auxiliary analog, thermistor, and polarity sense slots. |
 | `ta_set <slot> <value>` | Override one ADC slot by raw index. |
+| `ta_stage` | Copy live overrides into a staging frame. Subsequent `ta_*` edits change the frame only. Requires simulated outputs. |
+| `ta_apply <delay_ms>` | Apply the staged frame together on a control tick, after 0–65535 ms. A trace reports its application time and frame ID. |
+| `sim_stall adc1\|adc2` | With simulated outputs enabled, stop ADC1 scan service or ADC2 conversion freshness updates. The normal watchdog detects the stall. Reboot to clear it. |
 | `see` | Print one `millis;screen;selected-item` record. |
 | `set_selected_value <value>` | Set and confirm the currently focused setting. |
 
 ADC overrides take signed decimal raw counts. A negative count restores the
 hardware reading for that slot. The charger still uses the input voltage ADC
 reading to check the supply when PD is simulated.
+
+Simulation trace lines use `#,millis,SIM_TRACE,event,value`. Event IDs are
+1 for ADC frame applied (frame number), 2 for ADC stall (ADC number), 3 for
+logical PB5 changed (0/1), 4 for simulated PWM enabled changed (0/1), and
+5 for the last fresh ADC sample before the stall (MCU tick).
+PB5 and PWM changes are traced for one second after a frame applies or a
+stall is armed. Events share the fault queue and preserve order within a tick.
+
+The offline boot test harness runs the actual self-test state machine with
+mocked hardware. On Windows with Clang and LLD installed, run
+`python automated-simulated-testing/boot_self_test_harness.py`.
 
 `enable_sim_outputs` parks the physical power stage, input-path control,
 cell discharge, fan, and buzzer immediately. USB CDC, the backlight, and the

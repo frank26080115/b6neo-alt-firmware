@@ -3,6 +3,7 @@
  * charge management and review behavior when the source disconnects or renegotiates. */
 
 #include "usb_pd.h"
+#include "debug_fault_log.h"
 
 #include <stddef.h>
 
@@ -369,18 +370,18 @@ void refresh_input_source_and_voltage_status(volatile charger_input_status_t* in
                 dc_input_out_of_range_count = DC_INPUT_OUT_OF_RANGE_RELOAD;
                 if (input->input_voltage_mv > B6NEO_DC_INPUT_MAXIMUM_MV)
                 {
-                    input->fault_code = CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE;
+                    set_charger_fault(&input->fault_code, CHARGER_FAULT_MAXIMUM_INPUT_VOLTAGE);
                 }
                 else if (input->input_voltage_mv < settings->fields.input_cutoff_mv)
                 {
-                    input->fault_code = CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE;
+                    set_charger_fault(&input->fault_code, CHARGER_FAULT_MINIMUM_INPUT_VOLTAGE);
                 }
                 /* Keep the separate active-task check and its unsigned margin. */
                 else if (input->input_voltage_mv <
                              settings->fields.input_cutoff_mv - (uint32_t)DC_INPUT_LOW_MARGIN_MV &&
                          STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE)
                 {
-                    input->fault_code = CHARGER_FAULT_DC_INPUT_TOO_LOW;
+                    set_charger_fault(&input->fault_code, CHARGER_FAULT_DC_INPUT_TOO_LOW);
                 }
             }
         }

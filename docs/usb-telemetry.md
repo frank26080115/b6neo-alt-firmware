@@ -5,6 +5,23 @@ CSV rows. A line starting with `#,` can be excluded
 from measurement data. For I²C errors, the last field is the decimal HAL error
 bitmask, and the detail names the failed read or write.
 
+In debug builds, charger faults emit a snapshot independently of the selected
+log mode. The MCU timestamps and queues the snapshot at fault detection; USB
+sends it between complete lines. ADC1 fields are counts multiplied by 16,
+ADC2 is a raw count, and the calibrated current is the last published reading.
+For a fast current trip, use the ADC1 current field to inspect the sampled input.
+
+```text
+#,millis,FAULT,code,input_mv,output_mv,measured_ma,target_ma,output_mode,task_phase,balance_mask,ccr1,ccr2,arr,flags,ccer,adc1_input_x16,adc1_output_x16,adc1_current_x16,adc1_thermistor_x16,adc2_raw,cell1_mv,cell2_mv,cell3_mv,cell4_mv,cell5_mv,cell6_mv
+```
+
+The flags are additive: 1 for output simulation, 2 for logical PB5 high,
+4 for physical PB5 high, 8 for simulated PWM enabled, 16 for physical TIM1 MOE,
+and 32 for physical TIM1 CEN. `ccer` is the physical TIM1 register in decimal.
+A full queue preserves the earliest snapshots and later emits
+`#,millis,FAULT_DROPPED,count`. The Python USB logger displays these diagnostic
+lines on stderr while keeping the saved CSV limited to telemetry rows.
+
 | Command | Result |
 | --- | --- |
 | `log_start` | Send the status header and log status every 500 ms. |

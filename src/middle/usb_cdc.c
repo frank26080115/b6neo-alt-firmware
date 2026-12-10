@@ -106,6 +106,12 @@ bool usb_cdc_init(void)
     return false;
 }
 
+void usb_cdc_disconnect_for_reset(void)
+{
+    (void)USBD_Stop(&usb_device);
+    HAL_Delay(USB_DISCONNECT_INTERVAL_MS);
+}
+
 size_t usb_cdc_write(const void* data, size_t length)
 {
     size_t   accepted  = 0U;

@@ -1,6 +1,7 @@
 /* Foreground command console over the nonblocking USB CDC stream. */
 
 #include "usb_cli.h"
+#include "debug_fault_log.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -12,6 +13,7 @@
 #include "calibration.h"
 #include "charge_mgnt.h"
 #include "chip_info.h"
+#include "init.h"
 #include "middle/adc.h"
 #include "middle/lcd.h"
 #include "middle/pwm.h"
@@ -53,7 +55,7 @@ enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
     CLI_STORAGE_BYTES     = 736 + 2 * sizeof(CliCommandBinding) + CLI_UINT_SIZE +
-                            (B6NEO_DEBUG ? (6 + 2 * B6NEO_DEMO) * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
+                            (B6NEO_DEBUG ? (9 + 2 * B6NEO_DEMO) * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
     CLI_OUTPUT_BYTES      = 688,
 };
 
@@ -70,6 +72,8 @@ typedef enum
 } nvm_dump_stage_t;
 
 #if B6NEO_DEBUG
+enum { ADC_TEST_STAGE, ADC_TEST_APPLY, ADC_TEST_STALL };
+
 typedef struct
 {
     unsigned count;
@@ -170,6 +174,7 @@ static void request_charge_demo(EmbeddedCli* cli, char* args, void* context);
 #endif
 static bool parse_hardware_test_number(const char* token, uint16_t* value);
 static bool service_pending_hardware_output_test(void);
+static void control_adc_test(EmbeddedCli* cli, char* args, void* context);
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context);
 static void set_adc_slot(EmbeddedCli* cli, char* args, void* context);
 static bool parse_adc_args(const char* args, int16_t* values, unsigned count);
@@ -234,6 +239,11 @@ void usb_cli_init(void)
          .tokenizeArgs = true,
          .context      = (void*)&adc_others,
          .binding      = set_adc_group},
+        {.name = "ta_stage", .help = "Stage ADC overrides.", .tokenizeArgs = true, .binding = control_adc_test},
+        {.name = "ta_apply", .help = "Apply staged ADC values after delay_ms.", .tokenizeArgs = true,
+         .binding = control_adc_test, .context = (void*)ADC_TEST_APPLY},
+        {.name = "sim_stall", .help = "Stall adc1 or adc2 until reboot.", .tokenizeArgs = true,
+         .binding = control_adc_test, .context = (void*)ADC_TEST_STALL},
         {.name = "ta_set", .help = "Set one ADC slot by index.", .tokenizeArgs = true, .binding = set_adc_slot},
         {.name         = "sim_pd",
          .help         = "Simulate USB PD: off, none, 27, 65, 100.",
@@ -349,6 +359,14 @@ void usb_cli_service(void)
     }
     output_sent   = 0;
     output_length = 0;
+
+#if B6NEO_DEBUG
+    output_length = debug_read_fault_line(output, sizeof(output));
+    if (output_length != 0)
+    {
+        return;
+    }
+#endif
 
     if (nvm_dump.stage != NVM_DUMP_IDLE)
     {
@@ -550,10 +568,14 @@ static void reboot_device(EmbeddedCli* cli, char* args, void* context)
         return;
     }
 
-    /* Keep output-control interrupts from re-enabling anything before reset. */
+    /* Keep charger services inactive while SysTick times the USB disconnect. */
     __disable_irq();
+    board_application_ready = 0U;
     stop_charger_output_and_clear_mode();
     stop_output_pwm_channels();
+    __enable_irq();
+    usb_cdc_disconnect_for_reset();
+    __disable_irq();
     NVIC_SystemReset();
 }
 
@@ -573,8 +595,10 @@ static void request_debug_draw(EmbeddedCli* cli, char* args, void* context)
 static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context)
 {
     const CliCommandBinding* binding = context;
+    const bool simulated_stall = binding->binding == control_adc_test &&
+                                 (uintptr_t)binding->context == ADC_TEST_STALL && board_outputs_are_simulated();
     if ((hardware_output_test_is_active() || hardware_bleed_test_is_active() || hardware_test_request.pending) &&
-        binding->binding != stop_output && binding->binding != reboot_device)
+        binding->binding != stop_output && binding->binding != reboot_device && !simulated_stall)
     {
         embeddedCliPrint(cli, "ERR: Hardware test running; use stop to cancel");
         return;
@@ -747,6 +771,32 @@ static bool service_pending_hardware_output_test(void)
     return true;
 }
 
+static void control_adc_test(EmbeddedCli* cli, char* args, void* context)
+{
+    const unsigned count = embeddedCliGetTokenCount(args);
+    const char* arg = count == 1 ? embeddedCliGetToken(args, 1) : "";
+    bool ok = false;
+    switch ((uintptr_t)context)
+    {
+    case ADC_TEST_STAGE:
+        ok = count == 0 && debug_adc_stage();
+        break;
+    case ADC_TEST_APPLY:
+    {
+        uint16_t delay;
+        ok = count == 1 && parse_hardware_test_number(arg, &delay) && debug_adc_apply(delay);
+        break;
+    }
+    case ADC_TEST_STALL:
+        if (strcmp(arg, "adc1") == 0 || strcmp(arg, "adc2") == 0)
+        {
+            ok = debug_adc_stall((unsigned)(arg[3] - '0'));
+        }
+        break;
+    }
+    embeddedCliPrint(cli, ok ? "OK" : "ERR: Invalid ADC test request or simulation state");
+}
+
 static void set_adc_group(EmbeddedCli* cli, char* args, void* context)
 {
     const adc_cli_group_t* const group = context;
@@ -764,7 +814,12 @@ static void set_adc_group(EmbeddedCli* cli, char* args, void* context)
     __disable_irq();
     for (unsigned arg = 0; arg < group->count; ++arg)
     {
-        adc_simulated_readings[group->slots[arg]] = values[arg];
+        if (!debug_adc_set(group->slots[arg], values[arg]))
+        {
+            __set_PRIMASK(irq_mask);
+            embeddedCliPrint(cli, "ERR: ADC frame pending");
+            return;
+        }
     }
     __set_PRIMASK(irq_mask);
     embeddedCliPrint(cli, "OK");
@@ -785,8 +840,7 @@ static void set_adc_slot(EmbeddedCli* cli, char* args, void* context)
         return;
     }
 
-    adc_simulated_readings[values[0]] = values[1];
-    embeddedCliPrint(cli, "OK");
+    embeddedCliPrint(cli, debug_adc_set((unsigned)values[0], values[1]) ? "OK" : "ERR: ADC frame pending");
 }
 
 static void set_usb_pd_simulation(EmbeddedCli* cli, char* args, void* context)

@@ -28,11 +28,9 @@ def main():
         return 1
 
     try:
-        port = args.port or detect_port(list_ports.comports())
-        if port.isdecimal():
-            port = f"COM{int(port)}"
         output = args.output or Path(f"{datetime.now():%Y-%m-%d_%H-%M-%S-%f}.csv")
-        with serial.Serial(port, baudrate=115200, timeout=0.2, write_timeout=1) as console:
+        with open_serial_with_retry(serial, list_ports.comports, args.port, read_timeout=0.2) as console:
+            port = console.port
             with output.open("x", encoding="utf-8", newline="\n", buffering=1) as csv_file:
                 print(f"Logging {args.mode} from {port} to {output}. Press Ctrl+C to stop.", file=sys.stderr)
                 try:
@@ -58,6 +56,28 @@ def detect_port(ports):
     raise ValueError(f"Multiple matching ports ({', '.join(matches)}). Choose one with --port.")
 
 
+def open_serial_with_retry(serial, ports, port, *, read_timeout):
+    if port and port.isdecimal():
+        port = f"COM{int(port)}"
+    deadline = time.monotonic() + 5
+    last_error = None
+    while time.monotonic() < deadline:
+        candidate = port
+        if candidate is None:
+            matches = [p for p in ports() if (p.vid, p.pid) == USB_ID]
+            if matches:
+                candidate = detect_port(matches)
+        if candidate is not None:
+            try:
+                return serial.Serial(candidate, baudrate=115200, timeout=read_timeout, write_timeout=1)
+            except OSError as error:
+                last_error = error
+        time.sleep(0.25)
+    if last_error is not None:
+        raise OSError(f"USB serial port did not become available: {last_error}") from last_error
+    detect_port([])
+
+
 def record_log(console, csv_file, mode):
     pending = b""
     column_count = 0
@@ -68,6 +88,9 @@ def record_log(console, csv_file, mode):
         for raw_line in lines:
             line = raw_line.decode("ascii", errors="replace").strip()
             fields = line.split(",")
+            if len(fields) >= 3 and fields[0] == "#" and fields[2] in ("FAULT", "FAULT_DROPPED", "SIM_TRACE"):
+                print(line, file=sys.stderr, flush=True)
+                continue
             if column_count == 0:
                 hardware_header = "buck_ccr_arr" in fields and "boost_ccr_arr" in fields
                 if fields[:2] != ["log_type", "millis"] or hardware_header != (mode == "H"):

@@ -55,6 +55,11 @@ enum
 
 /* ADC1 slots followed by ADC2. Overrides are raw counts. Any negative value uses hardware. */
 extern volatile int16_t adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
+bool debug_adc_stage(void);
+bool debug_adc_apply(uint16_t delay_ms);
+bool debug_adc_set(unsigned slot, int16_t value);
+void debug_adc_tick(void);
+bool debug_adc_stall(unsigned adc);
 #endif
 
 extern ADC_HandleTypeDef   scan_adc;

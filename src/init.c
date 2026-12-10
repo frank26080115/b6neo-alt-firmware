@@ -122,7 +122,8 @@ void board_init_gpio(void)
                       lcd_control_and_balance_pins | B6NEO_INPUT_PATH_CONTROL_PIN,
                       GPIO_PIN_RESET);
     set_charger_output_enable(OUTPUT_ENABLE_OFF);
-    HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_MCU);
+    /* Keep the MCU off the USB bus until the CDC stack is ready to enumerate. */
+    HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_DISCONNECT);
     HAL_GPIO_WritePin(B6NEO_LCD_WRITE_STROBE_PORT, B6NEO_LCD_WRITE_STROBE_PIN, GPIO_PIN_RESET);
 
     pins.Pin = lcd_data_and_balance_pins;

@@ -2,6 +2,7 @@
  * interactions in ui_handle.c and display transfers in middle/lcd.c. Run LVGL updates from the UI service context. */
 
 #include "screens.h"
+#include "debug_fault_log.h"
 #include "ui_demo.h"
 
 #if B6NEO_DEBUG
@@ -1626,6 +1627,14 @@ static void build_main_battery_icon(lv_obj_t* parent, lv_color_t background_colo
 lv_obj_t* build_output_validation_fault_dialog(lv_obj_t* parent, charger_fault_code_t fault_code)
 
 {
+#if B6NEO_DEBUG
+    /* Some rejected requests report only through this dialog. Skip faults already captured at their source. */
+    if (fault_code != charger_input_state.fault_code && fault_code != charger_control_state.fault_code &&
+        fault_code != charger_fatal_fault())
+    {
+        debug_capture_fault(fault_code);
+    }
+#endif
     lv_obj_t* message_box;
     init_fault_dialog_style(&output_validation_fault_box_style);
     message_box = lv_mbox_create(parent, NULL);

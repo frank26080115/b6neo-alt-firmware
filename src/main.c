@@ -2,6 +2,7 @@
  * services. */
 
 #include "main.h"
+#include "debug_fault_log.h"
 
 #include "b6neo_globals.h"
 #include "b6neo_hardware.h"
@@ -277,7 +278,7 @@ void service_active_task_one_second_checks(void)
                 else if (drift_mv >= -4000 && drift_mv <= 4000)
                 {
                     stop_charger_output_and_clear_mode();
-                    charger_input_state.fault_code = CHARGER_FAULT_INPUT_VOLTAGE_DRIFT;
+                    set_charger_fault(&charger_input_state.fault_code, CHARGER_FAULT_INPUT_VOLTAGE_DRIFT);
                 }
                 input_drift_second_count = 0;
             }

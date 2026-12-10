@@ -3,6 +3,9 @@
  * units and charger policy in their application modules. */
 
 #include "middle/adc.h"
+#include "debug_fault_log.h"
+#include "charge_mgnt.h"
+#include "middle/board_outputs.h"
 
 #include <stdbool.h>
 
@@ -59,6 +62,87 @@ static volatile uint32_t adc1_startup_seed;
 #if B6NEO_DEBUG
 /* The ta_* bench commands intentionally feed simulated counts into live feedback and protection, including ADC2. */
 volatile int16_t adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
+static int16_t staged_readings[ADC_SIMULATED_RESULT_COUNT];
+static volatile bool staging, apply_pending;
+static uint32_t apply_started_ms, frame_id;
+static uint16_t apply_delay_ms;
+static volatile unsigned stalled_adc;
+
+bool debug_adc_stage(void)
+{
+    if (!board_outputs_are_simulated() || apply_pending)
+    {
+        return false;
+    }
+    for (unsigned slot = 0; slot < ADC_SIMULATED_RESULT_COUNT; ++slot)
+    {
+        staged_readings[slot] = adc_simulated_readings[slot];
+    }
+    staging = true;
+    return true;
+}
+
+bool debug_adc_apply(uint16_t delay_ms)
+{
+    if (!staging || apply_pending)
+    {
+        return false;
+    }
+    apply_started_ms = HAL_GetTick();
+    apply_delay_ms = delay_ms;
+    apply_pending = true;
+    return true;
+}
+
+bool debug_adc_set(unsigned slot, int16_t value)
+{
+    if (apply_pending)
+    {
+        return false;
+    }
+    if (staging)
+    {
+        staged_readings[slot] = value;
+    }
+    else
+    {
+        adc_simulated_readings[slot] = value;
+    }
+    return true;
+}
+
+void debug_adc_tick(void)
+{
+    if (apply_pending && HAL_GetTick() - apply_started_ms >= apply_delay_ms)
+    {
+        const uint32_t mask = __get_PRIMASK();
+        __disable_irq();
+        for (unsigned slot = 0; slot < ADC_SIMULATED_RESULT_COUNT; ++slot)
+        {
+            adc_simulated_readings[slot] = staged_readings[slot];
+        }
+        staging = false;
+        apply_pending = false;
+        debug_trace_event(DEBUG_TRACE_ADC_APPLIED, ++frame_id);
+        __set_PRIMASK(mask);
+    }
+}
+
+bool debug_adc_stall(unsigned adc)
+{
+    if (!board_outputs_are_simulated() || stalled_adc != 0 || (adc != 1 && adc != 2))
+    {
+        return false;
+    }
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    stalled_adc = adc;
+    debug_trace_event(DEBUG_TRACE_ADC_STALL, adc);
+    debug_trace_event(DEBUG_TRACE_ADC_LAST_FRESH_MS,
+                      adc == 1 ? adc1_last_full_scan_tick_ms : adc2_last_conversion_tick_ms);
+    __set_PRIMASK(irq_mask);
+    return true;
+}
 #endif
 
 /* Stock schedule at 0x0804065C. Consecutive entries for cells 4–6 repeat the same mux and ADC selection, and output
@@ -140,7 +224,11 @@ void DMA1_Channel1_IRQHandler(void)
 
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* adc)
 {
-    if (adc == &scan_adc && !adc_fault_latched)
+    if (adc == &scan_adc && !adc_fault_latched
+#if B6NEO_DEBUG
+        && stalled_adc != 1
+#endif
+    )
     {
         const uint8_t  channel                                   = adc1_scan_progress.adc_channel;
         const uint16_t raw_sample                                = adc1_dma_samples[ADC1_DMA_WARMUP_SAMPLES];
@@ -248,7 +336,11 @@ uint16_t adc1_get_scan_raw_count(unsigned entry_index)
 
 uint16_t adc2_get_output_voltage_raw_count(void)
 {
-    if (__HAL_ADC_GET_FLAG(&fast_output_voltage_adc, ADC_FLAG_EOC))
+    if (__HAL_ADC_GET_FLAG(&fast_output_voltage_adc, ADC_FLAG_EOC)
+#if B6NEO_DEBUG
+        && stalled_adc != 2
+#endif
+    )
     {
         /* Reading ADC_DR clears EOC. A separate clear could discard the next conversion. */
         adc2_last_output_voltage_raw_count = (uint16_t)HAL_ADC_GetValue(&fast_output_voltage_adc);
@@ -367,6 +459,12 @@ static uint16_t average_middle_half_adc_samples(uint16_t* samples, uint8_t sampl
 
 static void latch_adc_acquisition_fault(void)
 {
+#if B6NEO_DEBUG
+    if (!adc_fault_latched)
+    {
+        debug_capture_fault(adc2_timeout_latched ? CHARGER_FAULT_ADC2_TIMEOUT : CHARGER_FAULT_ADC_ACQUISITION);
+    }
+#endif
     adc_fault_latched = true;
     disable_pb5_and_clear_output_pwm();
     stop_output_pwm_channels();

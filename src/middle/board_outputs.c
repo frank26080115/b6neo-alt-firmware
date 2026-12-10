@@ -1,4 +1,5 @@
 #include "middle/board_outputs.h"
+#include "debug_fault_log.h"
 
 #if B6NEO_DEBUG
 #include "b6neo_hardware.h"
@@ -79,11 +80,20 @@ bool board_outputs_are_simulated(void)
     return simulation_enabled;
 }
 
+bool board_simulated_pwm_is_enabled(void)
+{
+    return simulation_enabled && power_pwm.enabled;
+}
+
 bool simulate_power_pwm_enable(bool enabled)
 {
     if (simulation_enabled)
     {
-        power_pwm.enabled = enabled;
+        if (power_pwm.enabled != enabled)
+        {
+            power_pwm.enabled = enabled;
+            debug_trace_event(DEBUG_TRACE_PWM, enabled);
+        }
         return true;
     }
     return false;

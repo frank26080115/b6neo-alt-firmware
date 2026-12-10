@@ -5,6 +5,7 @@
  * measurements, and faults for display and diagnostics. */
 
 #include "charge_mgnt.h"
+#include "debug_fault_log.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -504,6 +505,7 @@ void service_charger_systick(void)
     unsigned overvoltage_limit_mv;
 
 #if B6NEO_DEBUG
+    debug_adc_tick();
     service_hardware_output_test_deadline();
     service_hardware_bleed_test();
 #endif
@@ -519,6 +521,7 @@ void service_charger_systick(void)
     {
         const uint32_t interrupt_mask = __get_PRIMASK();
         __disable_irq();
+        debug_capture_fault(CHARGER_FAULT_TEMPERATURE_SENSOR);
         temperature_sensor_fault_latched = true;
         stop_charger_output_and_clear_mode();
         stop_output_pwm_channels();
@@ -577,7 +580,7 @@ void service_charger_systick(void)
             __disable_irq();
             if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE && !charger_fault_is_active())
             {
-                charger_control_state.fault_code = source_fault;
+                set_charger_fault(&charger_control_state.fault_code, source_fault);
             }
             __set_PRIMASK(interrupt_mask);
         }
@@ -617,8 +620,9 @@ void service_charger_systick(void)
         {
             return;
         }
+        debug_capture_fault(CHARGER_FAULT_OUTPUT_OVERLOAD);
         stop_charger_output_and_clear_mode();
-        charger_control_state.fault_code              = CHARGER_FAULT_OUTPUT_OVERLOAD;
+        charger_control_state.fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
         fast_output_voltage_guard.overvoltage_samples = 0;
         if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE)
         {
@@ -729,9 +733,11 @@ void service_lithium_holding_voltage(uint8_t* holding_substate)
         if (previous_sample_count >= 200)
         {
             holding_voltage_control.balance_mismatch_count = 0;
+            debug_capture_fault(CHARGER_FAULT_BALANCE_CONNECTION);
             disable_pb5_and_clear_output_pwm();
             runtime->task_state              = BATTERY_TASK_PHASE_STOPPED;
             charger_control_state.fault_code = CHARGER_FAULT_BALANCE_CONNECTION;
+
         }
     }
     if (*holding_substate == 0)
@@ -1169,7 +1175,7 @@ static void update_power_and_protection_state(void)
         !is_smoke_stopper_mode() && !charger_fault_is_active())
     {
         /* Stop the old session even if DC is now available. A new session uses the new source's limits. */
-        charger_control_state.fault_code = CHARGER_FAULT_NO_AVAILABLE_POWER;
+        set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_NO_AVAILABLE_POWER);
         stop_charger_output_and_clear_mode();
     }
     check_session_capacity_and_time_limits(input, settings, runtime);
@@ -1271,7 +1277,7 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
 
     if (!adc_scan_is_ready())
     {
-        *fault_code = CHARGER_FAULT_ADC_ACQUISITION;
+        set_charger_fault(fault_code, CHARGER_FAULT_ADC_ACQUISITION);
         request_repeating_buzzer_alert();
         return false;
     }
@@ -1309,7 +1315,7 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
     /* The stock start path caps repeated checks before it enables the task. */
     for (uint8_t checks_left = 101; *fault_code == CHARGER_FAULT_NONE && checks_left != 0; --checks_left)
     {
-        *fault_code = (uint8_t)check_battery_task_faults(runtime, settings, true);
+        set_charger_fault(fault_code, (uint8_t)check_battery_task_faults(runtime, settings, true));
     }
     if (*fault_code != CHARGER_FAULT_NONE || charger_input_state.fault_code != CHARGER_FAULT_NONE)
     {
@@ -1447,7 +1453,7 @@ void process_adc1_scan_and_update_measurements(void)
                 }
                 if (board_application_ready != 0 && task->active_mode != BATTERY_TASK_INACTIVE)
                 {
-                    input->fault_code = CHARGER_FAULT_DC_INPUT_TOO_HIGH;
+                    set_charger_fault(&input->fault_code, CHARGER_FAULT_DC_INPUT_TOO_HIGH);
                 }
                 stop_charger_output_and_clear_mode();
             }
@@ -1456,7 +1462,7 @@ void process_adc1_scan_and_update_measurements(void)
         if (task->active_mode == BATTERY_TASK_ACTIVE &&
             (int32_t)input->input_voltage_mv < (int32_t)input_supply_baseline_mv - INPUT_PROTECTION_STEP_MV)
         {
-            charger_control_state.fault_code = CHARGER_FAULT_DC_INPUT_TOO_LOW;
+            set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_DC_INPUT_TOO_LOW);
             stop_charger_output_and_clear_mode();
         }
 
@@ -1481,6 +1487,7 @@ void process_adc1_scan_and_update_measurements(void)
             ++output_overvoltage_scan_count;
             if (output_overvoltage_scan_count >= output_overvoltage_limit)
             {
+                debug_capture_fault(CHARGER_FAULT_OUTPUT_OVERLOAD);
                 stop_charger_output_and_clear_mode();
                 charger_control_state.fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
                 if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE)
@@ -1509,7 +1516,7 @@ void process_adc1_scan_and_update_measurements(void)
                     ++nickel_voltage_collapse_scan_count;
                     if (nickel_voltage_collapse_scan_count >= NICKEL_VOLTAGE_COLLAPSE_SCANS)
                     {
-                        input->fault_code = CHARGER_FAULT_CONNECTION_BREAK;
+                        set_charger_fault(&input->fault_code, CHARGER_FAULT_CONNECTION_BREAK);
                         stop_charger_output_and_clear_mode();
                     }
                 }
@@ -1547,7 +1554,7 @@ void calibrate_output_current_and_dispatch_feedback(void)
     if (hardware_output_test_is_active() && (output_current_ma > HARDWARE_OUTPUT_TEST_MAX_CURRENT_MA ||
                                              output_current_ma < -HARDWARE_OUTPUT_TEST_MAX_CURRENT_MA))
     {
-        charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+        set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_OUTLET_OVERLOAD);
         stop_hardware_output_test();
     }
 #endif
@@ -1558,13 +1565,13 @@ void calibrate_output_current_and_dispatch_feedback(void)
     {
         if (output_current_ma >= charger_output_request.current_ma)
         {
-            charger_control_state.fault_code = CHARGER_FAULT_SMOKE_STOPPER_TRIPPED;
+            set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_SMOKE_STOPPER_TRIPPED);
             stop_charger_output_and_clear_mode();
             return;
         }
         if (output_current_ma < -200.0f)
         {
-            charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+            set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_OUTLET_OVERLOAD);
             stop_charger_output_and_clear_mode();
             return;
         }
@@ -1667,6 +1674,7 @@ void calibrate_output_current_and_dispatch_feedback(void)
             output_current_filter.overcurrent_sample_count = output_current_filter.overcurrent_sample_count + 1;
             if (output_current_filter.overcurrent_sample_count >= 100)
             {
+                debug_capture_fault(CHARGER_FAULT_OUTPUT_OVERLOAD);
                 stop_charger_output_and_clear_mode();
                 charger_control_state.fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
                 if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE)
@@ -1683,6 +1691,7 @@ void calibrate_output_current_and_dispatch_feedback(void)
         output_current_filter.overcurrent_sample_count = 0;
         if (runtime->displayed_output_current_ma > 13000)
         {
+            debug_capture_fault(CHARGER_FAULT_OUTPUT_OVERLOAD);
             stop_charger_output_and_clear_mode();
             charger_control_state.fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
             if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE)
@@ -1718,6 +1727,7 @@ static charger_fault_code_t check_balance_connection_during_task(charger_runtime
             {
                 if (runtime->task_state != BATTERY_TASK_PHASE_PREPARE)
                 {
+                    debug_capture_fault(CHARGER_FAULT_BALANCE_CONNECTION);
                     disable_pb5_and_clear_output_pwm();
                     return CHARGER_FAULT_BALANCE_CONNECTION;
                 }
@@ -2712,13 +2722,13 @@ static void check_session_capacity_and_time_limits(volatile charger_input_status
              runtime->discharge_capacity_mah >= settings->fields.capacity_limit_mah) &&
             settings->fields.capacity_limit_enabled != 0)
         {
-            input->fault_code = CHARGER_FAULT_CAPACITY_LIMIT;
+            set_charger_fault(&input->fault_code, CHARGER_FAULT_CAPACITY_LIMIT);
         }
         /* The timer fault takes precedence when both limits are reached on one tick. */
         if (settings->fields.safety_timer_enabled != 0 &&
             runtime->elapsed_seconds >= settings->fields.safety_timer_minutes * 60u)
         {
-            input->fault_code = CHARGER_FAULT_TIME_LIMIT;
+            set_charger_fault(&input->fault_code, CHARGER_FAULT_TIME_LIMIT);
         }
     }
 }
@@ -2831,7 +2841,7 @@ void step_battery_charge_discharge(void)
         const bool task_completed = charger_runtime_state.task_status >= CHARGER_TASK_STATUS_COMPLETE;
         if (!task_completed)
         {
-            charger_control_state.fault_code = (uint8_t)fault_code;
+            set_charger_fault(&charger_control_state.fault_code, (uint8_t)fault_code);
         }
         stop_charger_output_and_clear_mode();
         if (task_completed)
@@ -2942,7 +2952,7 @@ static battery_cutoff_result_t check_battery_voltage_cutoff(charger_runtime_meas
             {
                 return BATTERY_CUTOFF_REACHED;
             }
-            charger_control_state.fault_code = CHARGER_FAULT_CONNECTION_BREAK;
+            set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_CONNECTION_BREAK);
         }
     }
     else if (runtime->cells.max_mv <= settings->fields.task_cell_target_mv)
@@ -3265,7 +3275,7 @@ static void check_reversed_output_polarity_before_start(void)
              (charger_input_state.fault_code == CHARGER_FAULT_NONE)) &&
             (charger_runtime_state.output_voltage_mv < 2000))
         {
-            charger_control_state.fault_code = CHARGER_FAULT_REVERSED_POLARITY;
+            set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_REVERSED_POLARITY);
             reverse_polarity_sample_count    = 0;
         }
     }
@@ -3326,7 +3336,7 @@ static bool service_charge_current_recovery_probe(charger_runtime_measurements_t
             *probe_sample_count = 0;
             if (runtime->task_state == BATTERY_TASK_PHASE_REGULATE_CHARGE)
             {
-                charger_control_state.fault_code = CHARGER_FAULT_CONNECTION_BREAK;
+                set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_CONNECTION_BREAK);
             }
             else
             {
@@ -3393,10 +3403,12 @@ void check_dc_power_output_protection(void)
                 dc_power_feedback.overvoltage_or_reverse_current_samples + 1;
             if (*fault_count > 250)
             {
+                debug_capture_fault(CHARGER_FAULT_OUTLET_OVERLOAD);
                 disable_pb5_and_clear_output_pwm();
                 STOCK_PRIMARY_SETTINGS.fields.task.active_mode           = BATTERY_TASK_INACTIVE;
                 charger_runtime_state.output_mode                        = CHARGER_OUTPUT_IDLE;
-                charger_control_state.fault_code                         = CHARGER_FAULT_OUTLET_OVERLOAD;
+                charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+
                 dc_power_feedback.overvoltage_or_reverse_current_samples = 0;
             }
         }
@@ -3429,10 +3441,12 @@ void check_dc_power_output_protection(void)
             dc_power_feedback.voltage_collapse_samples = dc_power_feedback.voltage_collapse_samples + 1;
             if (200 < *fault_count)
             {
+                debug_capture_fault(CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE);
                 disable_pb5_and_clear_output_pwm();
                 STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
                 charger_runtime_state.output_mode              = CHARGER_OUTPUT_IDLE;
-                charger_control_state.fault_code               = CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE;
+                charger_control_state.fault_code = CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE;
+
                 dc_power_feedback.voltage_collapse_samples     = 0;
             }
         }
@@ -3471,10 +3485,12 @@ void check_dc_power_output_protection(void)
             dc_power_feedback.overcurrent_and_power_samples = dc_power_feedback.overcurrent_and_power_samples + 1;
             if (200 < *fault_count)
             {
+                debug_capture_fault(CHARGER_FAULT_OUTLET_OVERLOAD);
                 disable_pb5_and_clear_output_pwm();
                 STOCK_PRIMARY_SETTINGS.fields.task.active_mode  = BATTERY_TASK_INACTIVE;
                 charger_runtime_state.output_mode               = CHARGER_OUTPUT_IDLE;
-                charger_control_state.fault_code                = CHARGER_FAULT_OUTLET_OVERLOAD;
+                charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+
                 dc_power_feedback.overcurrent_and_power_samples = 0;
             }
         }
@@ -3786,7 +3802,7 @@ bool request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode)
     input_supply_baseline_mv = charger_input_state.input_voltage_mv;
     /* Stock also copied this sample to 0x20002CE0. No consumer of that duplicate has been identified. */
     const charger_fault_code_t fault = get_dc_power_start_fault(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS, mode);
-    charger_control_state.fault_code = fault;
+    set_charger_fault(&charger_control_state.fault_code, fault);
     fault_snapshot.kind              = FAULT_SNAPSHOT_NONE;
 
     if (fault == CHARGER_FAULT_NONE)
@@ -4323,7 +4339,7 @@ static void check_internal_overtemperature(volatile charger_input_status_t* inpu
         ++overtemperature_sample_count;
         if (overtemperature_sample_count > INTERNAL_OVERTEMPERATURE_SAMPLE_LIMIT)
         {
-            input->fault_code            = CHARGER_FAULT_INTERNAL_OVERTEMPERATURE;
+            set_charger_fault(&input->fault_code, CHARGER_FAULT_INTERNAL_OVERTEMPERATURE);
             overtemperature_sample_count = 0;
         }
     }
@@ -4438,7 +4454,7 @@ static bool update_lithium_charge_current_request(charger_runtime_measurements_t
         lithium_regulation.pack_overvoltage_samples = lithium_regulation.pack_overvoltage_samples + 1;
         if (previous_sample_count >= 150)
         {
-            charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+            set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_OUTLET_OVERLOAD);
         }
     }
     else
@@ -4452,7 +4468,7 @@ static bool update_lithium_charge_current_request(charger_runtime_measurements_t
         lithium_regulation.cell_overvoltage_samples = lithium_regulation.cell_overvoltage_samples + 1;
         if (previous_sample_count >= 150)
         {
-            charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+            set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_OUTLET_OVERLOAD);
         }
     }
     else
@@ -4731,7 +4747,7 @@ static bool update_lithium_charge_current_request(charger_runtime_measurements_t
             *sample_count = 0;
             if (runtime->task_state == BATTERY_TASK_PHASE_REGULATE_CHARGE)
             {
-                charger_control_state.fault_code = CHARGER_FAULT_CONNECTION_BREAK;
+                set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_CONNECTION_BREAK);
             }
             else
             {
@@ -5655,7 +5671,7 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
         lead_acid_regulation.pack_overvoltage_samples = lead_acid_regulation.pack_overvoltage_samples + 1;
         if (previous_sample_count >= 100)
         {
-            charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+            set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_OUTLET_OVERLOAD);
         }
     }
     else
