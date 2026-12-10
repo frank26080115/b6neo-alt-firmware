@@ -2261,7 +2261,7 @@ lv_obj_t* build_charge_start_fault_dialog(lv_obj_t* parent)
     init_fault_dialog_style(&charge_start_fault_box_style);
     message_box = lv_mbox_create(parent, 0);
     lv_mbox_set_recolor(message_box, true);
-    if (charger_input_state.fault_code == 0)
+    if (charger_input_state.fault_code == 0 || charger_control_state.fault_code == CHARGER_FAULT_CALIBRATION_INVALID)
     {
         if (charger_control_state.fault_code != 0)
         {
@@ -5271,6 +5271,20 @@ void refresh_dc_input_source_menu_highlight(void)
 // Dialogs and Input Popups
 // -----------------------------------------------------------------------------
 
+bool show_calibration_restored_dialog(void)
+{
+    lv_obj_t* const overlay = lv_layer_top();
+    lv_obj_t* const dialog  = lv_mbox_create(overlay, NULL);
+    if (dialog == NULL)
+    {
+        return false;
+    }
+    lv_obj_set_width(dialog, B6NEO_LCD_WIDTH_PIXELS - 4u);
+    lv_mbox_set_text(dialog, calibration_restored_message);
+    lv_obj_align(dialog, overlay, LV_ALIGN_CENTER, 0, 0);
+    return true;
+}
+
 void show_fatal_fault_dialog(charger_fault_code_t fault)
 {
     static lv_obj_t* dialog;
@@ -5949,6 +5963,10 @@ static const char* get_charger_fault_message(charger_fault_code_t fault)
         return UI_TEXT(resistance_test_busy_message, ui_selected_language());
     }
     const uint8_t language = ui_selected_language();
+    if (fault == CHARGER_FAULT_CALIBRATION_INVALID)
+    {
+        return calibration_invalid_message;
+    }
     if (fault == CHARGER_FAULT_ADC_ACQUISITION)
     {
         return UI_TEXT(adc_fault_message, ui_selected_language());

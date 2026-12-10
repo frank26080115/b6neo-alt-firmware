@@ -128,6 +128,7 @@ void              apply_condition_preset_label_style(struct _lv_obj_t* label);
 void              update_stop_confirm_dialog(struct _lv_obj_t* parent);
 bool              is_stop_confirmation_open(void);
 void              show_fatal_fault_dialog(charger_fault_code_t fault);
+bool              show_calibration_restored_dialog(void);
 void              dismiss_stop_confirmation_dialog(void);
 void              set_dashboard_battery_widgets_hidden(bool hidden);
 void              refresh_system_settings_menu_highlight(void);

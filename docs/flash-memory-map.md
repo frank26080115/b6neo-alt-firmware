@@ -13,7 +13,8 @@ still need confirmation from a device.
 | Pages | Start | End | Size | Use |
 | --- | --- | --- | ---: | --- |
 | 0–23 | `0x08000000` | `0x0800C000` | 48 KiB | Reserved for the SkyRC bootloader and any data in its region. |
-| 24–252 | `0x0800C000` | `0x0807E800` | 458 KiB | Application vector table, code, read-only data, and flash initializers for RAM. |
+| 24–251 | `0x0800C000` | `0x0807E000` | 456 KiB | Application vector table, code, read-only data, and flash initializers for RAM. |
+| 252 | `0x0807E000` | `0x0807E800` | 2 KiB | Calibration backup added by this firmware. Preserve the entire page when flashing. |
 | 253 | `0x0807E800` | `0x0807F000` | 2 KiB | Model identity and System Upgrade request. Preserve the entire page. |
 | 254 | `0x0807F000` | `0x0807F800` | 2 KiB | Primary and secondary settings on the same page. Preserve the entire page. |
 | 255 | `0x0807F800` | `0x08080000` | 2 KiB | Factory and active calibration on the same page. Preserve the entire page. |
@@ -63,12 +64,12 @@ their pages.
 
 - The [GCC linker script](../linker/b6neo_app.ld) and
   [Keil scatter file](../linker/b6neo_app.sct) allocate application flash only
-  in pages 24–252. The vector table starts at `0x0800C000` and flash initializers
+  in pages 24–251. The vector table starts at `0x0800C000` and flash initializers
   for RAM count against the same window. The linker checks the boundaries and
   fails if the application exceeds that region.
 - A raw `build/b6neo.bin` has no load address. A programmer must apply it at
-  `0x0800C000`, fit within `0x72800` bytes (468,992 bytes), and erase only the
-  application pages it needs. It must preserve pages 0–23 and 253–255 and
+  `0x0800C000`, fit within `0x72000` bytes (466,944 bytes), and erase only the
+  application pages it needs. It must preserve pages 0–23 and 252–255 and
   avoid mass erase, even for a short image.
 - The linker controls the image layout. The programmer or device-side updater
   controls what gets erased. The available stock file and the host-side
@@ -80,14 +81,11 @@ their pages.
 ## Record writes
 
 The stock halfword writer at `0x080236EC` saved only the lower 1 KiB before
-erasing and rewriting a 2 KiB page. The port snapshots the full page so a
-calibration write retains the neighboring record and reserved bytes. Each
-calibration writer supplies 30 halfwords and verifies those bytes after the
-write. The factory and active records share an erase page, so they provide
-no independent recovery copy if erasing or rewriting that page is interrupted.
+erasing and rewriting a 2 KiB page. The port snapshots the full erase page
+so writes preserve neighboring records and reserved bytes.
 
 The application record writer accepts aligned writes that fit inside one of
-pages 253–255. It rejects cross-page writes before unlocking flash. The System
+pages 252–255. It rejects cross-page writes before unlocking flash. The System
 Upgrade path writes ten halfwords, preserves the record's two trailing bytes,
 and verifies the complete record before requesting a reset.
 
@@ -96,3 +94,31 @@ stock update image. The application base is also written to VTOR by
 `firmware_main`. The copied routines are indexed in
 [the annotated decompilation](../reverse-engineering/b6neo-v217-annotated.c)
 by their `already copied` markers.
+
+## Calibration recovery added by this firmware
+
+Page 252 holds the first 2,046 bytes of page 255 at matching offsets.
+The final two bytes at `0x0807E7FE` hold a little-endian Fletcher-16 of those
+2,046 bytes. On restore the final two bytes of page 255 are set to `00 00`,
+matching the zero padding seen in the factory dump. The extra 60 bytes
+following the factory record are preserved.
+
+`service_boot_calibration_recovery` waits for both startup self-tests to pass,
+idle outputs, and a measured input of at least 8 V within the normal DC
+input range. It silently seeds an unusable backup when page 255 has usable
+calibration. A usable backup repairs page 255 if both stock records there
+are invalid. A backup containing both valid records also repairs a page
+with only one valid record. A primary page with two valid records is left
+alone whenever the backup is usable, even if their records differ. Successful
+repair shows a locked notice and reboots after three seconds.
+
+`write_calibration_page` verifies the backup before erasing page 255.
+It preserves a more complete existing backup for boot recovery.
+Page 255 retains its stock per-record checksums. The writer verifies the rest
+of the page before programming those checksums and verifies the entire page
+afterward. If neither primary record is valid, normal output stays locked.
+The calibration menu remains accessible from the idle dashboard by holding
+all three buttons. The powered factory routine still requires its normal
+fixture and safety checks.
+
+The stock USB updater's erase range has not been verified for page 252.

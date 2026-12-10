@@ -459,9 +459,9 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
 static void                 service_balance_discharge_pwm(void);
 static void                 detect_balance_connector_cells(charger_runtime_measurements_t* runtime,
                                                            primary_settings_record_t*      settings);
-static bool battery_start_cell_count_mismatch(charger_runtime_measurements_t* runtime,
-                                              primary_settings_record_t* settings,
-                                              bool require_detected_cells);
+static bool                 battery_start_cell_count_mismatch(charger_runtime_measurements_t* runtime,
+                                                              primary_settings_record_t*      settings,
+                                                              bool                            require_detected_cells);
 static charger_fault_code_t check_balance_connection_during_task(charger_runtime_measurements_t* runtime,
                                                                  primary_settings_record_t*      settings);
 static void                 update_power_and_protection_state(void);
@@ -625,7 +625,7 @@ void service_charger_systick(void)
         }
         debug_capture_fault(CHARGER_FAULT_OUTPUT_OVERLOAD);
         stop_charger_output_and_clear_mode();
-        charger_control_state.fault_code = CHARGER_FAULT_OUTPUT_OVERLOAD;
+        charger_control_state.fault_code              = CHARGER_FAULT_OUTPUT_OVERLOAD;
         fast_output_voltage_guard.overvoltage_samples = 0;
         if (fault_snapshot.kind == FAULT_SNAPSHOT_NONE)
         {
@@ -740,7 +740,6 @@ void service_lithium_holding_voltage(uint8_t* holding_substate)
             disable_pb5_and_clear_output_pwm();
             runtime->task_state              = BATTERY_TASK_PHASE_STOPPED;
             charger_control_state.fault_code = CHARGER_FAULT_BALANCE_CONNECTION;
-
         }
     }
     if (*holding_substate == 0)
@@ -1279,6 +1278,12 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
 {
     battery_task_settings_prefix_t* task = &settings->fields.task;
 
+    if (!calibration_data_is_usable())
+    {
+        set_charger_fault(fault_code, CHARGER_FAULT_CALIBRATION_INVALID);
+        request_repeating_buzzer_alert();
+        return false;
+    }
     if (!adc_scan_is_ready())
     {
         set_charger_fault(fault_code, CHARGER_FAULT_ADC_ACQUISITION);
@@ -1298,9 +1303,9 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
     const bool count_mismatch = battery_start_cell_count_mismatch(runtime, settings, require_detected_cells);
-    const bool require_taps_at_start = require_detected_cells || runtime->detected_series_cells != 0 ||
-                                       (task->chemistry <= BATTERY_CHEMISTRY_LIHV &&
-                                        task->task_mode == LITHIUM_TASK_BALANCE_CHARGE);
+    const bool require_taps_at_start =
+        require_detected_cells || runtime->detected_series_cells != 0 ||
+        (task->chemistry <= BATTERY_CHEMISTRY_LIHV && task->task_mode == LITHIUM_TASK_BALANCE_CHARGE);
     __set_PRIMASK(interrupt_mask);
     if (count_mismatch)
     {
@@ -1379,8 +1384,8 @@ uint8_t battery_task_detected_series_cells(void)
 }
 
 static bool battery_start_cell_count_mismatch(charger_runtime_measurements_t* runtime,
-                                              primary_settings_record_t* settings,
-                                              bool require_detected_cells)
+                                              primary_settings_record_t*      settings,
+                                              bool                            require_detected_cells)
 {
     if (settings->fields.task.chemistry > BATTERY_CHEMISTRY_LIHV || is_zero_volt_discharge_kill(settings))
     {
@@ -1388,7 +1393,8 @@ static bool battery_start_cell_count_mismatch(charger_runtime_measurements_t* ru
     }
     detect_balance_connector_cells(runtime, settings);
     const uint8_t detected_cells = runtime->detected_series_cells;
-    return (require_detected_cells || detected_cells != 0) && detected_cells != settings->fields.task.working_series_cells;
+    return (require_detected_cells || detected_cells != 0) &&
+           detected_cells != settings->fields.task.working_series_cells;
 }
 
 /* 0x0802385C - Step the per-task power ceiling using the input-sense value at offset 0x0c and the global power budget.
@@ -1760,7 +1766,8 @@ static charger_fault_code_t check_balance_connection_during_task(charger_runtime
     detect_balance_connector_cells(runtime, settings);
     if (settings->fields.task.active_mode == BATTERY_TASK_ACTIVE && !is_zero_volt_discharge_kill(settings) &&
         (runtime->balance_connected_at_start != runtime->balance_connected ||
-         (runtime->balance_connected && settings->fields.task.configured_series_cells != runtime->detected_series_cells)) &&
+         (runtime->balance_connected &&
+          settings->fields.task.configured_series_cells != runtime->detected_series_cells)) &&
         runtime->output_mode != CHARGER_OUTPUT_DC_POWER && runtime->output_mode != CHARGER_OUTPUT_RESISTANCE_TEST)
     {
         uint16_t previous_mismatch_count = balance_connection_mismatch_ticks++;
@@ -2297,6 +2304,10 @@ void try_start_battery_meter_resistance_test(lv_obj_t* parent, bool report_missi
 
 static charger_fault_code_t validate_standalone_resistance_test(void)
 {
+    if (!calibration_data_is_usable())
+    {
+        return CHARGER_FAULT_CALIBRATION_INVALID;
+    }
     const charger_fault_code_t fatal_fault = charger_fatal_fault();
     if (fatal_fault != CHARGER_FAULT_NONE)
     {
@@ -3322,7 +3333,7 @@ static void check_reversed_output_polarity_before_start(void)
             (charger_runtime_state.output_voltage_mv < 2000))
         {
             set_charger_fault(&charger_control_state.fault_code, CHARGER_FAULT_REVERSED_POLARITY);
-            reverse_polarity_sample_count    = 0;
+            reverse_polarity_sample_count = 0;
         }
     }
     else if (reverse_polarity_sample_count != 0)
@@ -3451,9 +3462,9 @@ void check_dc_power_output_protection(void)
             {
                 debug_capture_fault(CHARGER_FAULT_OUTLET_OVERLOAD);
                 disable_pb5_and_clear_output_pwm();
-                STOCK_PRIMARY_SETTINGS.fields.task.active_mode           = BATTERY_TASK_INACTIVE;
-                charger_runtime_state.output_mode                        = CHARGER_OUTPUT_IDLE;
-                charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+                STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
+                charger_runtime_state.output_mode              = CHARGER_OUTPUT_IDLE;
+                charger_control_state.fault_code               = CHARGER_FAULT_OUTLET_OVERLOAD;
 
                 dc_power_feedback.overvoltage_or_reverse_current_samples = 0;
             }
@@ -3491,9 +3502,9 @@ void check_dc_power_output_protection(void)
                 disable_pb5_and_clear_output_pwm();
                 STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
                 charger_runtime_state.output_mode              = CHARGER_OUTPUT_IDLE;
-                charger_control_state.fault_code = CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE;
+                charger_control_state.fault_code               = CHARGER_FAULT_DC_OUTPUT_VOLTAGE_COLLAPSE;
 
-                dc_power_feedback.voltage_collapse_samples     = 0;
+                dc_power_feedback.voltage_collapse_samples = 0;
             }
         }
         else if (dc_power_feedback.voltage_collapse_samples != 0)
@@ -3533,9 +3544,9 @@ void check_dc_power_output_protection(void)
             {
                 debug_capture_fault(CHARGER_FAULT_OUTLET_OVERLOAD);
                 disable_pb5_and_clear_output_pwm();
-                STOCK_PRIMARY_SETTINGS.fields.task.active_mode  = BATTERY_TASK_INACTIVE;
-                charger_runtime_state.output_mode               = CHARGER_OUTPUT_IDLE;
-                charger_control_state.fault_code = CHARGER_FAULT_OUTLET_OVERLOAD;
+                STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_INACTIVE;
+                charger_runtime_state.output_mode              = CHARGER_OUTPUT_IDLE;
+                charger_control_state.fault_code               = CHARGER_FAULT_OUTLET_OVERLOAD;
 
                 dc_power_feedback.overcurrent_and_power_samples = 0;
             }
@@ -3849,7 +3860,7 @@ bool request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode)
     /* Stock also copied this sample to 0x20002CE0. No consumer of that duplicate has been identified. */
     const charger_fault_code_t fault = get_dc_power_start_fault(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS, mode);
     set_charger_fault(&charger_control_state.fault_code, fault);
-    fault_snapshot.kind              = FAULT_SNAPSHOT_NONE;
+    fault_snapshot.kind = FAULT_SNAPSHOT_NONE;
 
     if (fault == CHARGER_FAULT_NONE)
     {
@@ -3889,6 +3900,10 @@ static charger_fault_code_t get_dc_power_start_fault(charger_runtime_measurement
                                                      dc_power_mode_t                  mode)
 {
     charger_fault_code_t fault_code;
+    if (!calibration_data_is_usable())
+    {
+        return CHARGER_FAULT_CALIBRATION_INVALID;
+    }
     if (!adc_scan_is_ready())
     {
         return CHARGER_FAULT_ADC_ACQUISITION;
@@ -4116,7 +4131,7 @@ static void detect_balance_connector_cells(charger_runtime_measurements_t* runti
         detected_cells++;
     }
     runtime->detected_series_cells = detected_cells;
-    runtime->balance_connected = detected_cells != 0;
+    runtime->balance_connected     = detected_cells != 0;
 }
 
 void estimate_lithium_charge_percentage(charger_runtime_measurements_t*  runtime,

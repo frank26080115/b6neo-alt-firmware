@@ -19,7 +19,7 @@ enum
 typedef struct
 {
     uint32_t millis, trace_value;
-    uint8_t trace_event;
+    uint8_t  trace_event;
     uint16_t input_mv, output_mv, target_ma;
     int32_t  measured_ma;
     uint16_t ccr1, ccr2, arr, ccer;
@@ -65,7 +65,7 @@ void debug_trace_event(uint8_t event, uint32_t value)
         if (event == DEBUG_TRACE_ADC_APPLIED || event == DEBUG_TRACE_ADC_STALL)
         {
             trace_started_ms = HAL_GetTick();
-            trace_armed = true;
+            trace_armed      = true;
         }
         if (trace_armed && HAL_GetTick() - trace_started_ms <= 1000u)
         {
@@ -90,8 +90,8 @@ static void capture(uint8_t code, uint8_t event, uint32_t value)
     }
 
     fault_record_t* record = &fault_queue[(fault_read_index + fault_count) % FAULT_QUEUE_SIZE];
-    record->trace_event = event;
-    record->trace_value = value;
+    record->trace_event    = event;
+    record->trace_value    = value;
     record->millis         = HAL_GetTick();
     record->code           = code;
     record->input_mv       = charger_input_state.input_voltage_mv;
@@ -152,8 +152,12 @@ size_t debug_read_fault_line(char* output, size_t capacity)
 
     if (record.trace_event != 0)
     {
-        return (size_t)lv_snprintf(output, capacity, "#,%" PRIu32 ",SIM_TRACE,%u,%" PRIu32 "\r\n",
-                                   record.millis, record.trace_event, record.trace_value);
+        return (size_t)lv_snprintf(output,
+                                   capacity,
+                                   "#,%" PRIu32 ",SIM_TRACE,%u,%" PRIu32 "\r\n",
+                                   record.millis,
+                                   record.trace_event,
+                                   record.trace_value);
     }
 
     return (size_t)lv_snprintf(output,

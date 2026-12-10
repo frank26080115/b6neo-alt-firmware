@@ -63,7 +63,7 @@ charge_setting_widgets_t charge_setting_widgets = {0};
 lv_obj_t*                charge_setting_rows[CHARGE_SETTING_ROW_COUNT];
 /* Only this handler uses the stock selection slots at 0x20002C30 and 0x20002C34. */
 static charge_setting_navigation_t charge_setting_navigation = {0};
-static uint8_t proposed_series_cells;
+static uint8_t                     proposed_series_cells;
 
 preference_widgets_t preference_widgets = {0};
 lv_obj_t*            preference_rows[PREFERENCE_ROW_COUNT];
@@ -1043,7 +1043,8 @@ void charge_start_fault_event_cb(lv_obj_t* message_box, lv_event_t event)
         lv_obj_del(message_box);
         charge_setting_widgets.roller_open = 0;
         charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_NONE;
-        if (charger_input_state.fault_code == CHARGER_FAULT_NONE)
+        if (charger_input_state.fault_code == CHARGER_FAULT_NONE ||
+            charger_control_state.fault_code == CHARGER_FAULT_CALIBRATION_INVALID)
         {
             if (charger_control_state.fault_code != CHARGER_FAULT_NONE)
             {
@@ -1245,7 +1246,7 @@ void handle_dc_power_menu_input(void)
 void charge_setting_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
 
 {
-    primary_settings_record_t* const settings  = &STOCK_PRIMARY_SETTINGS;
+    primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
 
     if (event < CHARGE_SETTING_EVENT_ID_LIMIT)
     {
@@ -1363,22 +1364,28 @@ void charge_setting_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
 
 static void request_charge_setting_start(void)
 {
-    primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
-    const battery_task_settings_prefix_t* const task = &settings->fields.task;
-    if (task->active_mode != BATTERY_TASK_INACTIVE || charge_setting_widgets.cell_count_confirmation.message_box != NULL)
+    primary_settings_record_t* const            settings = &STOCK_PRIMARY_SETTINGS;
+    const battery_task_settings_prefix_t* const task     = &settings->fields.task;
+    if (task->active_mode != BATTERY_TASK_INACTIVE ||
+        charge_setting_widgets.cell_count_confirmation.message_box != NULL)
     {
         return;
     }
     load_battery_task_voltage_target(settings, 0, 0, 0);
     const uint8_t detected_cells = battery_task_detected_series_cells();
-    if (detected_cells != 0 && detected_cells != task->working_series_cells)
+    if (calibration_data_is_usable() && detected_cells != 0 && detected_cells != task->working_series_cells)
     {
         char question[112];
-        lv_snprintf(question, sizeof(question), UI_TEXT(detected_cell_count_question, ui_selected_language()),
-                    (unsigned)task->working_series_cells, (unsigned)detected_cells);
+        lv_snprintf(question,
+                    sizeof(question),
+                    UI_TEXT(detected_cell_count_question, ui_selected_language()),
+                    (unsigned)task->working_series_cells,
+                    (unsigned)detected_cells);
         proposed_series_cells = detected_cells;
-        build_yes_no_confirmation_mbox(charge_setting_screen_root, &charge_setting_widgets.cell_count_confirmation,
-                                       question, cell_count_confirmation_event_cb);
+        build_yes_no_confirmation_mbox(charge_setting_screen_root,
+                                       &charge_setting_widgets.cell_count_confirmation,
+                                       question,
+                                       cell_count_confirmation_event_cb);
         return;
     }
     start_charge_setting_task(0);
@@ -1386,26 +1393,28 @@ static void request_charge_setting_start(void)
 
 static void start_charge_setting_task(uint8_t confirmed_series_cells)
 {
-    primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
-    battery_task_settings_prefix_t* const task = &settings->fields.task;
-    const uint8_t saved_count = task->working_series_cells;
-    const uint8_t previous_configured_count = task->configured_series_cells;
+    primary_settings_record_t* const      settings                  = &STOCK_PRIMARY_SETTINGS;
+    battery_task_settings_prefix_t* const task                      = &settings->fields.task;
+    const uint8_t                         saved_count               = task->working_series_cells;
+    const uint8_t                         previous_configured_count = task->configured_series_cells;
     if (confirmed_series_cells != 0)
     {
         task->working_series_cells = confirmed_series_cells;
     }
     STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
     STOCK_LITHIUM_STORAGE_TIMER_STARTED = 0;
-    if (!try_start_battery_task(&charger_control_state.fault_code, &charger_runtime_state, settings,
+    if (!try_start_battery_task(&charger_control_state.fault_code,
+                                &charger_runtime_state,
+                                settings,
                                 confirmed_series_cells != 0))
     {
-        task->working_series_cells = saved_count;
-        task->configured_series_cells = previous_configured_count;
+        task->working_series_cells                = saved_count;
+        task->configured_series_cells             = previous_configured_count;
         charge_setting_widgets.start_fault_dialog = build_charge_start_fault_dialog(charge_setting_screen_root);
         lv_mbox_stop_auto_close(charge_setting_widgets.start_fault_dialog);
-        charge_setting_widgets.key_target = charge_setting_widgets.start_fault_dialog;
+        charge_setting_widgets.key_target  = charge_setting_widgets.start_fault_dialog;
         charge_setting_widgets.roller_open = 1;
-        charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_START_FAULT;
+        charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_START_FAULT;
     }
     else
     {
@@ -1736,7 +1745,8 @@ bool dismiss_dashboard_overlays_on_key(void)
             lv_obj_del((lv_obj_t*)(main_fault_overlay.widget));
             main_fault_overlay.widget = 0;
         }
-        if (charger_input_state.fault_code == CHARGER_FAULT_NONE)
+        if (charger_input_state.fault_code == CHARGER_FAULT_NONE ||
+            charger_control_state.fault_code == CHARGER_FAULT_CALIBRATION_INVALID)
         {
             if (charger_control_state.fault_code != CHARGER_FAULT_NONE)
             {
@@ -1777,7 +1787,8 @@ void return_to_dashboard_for_dc_power(void)
 void show_dc_power_fault_dialog(void)
 {
     dc_power_widgets_t*        menu   = &dc_power_widgets;
-    const charger_fault_code_t fault  = charger_input_state.fault_code != CHARGER_FAULT_NONE
+    const charger_fault_code_t fault  = charger_input_state.fault_code != CHARGER_FAULT_NONE &&
+                                                charger_control_state.fault_code != CHARGER_FAULT_CALIBRATION_INVALID
                                             ? charger_input_state.fault_code
                                             : charger_control_state.fault_code;
     lv_obj_t*                  dialog = build_output_validation_fault_dialog(dc_power_screen_root, fault);
@@ -2540,11 +2551,11 @@ static void cell_count_confirmation_event_cb(lv_obj_t* message_box, lv_event_t e
     if (event == LV_EVENT_DELETE)
     {
         charge_setting_widgets.cell_count_confirmation.message_box = NULL;
-        proposed_series_cells = 0;
+        proposed_series_cells                                      = 0;
     }
     else if (event == LV_EVENT_PRESSED)
     {
-        const bool confirmed = lv_btnm_get_pressed_btn(lv_mbox_get_btnm(message_box)) == 0;
+        const bool    confirmed      = lv_btnm_get_pressed_btn(lv_mbox_get_btnm(message_box)) == 0;
         const uint8_t detected_cells = proposed_series_cells;
         lv_obj_del(message_box);
         if (confirmed && detected_cells != 0 && active_screen_id == B6NEO_SCREEN_CHARGE_SETTING &&

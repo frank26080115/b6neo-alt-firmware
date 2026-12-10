@@ -71,8 +71,33 @@ int main(void)
 
 static void firmware_main_loop(void)
 {
+    bool     calibration_restored   = false;
+    bool     restore_notice_visible = false;
+    uint32_t restore_notice_ms      = 0;
     for (;;)
     {
+        if (calibration_restored || service_boot_calibration_recovery())
+        {
+            if (!calibration_restored)
+            {
+                calibration_restored = true;
+                restore_notice_ms    = HAL_GetTick();
+            }
+            HAL_IWDG_Refresh(&board_watchdog);
+            lcd_service_backlight(&lcd_backlight_state);
+            if (!restore_notice_visible && show_calibration_restored_dialog())
+            {
+                lv_refr_now(NULL);
+                restore_notice_visible = true;
+                restore_notice_ms      = HAL_GetTick();
+            }
+            if (HAL_GetTick() - restore_notice_ms >= 3000u)
+            {
+                usb_cdc_disconnect_for_reset();
+                NVIC_SystemReset();
+            }
+            continue;
+        }
         service_usb_pd_input();
 
         service_pending_calibration_save();
@@ -133,8 +158,9 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     }
 #endif
 #if B6NEO_GAME
-    if (game_check_entry_gesture(action, active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active() &&
-                                        !startup_warning_active))
+    if (game_check_entry_gesture(
+            action,
+            active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active() && !startup_warning_active))
     {
         show_game_screen();
         return false;

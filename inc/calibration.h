@@ -133,12 +133,14 @@ extern output_debug_state_t            output_debug;
 
 void  service_calibration_5ms(void);
 void  service_pending_calibration_save(void);
+bool  service_boot_calibration_recovery(void);
+bool  calibration_data_is_usable(void);
 void  handle_calibration_and_output_debug_input(void);
 bool  handle_voltage_calibration_keys(void);
 void  load_factory_calibration_table(unsigned coefficient_count);
 bool  read_factory_calibration_record(adc_calibration_record_t* record);
 void  load_calibration_table(unsigned coefficient_count);
-void  write_active_calibration_record(void);
+void  restore_factory_calibration(void);
 float decode_calibration_coefficient(unsigned coefficient_index);
 float calibrated_adc_voltage_mv(adc1_result_slot_t result_slot, unsigned calibration_index);
 

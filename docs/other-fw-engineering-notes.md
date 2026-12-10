@@ -77,7 +77,7 @@ Its erase behavior still needs verification on hardware. [Flash memory map](flas
 
 The teardown identifies a CKS32F103RET6 MCU. The firmware uses STM32F103xE
 device headers, places the vector table at `0x0800C000`, preserves the stock
-initial stack pointer `0x2000EF58`, and reserves flash from `0x0807E800` for
+initial stack pointer `0x2000EF58`, and reserves flash from `0x0807E000` for
 persistent records. Startup uses the internal 8 MHz oscillator. USB CDC
 bring-up uses the inferred 8 MHz external oscillator to supply the 48 MHz USB
 clock. The teardown notes record the PA15 USB routing level verified during
@@ -111,6 +111,10 @@ Source organization is described in the [code layout guide](code-layout-policy.m
 - Settings and calibration saves wait until the charger outputs are idle.
   The flash writer rejects writes that cross an erase-page boundary.
   [Settings](../src/nvm_config.c), [calibration](../src/calibration.c), [flash writer](../src/middle/flash_nvm.c)
+- Calibration saves now verify a separate page backup before rewriting the stock
+  calibration page. Boot can restore the backup after the output self-tests pass.
+  The charger blocks normal output if both stock calibration records are invalid.
+  [Calibration recovery](flash-memory-map.md#calibration-recovery-added-by-this-firmware)
 - System Upgrade preserves the identity record's trailing bytes, writes the
   20-byte record using the correct halfword count, and reboots only after
   verifying the write. [System Upgrade](../src/sys_upgrade.c), [flash memory map](flash-memory-map.md)

@@ -13,6 +13,26 @@
 /* Status byte shared by the stock flash, calibration, settings, and upgrade paths. */
 extern uint8_t flash_write_status;
 
+enum
+{
+    INTERNAL_FLASH_PAGE_BYTES = 2048,
+};
+
+typedef struct
+{
+    uint16_t    offset;
+    uint16_t    size;
+    const void* data;
+} flash_page_patch_t;
+
+/* Apply byte patches to the source page. Sorted 32-bit commit words are programmed after payload readback. */
+HAL_StatusTypeDef replace_internal_flash_page(uint32_t                  destination,
+                                              uint32_t                  source,
+                                              const flash_page_patch_t* patches,
+                                              unsigned                  patch_count,
+                                              const uint16_t*           commit_offsets,
+                                              unsigned                  commit_count);
+
 void copy_flash_halfwords(uint16_t* destination, const uint16_t* source, int byte_count);
 bool internal_flash_write_in_progress(void);
 

@@ -29,7 +29,8 @@ The simulation rate, turn speed, raycasting limits, and autofire cone are set in
 | Region | Address range, end exclusive |
 | --- | --- |
 | SkyRC bootloader | `0x08000000`–`0x0800C000` |
-| Game or charger application | `0x0800C000`–`0x0807E800` |
+| Game or charger application | `0x0800C000`–`0x0807E000` |
+| Charger calibration backup | `0x0807E000`–`0x0807E800` |
 | Product identity and upgrade marker | `0x0807E800`–`0x0807F000` |
 | Charger settings | `0x0807F000`–`0x0807F800` |
 | Factory and active calibration | `0x0807F800`–`0x08080000` |

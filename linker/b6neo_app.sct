@@ -1,5 +1,5 @@
 ; Match b6neo_app.ld. Flash pages 0-23 and 253-255 belong to the bootloader and persistent data.
-LR_APP 0x0800C000 0x00072800
+LR_APP 0x0800C000 0x00072000
 {
     ER_VECTORS 0x0800C000 0x130
     {

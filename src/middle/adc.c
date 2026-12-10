@@ -61,11 +61,11 @@ static volatile bool     adc_fault_latched;
 static volatile uint32_t adc1_startup_seed;
 #if B6NEO_DEBUG
 /* The ta_* bench commands intentionally feed simulated counts into live feedback and protection, including ADC2. */
-volatile int16_t adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
-static int16_t staged_readings[ADC_SIMULATED_RESULT_COUNT];
-static volatile bool staging, apply_pending;
-static uint32_t apply_started_ms, frame_id;
-static uint16_t apply_delay_ms;
+volatile int16_t         adc_simulated_readings[ADC_SIMULATED_RESULT_COUNT];
+static int16_t           staged_readings[ADC_SIMULATED_RESULT_COUNT];
+static volatile bool     staging, apply_pending;
+static uint32_t          apply_started_ms, frame_id;
+static uint16_t          apply_delay_ms;
 static volatile unsigned stalled_adc;
 
 bool debug_adc_stage(void)
@@ -89,8 +89,8 @@ bool debug_adc_apply(uint16_t delay_ms)
         return false;
     }
     apply_started_ms = HAL_GetTick();
-    apply_delay_ms = delay_ms;
-    apply_pending = true;
+    apply_delay_ms   = delay_ms;
+    apply_pending    = true;
     return true;
 }
 
@@ -121,7 +121,7 @@ void debug_adc_tick(void)
         {
             adc_simulated_readings[slot] = staged_readings[slot];
         }
-        staging = false;
+        staging       = false;
         apply_pending = false;
         debug_trace_event(DEBUG_TRACE_ADC_APPLIED, ++frame_id);
         __set_PRIMASK(mask);

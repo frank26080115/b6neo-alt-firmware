@@ -8,6 +8,7 @@
 #include "stm32f1xx_hal_tim.h"
 
 #include "b6neo_hardware.h"
+#include "calibration.h"
 #include "charge_mgnt.h"
 #include "hw_self_test.h"
 #include "middle/adc.h"
@@ -65,7 +66,9 @@ bool enable_output_power_stage(void)
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
     const bool can_enable = charger_startup_checks_allow_output() && adc_scan_is_ready() &&
-                            !charger_fault_is_active() && !internal_flash_write_in_progress();
+                            !charger_fault_is_active() && !internal_flash_write_in_progress() &&
+                            (calibration_data_is_usable() || calibration_workflow.mode == CALIBRATION_MODE_FACTORY ||
+                             !charger_boot_self_tests_passed());
     if (can_enable)
     {
         set_charger_output_enable(OUTPUT_ENABLE_ON);

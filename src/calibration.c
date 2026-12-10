@@ -10,9 +10,11 @@
 #endif
 
 #include <string.h>
+#include <stddef.h>
 
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
+#include "hw_self_test.h"
 #include "middle/adc.h"
 #include "middle/flash_nvm.h"
 #include "middle/pwm.h"
@@ -24,6 +26,22 @@
 
 #define STOCK_FACTORY_CALIBRATION_ADDRESS 0x0807F800u
 #define STOCK_ACTIVE_CALIBRATION_ADDRESS  0x0807FC00u
+#define CALIBRATION_BACKUP_ADDRESS        0x0807E000u
+
+enum
+{
+    CALIBRATION_ACTIVE_OFFSET       = STOCK_ACTIVE_CALIBRATION_ADDRESS - STOCK_FACTORY_CALIBRATION_ADDRESS,
+    CALIBRATION_BACKUP_CHECK_OFFSET = INTERNAL_FLASH_PAGE_BYTES - sizeof(uint16_t),
+    CALIBRATION_FACTORY_VALID       = 1u << 0,
+    CALIBRATION_ACTIVE_VALID        = 1u << 1,
+    CALIBRATION_BOTH_VALID          = CALIBRATION_FACTORY_VALID | CALIBRATION_ACTIVE_VALID,
+};
+
+static volatile uint8_t primary_calibration_validity;
+static const uint16_t   calibration_commit_offsets[] = {
+    offsetof(adc_calibration_record_t, check_bits),
+    CALIBRATION_ACTIVE_OFFSET + offsetof(adc_calibration_record_t, check_bits),
+};
 
 /* Stock RW initializer at 0x200001A0, also stored in ROM at 0x08040818. */
 #define STOCK_ADC_COEFFICIENT_BITS                                                                                     \
@@ -155,13 +173,16 @@ static void                finish_calibration(void);
 static bool                load_calibration_record(uint32_t flash_address, unsigned coefficient_count);
 static void                apply_calibration_record(const adc_calibration_record_t* record);
 static void                read_calibration_record(uint32_t flash_address, adc_calibration_record_t* record);
-static bool  calibration_record_is_valid(const adc_calibration_record_t* record, unsigned coefficient_count);
-static bool  calibration_coefficient_is_valid(unsigned index, float coefficient);
-static float calibration_check_value(const adc_calibration_record_t* record, unsigned coefficient_count);
-static bool  write_calibration_record(uint32_t flash_address, adc_calibration_record_t* record);
-static float decode_coefficient(uint32_t bits);
-static void  set_candidate_coefficient(unsigned index, float coefficient);
-static void  change_output_debug_setting(bool increase);
+static bool    calibration_record_is_valid(const adc_calibration_record_t* record, unsigned coefficient_count);
+static bool    calibration_coefficient_is_valid(unsigned index, float coefficient);
+static float   calibration_check_value(const adc_calibration_record_t* record, unsigned coefficient_count);
+static uint8_t calibration_page_validity(uint32_t page_address);
+static uint8_t calibration_backup_validity(void);
+static bool    back_up_calibration_page(void);
+static bool    write_calibration_page(adc_calibration_record_t* record, bool update_factory);
+static float   decode_coefficient(uint32_t bits);
+static void    set_candidate_coefficient(unsigned index, float coefficient);
+static void    change_output_debug_setting(bool increase);
 
 /* 0x0800F3C4 - Advance the selected calibration state machine every five HAL ticks. */
 void service_calibration_5ms(void)
@@ -717,17 +738,75 @@ void load_factory_calibration_table(unsigned coefficient_count)
 /* 0x0801C040 - Load and validate the active record into the live table. */
 void load_calibration_table(unsigned coefficient_count)
 {
-    if (!load_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, coefficient_count))
+    primary_calibration_validity = calibration_page_validity(STOCK_FACTORY_CALIBRATION_ADDRESS);
+    if (load_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, coefficient_count))
     {
-        load_factory_calibration_table(coefficient_count);
+        return;
     }
+    /* Use the backup for measurements while waiting for a safe repair window. */
+    if (primary_calibration_validity == 0 && calibration_backup_validity() != 0 &&
+        (load_calibration_record(CALIBRATION_BACKUP_ADDRESS + CALIBRATION_ACTIVE_OFFSET, coefficient_count) ||
+         load_calibration_record(CALIBRATION_BACKUP_ADDRESS, coefficient_count)))
+    {
+        return;
+    }
+    load_factory_calibration_table(coefficient_count);
 }
 
-/* 0x08023994 - Save the current coefficients to the active record. */
-void write_active_calibration_record(void)
+bool calibration_data_is_usable(void)
 {
-    adc_calibration_record_t record = adc_calibration_table;
-    write_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, &record);
+    return primary_calibration_validity != 0;
+}
+
+/* Run after the leak test so the first backup can finish while the warning is still visible. */
+bool service_boot_calibration_recovery(void)
+{
+    static bool checked;
+    if (checked || !charger_boot_self_tests_passed() || charger_fault_is_active() || !charger_outputs_are_idle() ||
+        calibration_workflow.mode != CALIBRATION_MODE_IDLE ||
+        charger_input_state.input_voltage_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV ||
+        charger_input_state.input_voltage_mv > B6NEO_DC_INPUT_MAXIMUM_MV)
+    {
+        return false;
+    }
+#if B6NEO_DEBUG
+    if (internal_flash_is_frozen())
+    {
+        checked = true;
+        return false;
+    }
+#endif
+    checked               = true;
+    const uint8_t primary = primary_calibration_validity;
+    const uint8_t backup  = calibration_backup_validity();
+    if (backup != 0 && (primary == 0 || (backup == CALIBRATION_BOTH_VALID && primary != backup)))
+    {
+        /* The checksum replaces the final halfword in the backup. Restore the stock dump's zero padding. */
+        const uint16_t           tail  = 0;
+        const flash_page_patch_t patch = {CALIBRATION_BACKUP_CHECK_OFFSET, sizeof(tail), &tail};
+        flash_write_status             = replace_internal_flash_page(STOCK_FACTORY_CALIBRATION_ADDRESS,
+                                                                     CALIBRATION_BACKUP_ADDRESS,
+                                                                     &patch,
+                                                                     1,
+                                                                     calibration_commit_offsets,
+                                                                     2);
+        /* Leave the normal output interlock in place until the reboot reloads the restored coefficients. */
+        return flash_write_status == HAL_OK;
+    }
+    if (primary != 0 && backup == 0)
+    {
+        back_up_calibration_page();
+    }
+    return false;
+}
+
+void restore_factory_calibration(void)
+{
+    adc_calibration_record_t record;
+    if (read_factory_calibration_record(&record) && write_calibration_page(&record, false))
+    {
+        apply_calibration_record(&record);
+    }
 }
 
 /* The foreground settings service shares the flash page scratch buffer. Sample capture ends before publishing this
@@ -744,10 +823,7 @@ void service_pending_calibration_save(void)
 
 static void save_calibration_coefficients(calibration_mode_t mode)
 {
-    const bool factory_saved = mode != CALIBRATION_MODE_FACTORY ||
-                               write_calibration_record(STOCK_FACTORY_CALIBRATION_ADDRESS, &calibration_candidate);
-    const bool saved =
-        factory_saved && write_calibration_record(STOCK_ACTIVE_CALIBRATION_ADDRESS, &calibration_candidate);
+    const bool saved = write_calibration_page(&calibration_candidate, mode == CALIBRATION_MODE_FACTORY);
     if (saved)
     {
         apply_calibration_record(&calibration_candidate);
@@ -848,7 +924,50 @@ static float calibration_check_value(const adc_calibration_record_t* record, uns
     return (float)((double)sum + 8.888888);
 }
 
-static bool write_calibration_record(uint32_t flash_address, adc_calibration_record_t* record)
+static uint8_t calibration_page_validity(uint32_t page_address)
+{
+    adc_calibration_record_t record;
+    read_calibration_record(page_address, &record);
+    const uint8_t factory =
+        calibration_record_is_valid(&record, ADC_CALIBRATION_COEFFICIENT_COUNT) ? CALIBRATION_FACTORY_VALID : 0;
+    read_calibration_record(page_address + CALIBRATION_ACTIVE_OFFSET, &record);
+    const uint8_t active =
+        calibration_record_is_valid(&record, ADC_CALIBRATION_COEFFICIENT_COUNT) ? CALIBRATION_ACTIVE_VALID : 0;
+    return factory | active;
+}
+
+static uint8_t calibration_backup_validity(void)
+{
+    const uint8_t* backup = (const uint8_t*)(uintptr_t)CALIBRATION_BACKUP_ADDRESS;
+    uint16_t       stored;
+    memcpy(&stored, backup + CALIBRATION_BACKUP_CHECK_OFFSET, sizeof(stored));
+    return stored == fletcher16(backup, CALIBRATION_BACKUP_CHECK_OFFSET)
+               ? calibration_page_validity(CALIBRATION_BACKUP_ADDRESS)
+               : 0;
+}
+
+static bool back_up_calibration_page(void)
+{
+    const uint8_t*           primary  = (const uint8_t*)(uintptr_t)STOCK_FACTORY_CALIBRATION_ADDRESS;
+    const uint16_t           checksum = fletcher16(primary, CALIBRATION_BACKUP_CHECK_OFFSET);
+    const flash_page_patch_t patch    = {CALIBRATION_BACKUP_CHECK_OFFSET, sizeof(checksum), &checksum};
+    flash_write_status =
+        replace_internal_flash_page(CALIBRATION_BACKUP_ADDRESS, STOCK_FACTORY_CALIBRATION_ADDRESS, &patch, 1, NULL, 0);
+    if (flash_write_status == HAL_OK)
+    {
+        const uint8_t* backup = (const uint8_t*)(uintptr_t)CALIBRATION_BACKUP_ADDRESS;
+        uint16_t       stored;
+        memcpy(&stored, backup + CALIBRATION_BACKUP_CHECK_OFFSET, sizeof(stored));
+        if (stored != checksum || stored != fletcher16(backup, CALIBRATION_BACKUP_CHECK_OFFSET) ||
+            memcmp(backup, primary, CALIBRATION_BACKUP_CHECK_OFFSET) != 0)
+        {
+            flash_write_status = HAL_ERROR;
+        }
+    }
+    return flash_write_status == HAL_OK;
+}
+
+static bool write_calibration_page(adc_calibration_record_t* record, bool update_factory)
 {
     const float check = calibration_check_value(record, ADC_CALIBRATION_COEFFICIENT_COUNT);
     memcpy(&record->check_bits, &check, sizeof(check));
@@ -858,31 +977,37 @@ static bool write_calibration_record(uint32_t flash_address, adc_calibration_rec
         return false;
     }
 
-    /* Each calibration record contains exactly 30 halfwords. Both share one erase page. */
-    uint16_t record_halfwords[sizeof(adc_calibration_record_t) / sizeof(uint16_t)];
-    memcpy(record_halfwords, record, sizeof(record_halfwords));
-    flash_write_status = write_internal_flash_halfwords(record_halfwords,
-                                                        flash_address,
-                                                        sizeof(record_halfwords) / sizeof(record_halfwords[0]));
-    if (flash_write_status != HAL_OK)
-    {
-        return false;
-    }
-
-    adc_calibration_record_t readback;
 #if B6NEO_DEBUG
     if (internal_flash_is_frozen())
     {
+        flash_write_status = HAL_OK;
         return true;
     }
 #endif
-    read_calibration_record(flash_address, &readback);
-    if (memcmp(record, &readback, sizeof(readback)) != 0)
+    const uint8_t backup  = calibration_backup_validity();
+    const uint8_t primary = calibration_page_validity(STOCK_FACTORY_CALIBRATION_ADDRESS);
+    if (backup != 0 && (primary == 0 || (backup == CALIBRATION_BOTH_VALID && primary != backup)))
     {
-        flash_write_status = HAL_ERROR;
+        /* Boot recovery owns the only complete copy. A calibration save must leave it intact. */
+        flash_write_status = HAL_BUSY;
         return false;
     }
-    return true;
+    if (!back_up_calibration_page())
+    {
+        return false;
+    }
+    const flash_page_patch_t patches[] = {
+        {CALIBRATION_ACTIVE_OFFSET, sizeof(*record), record},
+        {0, sizeof(*record), record},
+    };
+    flash_write_status           = replace_internal_flash_page(STOCK_FACTORY_CALIBRATION_ADDRESS,
+                                                               STOCK_FACTORY_CALIBRATION_ADDRESS,
+                                                               patches,
+                                                               update_factory ? 2 : 1,
+                                                               calibration_commit_offsets,
+                                                               2);
+    primary_calibration_validity = calibration_page_validity(STOCK_FACTORY_CALIBRATION_ADDRESS);
+    return flash_write_status == HAL_OK;
 }
 
 float decode_calibration_coefficient(unsigned coefficient_index)

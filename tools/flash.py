@@ -14,7 +14,7 @@ import time
 
 
 APPLICATION_START = 0x0800C000
-APPLICATION_END = 0x0807E800
+APPLICATION_END = 0x0807E000
 SRAM_START = 0x20000000
 # The factory v1.55 image uses a higher initial stack than the v2.17 updater image.
 MAX_SUPPORTED_STACK_TOP = 0x2000FA98

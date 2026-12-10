@@ -3,8 +3,8 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-    /* Application pages 24-252. See docs/flash-memory-map.md for the reserved pages. */
-    FLASH (rx)  : ORIGIN = 0x0800C000, LENGTH = 0x0807E800 - 0x0800C000
+    /* Application pages 24-251. See docs/flash-memory-map.md for the reserved pages. */
+    FLASH (rx)  : ORIGIN = 0x0800C000, LENGTH = 0x0807E000 - 0x0800C000
 
     /* Keep the SRAM window bounded by the stock initial MSP. */
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x2000EF58 - 0x20000000
@@ -62,7 +62,7 @@ SECTIONS
 }
 
 ASSERT(ORIGIN(FLASH) == 0x0800C000, "Application flash must start after the bootloader")
-ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) <= 0x0807E800, "Application flash overlaps persistent pages")
+ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) <= 0x0807E000, "Application flash overlaps persistent pages")
 ASSERT((LENGTH(FLASH) & 0x7FF) == 0, "Application flash must end on an erase-page boundary")
 ASSERT((ADDR(.isr_vector) & 0x1FF) == 0, "Vector table must be 512-byte aligned")
 ASSERT(SIZEOF(.isr_vector) == 76 * 4, "Expected 16 core vectors and 60 STM32F103xE IRQ vectors")

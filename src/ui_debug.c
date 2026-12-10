@@ -146,9 +146,7 @@ const char* debug_selected_ui_item(b6neo_screen_id_t screen)
     if (screen == B6NEO_SCREEN_CHARGE_SETTING && charge_setting_widgets.cell_count_confirmation.message_box != NULL)
     {
         lv_obj_t* const buttons = lv_mbox_get_btnm(charge_setting_widgets.cell_count_confirmation.message_box);
-        return lv_btnm_get_pressed_btn(buttons) == 0
-                   ? "detected-cell-count-yes"
-                   : "detected-cell-count-no";
+        return lv_btnm_get_pressed_btn(buttons) == 0 ? "detected-cell-count-yes" : "detected-cell-count-no";
     }
     if (charger_fatal_fault() != CHARGER_FAULT_NONE || menu_is_obscured(screen))
     {

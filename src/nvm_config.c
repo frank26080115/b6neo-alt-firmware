@@ -294,8 +294,7 @@ static void restore_pending_factory_settings(void)
         if (write_settings_records() == 0)
         {
             factory_settings_reset_pending = 0;
-            load_factory_calibration_table(ADC_CALIBRATION_COEFFICIENT_COUNT);
-            write_active_calibration_record();
+            restore_factory_calibration();
             if (flash_write_status != 0)
             {
                 factory_settings_reset_pending = 1;

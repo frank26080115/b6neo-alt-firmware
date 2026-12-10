@@ -13,12 +13,12 @@
 #include "middle/pwm.h"
 #include "stm32f1xx_hal.h"
 
-#define PERSISTENT_FLASH_START_ADDRESS 0x0807E800u
+#define PERSISTENT_FLASH_START_ADDRESS 0x0807E000u
 #define PERSISTENT_FLASH_END_ADDRESS   0x08080000u
 
 enum
 {
-    STOCK_FLASH_PAGE_BYTES     = 0x800,
+    STOCK_FLASH_PAGE_BYTES     = INTERNAL_FLASH_PAGE_BYTES,
     STOCK_FLASH_PAGE_HALFWORDS = STOCK_FLASH_PAGE_BYTES / sizeof(uint16_t),
 };
 
@@ -32,8 +32,84 @@ static bool flash_frozen;
 
 static HAL_StatusTypeDef
 program_flash_halfwords(uint32_t flash_address, const uint16_t* source, uint32_t halfword_count);
-static bool begin_flash_write(bool* pwm_was_enabled);
-static void end_flash_write(bool pwm_was_enabled);
+static bool              begin_flash_write(bool* pwm_was_enabled);
+static void              end_flash_write(bool pwm_was_enabled);
+static HAL_StatusTypeDef erase_flash_page(uint32_t page_address);
+static HAL_StatusTypeDef
+program_flash_page(uint32_t page_address, const uint16_t* commit_offsets, unsigned commit_count);
+
+/* Take the source snapshot before erasing, including when source and destination are the same page. */
+HAL_StatusTypeDef replace_internal_flash_page(uint32_t                  destination,
+                                              uint32_t                  source,
+                                              const flash_page_patch_t* patches,
+                                              unsigned                  patch_count,
+                                              const uint16_t*           commit_offsets,
+                                              unsigned                  commit_count)
+{
+    if (destination < PERSISTENT_FLASH_START_ADDRESS || destination >= PERSISTENT_FLASH_END_ADDRESS ||
+        source < PERSISTENT_FLASH_START_ADDRESS || source >= PERSISTENT_FLASH_END_ADDRESS ||
+        destination % STOCK_FLASH_PAGE_BYTES != 0 || source % STOCK_FLASH_PAGE_BYTES != 0)
+    {
+        return HAL_ERROR;
+    }
+    for (unsigned index = 0; index < patch_count; ++index)
+    {
+        if (patches[index].offset + patches[index].size > STOCK_FLASH_PAGE_BYTES)
+        {
+            return HAL_ERROR;
+        }
+    }
+    for (unsigned index = 0; index < commit_count; ++index)
+    {
+        if (commit_offsets[index] % sizeof(uint32_t) != 0 ||
+            commit_offsets[index] + sizeof(uint32_t) > STOCK_FLASH_PAGE_BYTES ||
+            (index != 0 && commit_offsets[index] <= commit_offsets[index - 1]))
+        {
+            return HAL_ERROR;
+        }
+    }
+#if B6NEO_DEBUG
+    if (internal_flash_is_frozen())
+    {
+        return HAL_OK;
+    }
+#endif
+    bool pwm_was_enabled;
+    if (!begin_flash_write(&pwm_was_enabled))
+    {
+        return HAL_BUSY;
+    }
+    copy_flash_halfwords(flash_page_scratch, (const uint16_t*)(uintptr_t)source, sizeof(flash_page_scratch));
+    for (unsigned index = 0; index < patch_count; ++index)
+    {
+        memcpy((uint8_t*)flash_page_scratch + patches[index].offset, patches[index].data, patches[index].size);
+    }
+    const void*       target = (const void*)(uintptr_t)destination;
+    HAL_StatusTypeDef status = HAL_OK;
+    if (memcmp(target, flash_page_scratch, sizeof(flash_page_scratch)) != 0)
+    {
+        status = HAL_FLASH_Unlock();
+        if (status == HAL_OK)
+        {
+            status = erase_flash_page(destination);
+            if (status == HAL_OK)
+            {
+                status = program_flash_page(destination, commit_offsets, commit_count);
+            }
+            const HAL_StatusTypeDef lock_status = HAL_FLASH_Lock();
+            if (status == HAL_OK)
+            {
+                status = lock_status;
+            }
+        }
+        if (status == HAL_OK && memcmp(target, flash_page_scratch, sizeof(flash_page_scratch)) != 0)
+        {
+            status = HAL_ERROR;
+        }
+    }
+    end_flash_write(pwm_was_enabled);
+    return status;
+}
 
 /* Snapshot the whole page before erasing so other records and reserved bytes survive. */
 HAL_StatusTypeDef
@@ -94,13 +170,7 @@ write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, u
         copy_flash_halfwords(flash_page_scratch, (const uint16_t*)(uintptr_t)page_address, sizeof(flash_page_scratch));
         memcpy(&flash_page_scratch[page_byte_offset / sizeof(uint16_t)], source, byte_count);
 
-        FLASH_EraseInitTypeDef erase = {
-            .TypeErase   = FLASH_TYPEERASE_PAGES,
-            .PageAddress = page_address,
-            .NbPages     = 1,
-        };
-        uint32_t erase_error_page;
-        status = HAL_FLASHEx_Erase(&erase, &erase_error_page);
+        status = erase_flash_page(page_address);
         if (status == HAL_OK)
         {
             status = program_flash_halfwords(page_address, flash_page_scratch, STOCK_FLASH_PAGE_HALFWORDS);
@@ -115,6 +185,53 @@ write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, u
 bool internal_flash_write_in_progress(void)
 {
     return flash_write_in_progress;
+}
+
+static HAL_StatusTypeDef erase_flash_page(uint32_t page_address)
+{
+    FLASH_EraseInitTypeDef erase = {
+        .TypeErase   = FLASH_TYPEERASE_PAGES,
+        .PageAddress = page_address,
+        .NbPages     = 1,
+    };
+    uint32_t erase_error_page;
+    return HAL_FLASHEx_Erase(&erase, &erase_error_page);
+}
+
+/* Delay the stock validation words until the rest of the page has been programmed and read back. */
+static HAL_StatusTypeDef
+program_flash_page(uint32_t page_address, const uint16_t* commit_offsets, unsigned commit_count)
+{
+    unsigned start = 0;
+    for (unsigned region = 0; region <= commit_count; ++region)
+    {
+        const unsigned          end     = region < commit_count ? commit_offsets[region] : STOCK_FLASH_PAGE_BYTES;
+        const uint16_t*         data    = flash_page_scratch + start / sizeof(uint16_t);
+        const uint32_t          address = page_address + start;
+        const unsigned          length  = end - start;
+        const HAL_StatusTypeDef status  = program_flash_halfwords(address, data, length / sizeof(uint16_t));
+        if (status != HAL_OK)
+        {
+            return status;
+        }
+        if (memcmp((const void*)(uintptr_t)address, data, length) != 0)
+        {
+            return HAL_ERROR;
+        }
+        start = end + sizeof(uint32_t);
+    }
+    for (unsigned index = 0; index < commit_count; ++index)
+    {
+        const unsigned          offset = commit_offsets[index];
+        const HAL_StatusTypeDef status = program_flash_halfwords(page_address + offset,
+                                                                 flash_page_scratch + offset / sizeof(uint16_t),
+                                                                 sizeof(uint32_t) / sizeof(uint16_t));
+        if (status != HAL_OK)
+        {
+            return status;
+        }
+    }
+    return HAL_OK;
 }
 
 /* 0x08023814 - Program a sequence of 16-bit values through HAL_FLASH_Program. */

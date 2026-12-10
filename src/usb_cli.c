@@ -72,7 +72,12 @@ typedef enum
 } nvm_dump_stage_t;
 
 #if B6NEO_DEBUG
-enum { ADC_TEST_STAGE, ADC_TEST_APPLY, ADC_TEST_STALL };
+enum
+{
+    ADC_TEST_STAGE,
+    ADC_TEST_APPLY,
+    ADC_TEST_STALL
+};
 
 typedef struct
 {
@@ -240,10 +245,16 @@ void usb_cli_init(void)
          .context      = (void*)&adc_others,
          .binding      = set_adc_group},
         {.name = "ta_stage", .help = "Stage ADC overrides.", .tokenizeArgs = true, .binding = control_adc_test},
-        {.name = "ta_apply", .help = "Apply staged ADC values after delay_ms.", .tokenizeArgs = true,
-         .binding = control_adc_test, .context = (void*)ADC_TEST_APPLY},
-        {.name = "sim_stall", .help = "Stall adc1 or adc2 until reboot.", .tokenizeArgs = true,
-         .binding = control_adc_test, .context = (void*)ADC_TEST_STALL},
+        {.name         = "ta_apply",
+         .help         = "Apply staged ADC values after delay_ms.",
+         .tokenizeArgs = true,
+         .binding      = control_adc_test,
+         .context      = (void*)ADC_TEST_APPLY},
+        {.name         = "sim_stall",
+         .help         = "Stall adc1 or adc2 until reboot.",
+         .tokenizeArgs = true,
+         .binding      = control_adc_test,
+         .context      = (void*)ADC_TEST_STALL},
         {.name = "ta_set", .help = "Set one ADC slot by index.", .tokenizeArgs = true, .binding = set_adc_slot},
         {.name         = "sim_pd",
          .help         = "Simulate USB PD: off, none, 27, 65, 100.",
@@ -595,8 +606,8 @@ static void request_debug_draw(EmbeddedCli* cli, char* args, void* context)
 static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context)
 {
     const CliCommandBinding* binding = context;
-    const bool simulated_stall = binding->binding == control_adc_test &&
-                                 (uintptr_t)binding->context == ADC_TEST_STALL && board_outputs_are_simulated();
+    const bool simulated_stall       = binding->binding == control_adc_test &&
+                                       (uintptr_t)binding->context == ADC_TEST_STALL && board_outputs_are_simulated();
     if ((hardware_output_test_is_active() || hardware_bleed_test_is_active() || hardware_test_request.pending) &&
         binding->binding != stop_output && binding->binding != reboot_device && !simulated_stall)
     {
@@ -774,8 +785,8 @@ static bool service_pending_hardware_output_test(void)
 static void control_adc_test(EmbeddedCli* cli, char* args, void* context)
 {
     const unsigned count = embeddedCliGetTokenCount(args);
-    const char* arg = count == 1 ? embeddedCliGetToken(args, 1) : "";
-    bool ok = false;
+    const char*    arg   = count == 1 ? embeddedCliGetToken(args, 1) : "";
+    bool           ok    = false;
     switch ((uintptr_t)context)
     {
     case ADC_TEST_STAGE:

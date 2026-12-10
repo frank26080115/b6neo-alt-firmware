@@ -37,6 +37,7 @@
 void                 run_boot_output_short_test(void);
 void                 schedule_boot_output_leak_check(void);
 bool                 charger_startup_checks_allow_output(void);
+bool                 charger_boot_self_tests_passed(void);
 charger_fault_code_t boot_output_self_test_fault(void);
 
 /* True while the short test owns this SysTick or current sample. */

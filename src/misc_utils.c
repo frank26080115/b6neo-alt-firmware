@@ -44,3 +44,16 @@ int32_t elapsed_hal_ticks(uint32_t start_ms)
     }
     return (int32_t)elapsed_ms;
 }
+
+uint16_t fletcher16(const void* data, size_t length)
+{
+    const uint8_t* bytes = data;
+    uint16_t       sum1  = 0;
+    uint16_t       sum2  = 0;
+    for (size_t index = 0; index < length; ++index)
+    {
+        sum1 = (sum1 + bytes[index]) % 255u;
+        sum2 = (sum2 + sum1) % 255u;
+    }
+    return (uint16_t)((sum2 << 8) | sum1);
+}

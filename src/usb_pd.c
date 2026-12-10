@@ -15,10 +15,10 @@
 
 enum
 {
-    USB_PD_FIRST_STATUS_REGISTER  = 0x00,
-    USB_PD_CONTROL_REGISTER       = 0x20,
-    USB_PD_STATUS_READ_LENGTH     = USB_PD_CONTROL_REGISTER + 1,
-    USB_PD_HAL_ADDRESS            = B6NEO_USB_PD_I2C_ADDRESS_7BIT << 1,
+    USB_PD_FIRST_STATUS_REGISTER = 0x00,
+    USB_PD_CONTROL_REGISTER      = 0x20,
+    USB_PD_STATUS_READ_LENGTH    = USB_PD_CONTROL_REGISTER + 1,
+    USB_PD_HAL_ADDRESS           = B6NEO_USB_PD_I2C_ADDRESS_7BIT << 1,
     /* At 100 kHz, the 33-byte register read takes about 3.24 ms on the wire.
      * The HAL's interrupt-masked final-byte wait has a separate cycle counter. */
     USB_PD_I2C_TIMEOUT_MS         = 5,

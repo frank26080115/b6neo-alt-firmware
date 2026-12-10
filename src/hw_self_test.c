@@ -27,9 +27,9 @@ static volatile boot_output_test_state_t boot_output_test_state;
 static uint32_t                          boot_output_test_started_ms;
 static uint16_t                          boot_output_test_compare;
 
-static void finish_boot_output_short_test(boot_output_test_state_t result);
-static void service_boot_output_short_test(uint16_t adc2_count);
-static void service_boot_output_leak_check(void);
+static void                 finish_boot_output_short_test(boot_output_test_state_t result);
+static void                 service_boot_output_short_test(uint16_t adc2_count);
+static void                 service_boot_output_leak_check(void);
 static charger_fault_code_t boot_output_fault_for_state(boot_output_test_state_t state);
 
 void run_boot_output_short_test(void)
@@ -102,6 +102,11 @@ void schedule_boot_output_leak_check(void)
 bool charger_startup_checks_allow_output(void)
 {
     return boot_output_test_state == BOOT_OUTPUT_CHECKS_COMPLETE || boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING;
+}
+
+bool charger_boot_self_tests_passed(void)
+{
+    return boot_output_test_state == BOOT_OUTPUT_CHECKS_COMPLETE;
 }
 
 charger_fault_code_t boot_output_self_test_fault(void)

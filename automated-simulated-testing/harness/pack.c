@@ -12,6 +12,7 @@ enum {
     CHARGER_FAULT_NONE = 0, CHARGER_FAULT_CONNECTION_BREAK = 3, CHARGER_FAULT_CELL_COUNT = 4,
     CHARGER_FAULT_BATTERY_TYPE = 5, CHARGER_FAULT_ALREADY_CHARGED = 12, CHARGER_FAULT_BALANCE_CONNECTION = 16,
     CHARGER_FAULT_CELL_VOLTAGE_SPREAD = 18, CHARGER_FAULT_ADC_ACQUISITION = 31,
+    CHARGER_FAULT_CALIBRATION_INVALID = 44,
     CHARGER_OUTPUT_IDLE = 0, CHARGER_OUTPUT_CHARGE = 1, CHARGER_OUTPUT_DISCHARGE = 2,
     CHARGER_OUTPUT_DC_POWER = 3, CHARGER_OUTPUT_RESISTANCE_TEST = 5,
     CHARGER_TASK_STATUS_IDLE = 0, CHARGER_TASK_STATUS_COMPLETE = 0xAA,
@@ -58,6 +59,8 @@ static uint32_t balance_power_sum_uw, irq_mask;
 static uint16_t balance_connection_mismatch_ticks, input_supply_baseline_mv;
 static uint16_t active_pd_contract_voltage_mv, active_pd_contract_current_ma;
 static bool pb5, drop_taps_during_start;
+static bool calibration_valid = true;
+static bool calibration_data_is_usable(void) { return calibration_valid; }
 static bool is_zero_volt_discharge_kill(const primary_settings_record_t *settings) { (void)settings; return false; }
 static bool adc_scan_is_ready(void) { return true; }
 static void check_reversed_output_polarity_before_start(void) {}
@@ -202,6 +205,17 @@ static void test_high_cell_bleed(void)
     puts("PASS only the high cell's balance output asserts across two PWM periods");
 }
 
+static void test_invalid_calibration_blocks_start(void)
+{
+    setup_pack();
+    calibration_valid = false;
+    uint8_t fault = 0;
+    assert(!try_start_battery_task(&fault, &charger_runtime_state, &STOCK_PRIMARY_SETTINGS, false));
+    assert(fault == CHARGER_FAULT_CALIBRATION_INVALID && !STOCK_PRIMARY_SETTINGS.fields.task.active_mode && !pb5);
+    calibration_valid = true;
+    puts("PASS invalid calibration prevents an otherwise valid pack from arming");
+}
+
 int main(void)
 {
     test_running_collapse(0);
@@ -210,5 +224,6 @@ int main(void)
     bool cell1 = test_startup_collapse(0);
     bool cell6 = test_startup_collapse(5);
     test_confirmed_count_requires_matching_taps();
+    test_invalid_calibration_blocks_start();
     return !(cell1 && cell6);
 }

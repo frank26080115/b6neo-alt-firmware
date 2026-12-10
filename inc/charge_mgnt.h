@@ -64,6 +64,7 @@ typedef enum
     CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST         = 41,
     CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE        = 42,
     CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT         = 43,
+    CHARGER_FAULT_CALIBRATION_INVALID            = 44,
 } charger_fault_code_t;
 
 /* Shared numeric latch for LCD power handling and automatic monitor entry. */
