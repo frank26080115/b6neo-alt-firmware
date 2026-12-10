@@ -26,6 +26,8 @@ static USBD_HandleTypeDef     usb_device;
 static PCD_HandleTypeDef      usb_pcd;
 static USBD_CDC_HandleTypeDef cdc_class;
 static bool                   cdc_class_allocated;
+static bool                   usb_initialized;
+static bool                   usb_started;
 
 static uint8_t tx_packet[CDC_DATA_FS_IN_PACKET_SIZE];
 static uint8_t rx_packet[CDC_DATA_FS_OUT_PACKET_SIZE];
@@ -90,6 +92,20 @@ static USBD_CDC_ItfTypeDef cdc_interface = {
 // USB CDC Transport
 // -----------------------------------------------------------------------------
 
+void usb_cdc_init_pins(void)
+{
+    GPIO_InitTypeDef route = {
+        .Pin   = B6NEO_USB_ROUTE_SELECT_PIN,
+        .Mode  = GPIO_MODE_OUTPUT_PP,
+        .Pull  = GPIO_NOPULL,
+        .Speed = GPIO_SPEED_FREQ_LOW,
+    };
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_DISCONNECT);
+    HAL_GPIO_Init(B6NEO_USB_ROUTE_SELECT_PORT, &route);
+    HAL_PCDEx_SetConnectionState(&usb_pcd, 0U);
+}
+
 bool usb_cdc_init(void)
 {
     if (USBD_Init(&usb_device, &descriptors, 0U) != USBD_OK)
@@ -97,13 +113,22 @@ bool usb_cdc_init(void)
         return false;
     }
     if (USBD_RegisterClass(&usb_device, &USBD_CDC) == USBD_OK &&
-        USBD_CDC_RegisterInterface(&usb_device, &cdc_interface) == USBD_OK && USBD_Start(&usb_device) == USBD_OK)
+        USBD_CDC_RegisterInterface(&usb_device, &cdc_interface) == USBD_OK)
     {
+        usb_initialized = true;
         return true;
     }
 
     (void)USBD_DeInit(&usb_device);
     return false;
+}
+
+void usb_cdc_start(void)
+{
+    if (usb_initialized && !usb_started && HAL_GetTick() >= USB_DISCONNECT_INTERVAL_MS)
+    {
+        usb_started = USBD_Start(&usb_device) == USBD_OK;
+    }
 }
 
 void usb_cdc_disconnect_for_reset(void)
@@ -227,8 +252,6 @@ USBD_StatusTypeDef USBD_LL_DeInit(USBD_HandleTypeDef* device)
 
 USBD_StatusTypeDef USBD_LL_Start(USBD_HandleTypeDef* device)
 {
-    /* Let the host drop the previous USB device after a bootloader handoff. */
-    HAL_Delay(USB_DISCONNECT_INTERVAL_MS);
     HAL_NVIC_ClearPendingIRQ(USB_LP_CAN1_RX0_IRQn);
     USBD_StatusTypeDef status = usb_status(HAL_PCD_Start(device->pData));
     if (status == USBD_OK)
@@ -322,19 +345,12 @@ void USBD_LL_Delay(uint32_t delay_ms)
 
 void HAL_PCD_MspInit(PCD_HandleTypeDef* pcd)
 {
-    GPIO_InitTypeDef dm = {
-        .Pin  = B6NEO_USB_DM_PIN,
-        .Mode = GPIO_MODE_INPUT,
-        .Pull = GPIO_NOPULL,
-    };
-
-    __HAL_RCC_GPIOA_CLK_ENABLE();
-    HAL_GPIO_Init(B6NEO_USB_DM_PORT, &dm);
     __HAL_RCC_USB_CLK_ENABLE();
     __HAL_RCC_USB_FORCE_RESET();
     __HAL_RCC_USB_RELEASE_RESET();
     HAL_PCDEx_SetConnectionState(pcd, 0U);
-    HAL_NVIC_SetPriority(USB_LP_CAN1_RX0_IRQn, 5U, 0U);
+    /* Preempt ADC DMA so EP0 can accept a new SETUP after status OUT. */
+    HAL_NVIC_SetPriority(USB_LP_CAN1_RX0_IRQn, 0U, 0U);
 }
 
 void HAL_PCD_MspDeInit(PCD_HandleTypeDef* pcd)
@@ -346,7 +362,7 @@ void HAL_PCD_MspDeInit(PCD_HandleTypeDef* pcd)
 
 void HAL_PCDEx_SetConnectionState(PCD_HandleTypeDef* pcd, uint8_t connected)
 {
-    GPIO_InitTypeDef dp = {
+    GPIO_InitTypeDef data = {
         .Pin   = B6NEO_USB_DP_PIN,
         .Mode  = connected ? GPIO_MODE_INPUT : GPIO_MODE_OUTPUT_OD,
         .Pull  = GPIO_NOPULL,
@@ -358,8 +374,11 @@ void HAL_PCDEx_SetConnectionState(PCD_HandleTypeDef* pcd, uint8_t connected)
     {
         HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_DISCONNECT);
         HAL_GPIO_WritePin(B6NEO_USB_DP_PORT, B6NEO_USB_DP_PIN, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(B6NEO_USB_DM_PORT, B6NEO_USB_DM_PIN, GPIO_PIN_RESET);
     }
-    HAL_GPIO_Init(B6NEO_USB_DP_PORT, &dp);
+    HAL_GPIO_Init(B6NEO_USB_DP_PORT, &data);
+    data.Pin = B6NEO_USB_DM_PIN;
+    HAL_GPIO_Init(B6NEO_USB_DM_PORT, &data);
     if (connected)
     {
         HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_MCU);

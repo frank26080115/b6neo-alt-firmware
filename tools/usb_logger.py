@@ -8,6 +8,7 @@ import time
 
 
 USB_ID = (0x1209, 0x0001)
+USB_ENUMERATION_TIMEOUT_S = 25
 START_COMMANDS = {"L": b"log_start\r", "H": b"hwlog_start\r"}
 HEADER_TIMEOUT_S = 5
 
@@ -59,7 +60,7 @@ def detect_port(ports):
 def open_serial_with_retry(serial, ports, port, *, read_timeout):
     if port and port.isdecimal():
         port = f"COM{int(port)}"
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + USB_ENUMERATION_TIMEOUT_S
     last_error = None
     while time.monotonic() < deadline:
         candidate = port

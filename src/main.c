@@ -14,6 +14,7 @@
 #include "lvgl.h"
 #include "middle/lcd.h"
 #include "middle/lv_extras.h"
+#include "middle/usb_cdc.h"
 #include "misc_io.h"
 #include "misc_utils.h"
 #include "nvm_config.h"
@@ -51,7 +52,9 @@ int main(void)
     }
 
     initialize_stock_hal_msp();
+    usb_cdc_init_pins();
     SystemClock_Config();
+    usb_cli_init();
     board_init_gpio();
     board_init_dma_irq();
     board_init_adc1();
@@ -62,7 +65,6 @@ int main(void)
     board_init_i2c1();
     board_init_adc2();
     initialize_application();
-    usb_cli_init();
     firmware_main_loop();
     return 0;
 }
@@ -85,7 +87,11 @@ static void firmware_main_loop(void)
         {
             show_fatal_fault_dialog(fatal_fault);
         }
-        usb_cli_service();
+        if (!startup_splash_is_active() && !startup_warning_active)
+        {
+            usb_cdc_start();
+            usb_cli_service();
+        }
     }
 }
 
@@ -127,7 +133,8 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     }
 #endif
 #if B6NEO_GAME
-    if (game_check_entry_gesture(action, active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active()))
+    if (game_check_entry_gesture(action, active_screen_id == B6NEO_SCREEN_MAIN_CHARGER && !startup_splash_is_active() &&
+                                        !startup_warning_active))
     {
         show_game_screen();
         return false;

@@ -3,6 +3,8 @@
 ## Connect to the charger console
 
 The charger firmware uses USB CDC with development VID/PID `1209:0001`.
+The serial port appears after the startup splash and warning finish. The USB
+logger and simulated test runner allow up to 25 seconds for enumeration.
 On Windows, open the USB Serial Device COM port at 115200 baud. The console
 prints a `.` every three seconds until you submit a command. Use `version`
 to check the connection and display firmware and device IDs.

@@ -3775,7 +3775,8 @@ static void main_charger_screen_refresh_task(lv_task_t* task)
     }
     show_main_screen_fault_overlay_if_pending(dashboard_content_panel);
     /* Independent input transition used for the balance-port-powered meter. */
-    if (input_transition_state == INPUT_TRANSITION_REQUEST_BALANCE_MONITOR && charger_startup_checks_allow_output())
+    if (!startup_warning_active && input_transition_state == INPUT_TRANSITION_REQUEST_BALANCE_MONITOR &&
+        charger_startup_checks_allow_output())
     {
         input_transition_state = INPUT_TRANSITION_ENTERING_BALANCE_MONITOR;
         active_screen_id       = B6NEO_SCREEN_CELL_MONITOR;

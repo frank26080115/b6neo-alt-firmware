@@ -103,7 +103,6 @@ void board_init_gpio(void)
         B6NEO_LCD_REGISTER_SELECT_PIN | B6NEO_LCD_CHIP_SELECT_PIN | B6NEO_LCD_RESET_PIN | B6NEO_LCD_READ_STROBE_PIN |
         B6NEO_BALANCE_CELL_3_PIN | B6NEO_BALANCE_CELL_4_PIN | B6NEO_BALANCE_CELL_5_PIN | B6NEO_BALANCE_CELL_6_PIN;
     const uint16_t power_control_pins = B6NEO_INPUT_PATH_CONTROL_PIN | B6NEO_OUTPUT_ENABLE_PIN;
-    const uint16_t usb_data_pins      = B6NEO_USB_DM_PIN | B6NEO_USB_DP_PIN;
 
     GPIO_InitTypeDef pins = {
         .Mode  = GPIO_MODE_OUTPUT_PP,
@@ -122,8 +121,6 @@ void board_init_gpio(void)
                       lcd_control_and_balance_pins | B6NEO_INPUT_PATH_CONTROL_PIN,
                       GPIO_PIN_RESET);
     set_charger_output_enable(OUTPUT_ENABLE_OFF);
-    /* Keep the MCU off the USB bus until the CDC stack is ready to enumerate. */
-    HAL_GPIO_WritePin(B6NEO_USB_ROUTE_SELECT_PORT, B6NEO_USB_ROUTE_SELECT_PIN, B6NEO_USB_ROUTE_DISCONNECT);
     HAL_GPIO_WritePin(B6NEO_LCD_WRITE_STROBE_PORT, B6NEO_LCD_WRITE_STROBE_PIN, GPIO_PIN_RESET);
 
     pins.Pin = lcd_data_and_balance_pins;
@@ -141,12 +138,9 @@ void board_init_gpio(void)
     pins.Pin  = B6NEO_BUTTON_UP_PIN;
     pins.Mode = GPIO_MODE_INPUT;
     HAL_GPIO_Init(B6NEO_BUTTON_UP_PORT, &pins);
-    pins.Pin   = B6NEO_USB_ROUTE_SELECT_PIN;
-    pins.Mode  = GPIO_MODE_OUTPUT_PP;
-    pins.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(B6NEO_USB_ROUTE_SELECT_PORT, &pins);
 
     pins.Pin   = B6NEO_LCD_WRITE_STROBE_PIN;
+    pins.Mode  = GPIO_MODE_OUTPUT_PP;
     pins.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(B6NEO_LCD_WRITE_STROBE_PORT, &pins);
 
@@ -154,12 +148,6 @@ void board_init_gpio(void)
     pins.Pull  = GPIO_PULLDOWN;
     pins.Speed = GPIO_SPEED_FREQ_MEDIUM;
     HAL_GPIO_Init(B6NEO_OUTPUT_ENABLE_PORT, &pins);
-
-    /* Leave the data pair floating until the USB peripheral connects it. */
-    pins.Pin  = usb_data_pins;
-    pins.Mode = GPIO_MODE_INPUT;
-    pins.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(B6NEO_USB_DM_PORT, &pins);
 }
 
 /* Enable the DMA1 clock and IRQ used by B6NEO_SCAN_ADC_DMA_CHANNEL. */

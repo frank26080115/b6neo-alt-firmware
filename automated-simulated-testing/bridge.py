@@ -6,7 +6,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from usb_logger import USB_ID
+from usb_logger import USB_ENUMERATION_TIMEOUT_S, USB_ID
 
 TRACE = re.compile(r"#,(\d+),SIM_TRACE,(\d+),(\d+)")
 UI_STATE = re.compile(r"(\d+);([^;]+);([^;]+)")
@@ -145,7 +145,7 @@ def open_bridge(serial, port, transcript):
 
 
 def reconnect(serial, ports, old_port, uid, transcript):
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + USB_ENUMERATION_TIMEOUT_S
     last_error = None
     while time.monotonic() < deadline:
         candidates = [p.device for p in ports() if (p.vid, p.pid) == USB_ID]

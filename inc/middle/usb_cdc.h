@@ -4,8 +4,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Start the USB device after the 48 MHz USB clock is configured. */
+/* Isolate the connector and hold both MCU data pins low before clock setup. */
+void usb_cdc_init_pins(void);
+
+/* Initialize the USB device while detached, then start it once startup UI is clear. */
 bool usb_cdc_init(void);
+void usb_cdc_start(void);
 
 /* Detach from the host and let it detect removal. Call with SysTick running. */
 void usb_cdc_disconnect_for_reset(void);
