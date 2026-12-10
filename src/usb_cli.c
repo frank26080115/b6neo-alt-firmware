@@ -10,9 +10,11 @@
 
 #include "b6neo_hardware.h"
 #include "calibration.h"
+#include "charge_mgnt.h"
 #include "chip_info.h"
 #include "middle/adc.h"
 #include "middle/lcd.h"
+#include "middle/pwm.h"
 #include "middle/usb_cdc.h"
 #include "misc_io.h"
 #include "nvm_config.h"
@@ -29,7 +31,6 @@
 #if B6NEO_DEBUG
 #include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
-#include "middle/pwm.h"
 #include "ui_debug.h"
 #endif
 #include "ui_demo.h"
@@ -51,7 +52,7 @@ extern void* _sbrk(ptrdiff_t increment);
 enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
-    CLI_STORAGE_BYTES     = 736 + sizeof(CliCommandBinding) + CLI_UINT_SIZE +
+    CLI_STORAGE_BYTES     = 736 + 2 * sizeof(CliCommandBinding) + CLI_UINT_SIZE +
                             (B6NEO_DEBUG ? (6 + 2 * B6NEO_DEMO) * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
     CLI_OUTPUT_BYTES      = 688,
 };
@@ -154,6 +155,7 @@ static void print_chemistry_preset(unsigned chemistry);
 static void print_secondary_settings(void);
 static bool nvm_record_is_erased(const uint8_t* bytes, size_t size);
 static void stop_output(EmbeddedCli* cli, char* args, void* context);
+static void reboot_device(EmbeddedCli* cli, char* args, void* context);
 static void emulate_button(EmbeddedCli* cli, char* args, void* context);
 static bool read_input(void);
 static void set_log_mode(EmbeddedCli* cli, char* args, void* context);
@@ -189,6 +191,7 @@ void usb_cli_init(void)
         {.name = "version", .help = "Show firmware and device IDs.", .binding = print_version},
         {.name = "nvm_dump", .help = "Show saved calibration and settings.", .binding = start_nvm_dump},
         {.name = "stop", .help = "Stop charger output.", .binding = stop_output},
+        {.name = "reboot", .help = "Stop output and reboot the charger.", .binding = reboot_device},
         {.name = "debug_draw", .help = "Dump one full LCD redraw.", .binding = request_debug_draw},
         {.name    = "log_start",
          .help    = "Log status CSV at 500 ms.",
@@ -538,6 +541,22 @@ static void stop_output(EmbeddedCli* cli, char* args, void* context)
     embeddedCliPrint(cli, stop_charging_from_console() ? "OK stopped" : "OK already idle");
 }
 
+static void reboot_device(EmbeddedCli* cli, char* args, void* context)
+{
+    (void)context;
+    if (args != NULL && *args != '\0')
+    {
+        embeddedCliPrint(cli, "ERR: reboot takes no arguments");
+        return;
+    }
+
+    /* Keep output-control interrupts from re-enabling anything before reset. */
+    __disable_irq();
+    stop_charger_output_and_clear_mode();
+    stop_output_pwm_channels();
+    NVIC_SystemReset();
+}
+
 static void request_debug_draw(EmbeddedCli* cli, char* args, void* context)
 {
     (void)context;
@@ -555,7 +574,7 @@ static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context
 {
     const CliCommandBinding* binding = context;
     if ((hardware_output_test_is_active() || hardware_bleed_test_is_active() || hardware_test_request.pending) &&
-        binding->binding != stop_output)
+        binding->binding != stop_output && binding->binding != reboot_device)
     {
         embeddedCliPrint(cli, "ERR: Hardware test running; use stop to cancel");
         return;

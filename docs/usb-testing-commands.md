@@ -12,6 +12,7 @@ to check the connection and display firmware and device IDs.
 | `version` | Show firmware and device IDs. |
 | `nvm_dump` | Print the saved factory calibration and both settings records as hex and decoded values. |
 | `stop` | Stop charger output. |
+| `reboot` | Shut down charger output and restart the firmware. The USB serial port disconnects during reset. |
 | `debug_draw` | Force a full LCD redraw and dump its pixel data over USB. |
 | `plus`, `minus`, `confirm` | Queue a short button press. |
 | `plus-hold`, `minus-hold`, `confirm-hold` | Queue one hold event. |
