@@ -1,0 +1,28 @@
+{
+  "id": "fault_adc2_overvoltage",
+  "description": "ADC2 alone reports 29.5 V during charge and trips the fast consecutive-sample guard.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 3,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "steps": [
+    {
+      "name": "ADC2 guard voltage",
+      "set": {
+        "adc2_mv": 29500
+      },
+      "fault_codes": [
+        10
+      ],
+      "within_ms": 14,
+      "min_ms": 10
+    }
+  ]
+}

@@ -9,6 +9,7 @@ import sys
 
 from bridge import Bridge, ProtocolError, TRACE, reconnect
 from charge_case import CaseFailure, require, run_charge_case, validate_charge_case
+from fault_case import run_fault_case, validate_fault_case
 from simulation import elapsed
 from usb_logger import open_serial_with_retry
 
@@ -35,9 +36,12 @@ def load_cases(directory):
         if not re.fullmatch(r"[a-z0-9_]+", case_id) or case_id in seen_ids:
             raise ValueError(f"{path.name}: invalid or duplicate case ID")
         seen_ids.add(case_id)
-        if case["kind"] == "normal_charge":
+        if case["kind"] in ("normal_charge", "charge_fault"):
             try:
-                validate_charge_case(case)
+                if case["kind"] == "charge_fault":
+                    validate_fault_case(case)
+                else:
+                    validate_charge_case(case)
             except (KeyError, TypeError, ValueError) as error:
                 raise ValueError(f"{path.name}: {error}") from error
             cases[case_id] = case
@@ -164,7 +168,7 @@ def run_watchdog_case(bridge, case):
                 pb5_off_ms=pb5_off, pwm_off_ms=pwm_off, snapshot=fault, settled=settled)
 
 
-def run_suite(serial, ports, port, selected, output):
+def run_suite(serial, ports, port, selected, output, *, reset_first=False):
     output.mkdir(parents=True, exist_ok=False)
     results = {}
     with (output / "usb.log").open("w", encoding="utf-8", buffering=1) as transcript:
@@ -172,8 +176,8 @@ def run_suite(serial, ports, port, selected, output):
         try:
             port = bridge.console.port
             uid = bridge.identity()
-            print(f"B6neo {uid} on {port}. Watchdog cases reset the charger.")
-            reset_required = False
+            print(f"B6neo {uid} on {port}. Cases that leave a fault reset before the next case.")
+            reset_required = reset_first
             for case_id, case in selected.items():
                 evidence = None
                 result = None
@@ -189,6 +193,8 @@ def run_suite(serial, ports, port, selected, output):
                         port = bridge.console.port
                     if watchdog:
                         evidence = run_watchdog_case(bridge, case)
+                    elif case["kind"] == "charge_fault":
+                        evidence = run_fault_case(bridge, case)
                     else:
                         evidence = run_charge_case(bridge, case)
                     result = dict(status="PASS", evidence=evidence)
@@ -206,13 +212,16 @@ def run_suite(serial, ports, port, selected, output):
                                           earlier_result=result)
 
                 results[case_id] = dict(result, case=case)
-                reset_required = watchdog or result["status"] != "PASS"
+                reset_required = case["kind"] != "normal_charge" or result["status"] != "PASS"
                 (output / "results.json").write_text(json.dumps({"uid": uid, "cases": results}, indent=2) + "\n",
                                                     encoding="utf-8")
                 if result["status"] != "PASS":
                     detail = result["detail"]
                 elif case["kind"] == "normal_charge":
                     detail = f"{evidence['median_current_ma']:g} mA over {evidence['steady_ms']} ms"
+                elif case["kind"] == "charge_fault":
+                    trip = evidence["steps"][-1]
+                    detail = f"fault {trip['fault']['code']} after {trip['latency_ms']} ms, output stayed off"
                 else:
                     detail = f"{evidence['stale_age_ms']} ms stale data"
                 print(f"{result['status']} {case_id}: {detail}")
@@ -230,7 +239,9 @@ def main():
     selection.add_argument("--case", action="append", help="case ID or expanded variant ID (repeatable)")
     selection.add_argument("--all", action="store_true", help="run every case")
     selection.add_argument("--normal-charge", action="store_true", help="run the normal-charge cases only")
+    selection.add_argument("--charge-faults", action="store_true", help="run the in-charge fault sequences only")
     parser.add_argument("--port", help="COM port or number (autodetected if omitted)")
+    parser.add_argument("--reset-first", action="store_true", help="reboot before the first case to clear a prior fault")
     parser.add_argument("--output-dir", type=Path, help="new directory for the transcript and results")
     args = parser.parse_args()
     try:
@@ -243,6 +254,8 @@ def main():
         requested = cases if args.all else args.case
         if args.normal_charge:
             requested = [key for key, case in cases.items() if case["kind"] == "normal_charge"]
+        if args.charge_faults:
+            requested = [key for key, case in cases.items() if case["kind"] == "charge_fault"]
         for key in requested:
             matches = {name: case for name, case in cases.items() if name == key or case["id"] == key}
             if not matches:
@@ -260,7 +273,7 @@ def main():
         output = args.output_dir or Path("build") / "sim-tests" / datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
         print("Use an unloaded charger with no battery or load on its output.")
         print(f"Evidence: {output}")
-        return run_suite(serial, list_ports.comports, args.port, selected, output)
+        return run_suite(serial, list_ports.comports, args.port, selected, output, reset_first=args.reset_first)
     except (OSError, ProtocolError, KeyError, TypeError, ValueError) as error:
         print(f"Test setup failed: {error}", file=sys.stderr)
         return 2

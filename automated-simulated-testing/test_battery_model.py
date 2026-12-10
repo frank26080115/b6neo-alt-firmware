@@ -1,9 +1,13 @@
 """Offline checks for the model and the normal-charge fixture catalogue."""
 
 from collections import Counter
+from io import StringIO
 import unittest
 
 from battery.battery_factory import PROFILES, make_battery
+from bridge import Bridge
+from charge_case import AdcFrame, AdcScale, CaseFailure
+from fault_case import make_step_frame, verify_shutdown
 from power_supply import PowerSupply
 from run_tests import CASES_DIR, load_cases
 from simulation import Actuators, Simulation
@@ -74,6 +78,39 @@ class BatteryTests(unittest.TestCase):
         high = model.advance(Actuators(50, True, 1, 1, 1040, 1409, 1439, 0))
         self.assertLess(low.current_ma, high.current_ma)
         self.assertGreater(high.output_mv, high.input_mv)
+
+    def test_cell_short_changes_one_tap_and_the_pack_sense_voltage(self):
+        scale = AdcScale((2,) * 6, 8, 10, 8, 2048)
+        base = AdcFrame((1900,) * 6, 2500, 2280, 2100, 2280)
+        short = make_step_frame(base, scale, {"cell_mv": {"3": 50}})
+        self.assertEqual(short.cells, (1900, 1900, 25, 1900, 1900, 1900))
+        self.assertEqual((short.output_count, short.adc2_count), (1905, 1905))
+        unplugged = make_step_frame(base, scale, {"balance_connected": False})
+        self.assertEqual(unplugged.cells, (0,) * 6)
+        self.assertEqual(unplugged.output_count, base.output_count)
+        self.assertEqual(make_step_frame(base, scale, {"adc2_mv": 29500}).output_count, base.output_count)
+        self.assertEqual(make_step_frame(base, scale, {}), base)
+
+    def test_shutdown_assertion_rejects_a_reenabled_output(self):
+        bridge = Bridge(None, StringIO())
+        row = dict(millis="110", task_active="0", output_mode="0", balance_pins="0", gpio_output="0",
+                   buck_ccr_arr="0/1439", boost_ccr_arr="0/1439", input_fault="0", output_fault="18")
+        bridge.lines = ["hardware", "#,120,SIM_TRACE,3,1"]
+        bridge.hardware = {0: row}
+        with self.assertRaisesRegex(CaseFailure, "re-enabled"):
+            verify_shutdown(bridge, 0, 100, 1, 120, [18])
+
+    def test_shutdown_requires_reset_latch_only_for_fatal_case(self):
+        bridge = Bridge(None, StringIO())
+        row = dict(task_active="0", output_mode="0", balance_pins="0", gpio_output="0",
+                   buck_ccr_arr="0/1439", boost_ccr_arr="0/1439", input_fault="0", output_fault="35")
+        bridge.lines = ["hardware", "#,120,SIM_TRACE,1,2", "hardware", "hardware"]
+        bridge.hardware = {0: dict(row, millis="110"),
+                           2: dict(row, millis="320", output_fault="0"),
+                           3: dict(row, millis="520", output_fault="0")}
+        self.assertEqual(verify_shutdown(bridge, 0, 100, 1, 120, [35])["first_idle_ms"], 110)
+        with self.assertRaisesRegex(CaseFailure, "fault cleared"):
+            verify_shutdown(bridge, 0, 100, 1, 120, [35], latched=True)
 
 
 if __name__ == "__main__":

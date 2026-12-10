@@ -31,25 +31,28 @@ class AdcFrame:
     input_count: int
     output_count: int
     current_count: int
+    adc2_count: int
+    thermistor_count: int = 1800
 
-    def apply(self, bridge, previous=None):
-        if self == previous:
+    def apply(self, bridge, previous=None, *, force=False):
+        if self == previous and not force:
             return
         bridge.command("ta_stage")
-        if previous is None:
-            bridge.command("ta_others -1 1800 0")
+        if previous is None or self.thermistor_count != previous.thermistor_count:
+            bridge.command(f"ta_others -1 {self.thermistor_count} 0")
         if previous is None or self.cells != previous.cells:
             bridge.command("ta_cells " + " ".join(map(str, self.cells)))
-        bridge.command(f"ta_io {self.input_count} {self.output_count} {self.current_count} {self.output_count}")
+        bridge.command(f"ta_io {self.input_count} {self.output_count} {self.current_count} {self.adc2_count}")
         since = len(bridge.lines)
         bridge.command("ta_apply 0")
-        bridge.wait_trace(since, ADC_APPLIED)
+        return bridge.wait_trace(since, ADC_APPLIED)
 
     def matches(self, row):
         return (int(row["adc1_input_voltage_x16"]) == self.input_count * 16
                 and int(row["adc1_output_voltage_x16"]) == self.output_count * 16
-                and int(row["adc2_output_voltage_raw"]) == self.output_count
+                and int(row["adc2_output_voltage_raw"]) == self.adc2_count
                 and int(row["adc1_output_current_x16"]) == self.current_count * 16
+                and int(row["adc1_thermistor_x16"]) == self.thermistor_count * 16
                 and all(int(row[f"adc1_cell_{index}_x16"]) == count * 16
                         for index, count in enumerate(self.cells, 1)))
 
@@ -63,10 +66,19 @@ class AdcScale:
     current_zero: float
 
     def frame(self, readings):
+        output_count = adc_count(readings.output_mv / self.output_gain)
         return AdcFrame(tuple(adc_count(mv / gain) for mv, gain in zip(readings.cell_mv, self.cell_gains)),
                         adc_count(readings.input_mv / self.input_gain),
-                        adc_count(readings.output_mv / self.output_gain),
-                        adc_count(readings.current_ma / self.current_gain + self.current_zero))
+                        output_count, adc_count(readings.current_ma / self.current_gain + self.current_zero),
+                        output_count)
+
+
+@dataclass
+class RunningCharge:
+    simulation: Simulation
+    scale: AdcScale
+    frame: AdcFrame
+    steady: dict
 
 
 def validate_charge_case(case):
@@ -91,6 +103,19 @@ def validate_charge_case(case):
 
 
 def run_charge_case(bridge, case):
+    charge = start_steady_charge(bridge, case)
+    bridge.command("stop")
+    rest_frame = charge.scale.frame(Simulation(charge.simulation.battery).measurements)
+    rest_frame.apply(bridge, charge.frame)
+    idle = wait_for_frame(bridge, rest_frame, settle_ms=250)
+    check_output_idle(idle)
+    return dict(charge.steady, stopped=idle, adc_scale=asdict(charge.scale),
+                initial_cells=[dict(soc=cell.initial_soc, capacity_mah=cell.capacity_mah,
+                                    resistance_mohm=cell.resistance_mohm)
+                               for cell in charge.simulation.battery.cells])
+
+
+def start_steady_charge(bridge, case):
     pack = make_battery(case["pack"])
     simulation = Simulation(pack)
     settings = case["settings"]
@@ -111,15 +136,9 @@ def run_charge_case(bridge, case):
     configure_charge(bridge, chemistry, len(pack.cells), settings)
     since = len(bridge.lines)
     bridge.command("confirm", expected="OK queued")
-    result = check_regulation(bridge, since, simulation, scale, initial_frame, chemistry, settings["charge_current_ma"])
-    bridge.command("stop")
-    rest_frame = scale.frame(Simulation(pack).measurements)
-    rest_frame.apply(bridge)
-    idle = wait_for_frame(bridge, rest_frame, settle_ms=250)
-    check_output_idle(idle)
-    return dict(result, stopped=idle, adc_scale=asdict(scale),
-                initial_cells=[dict(soc=cell.initial_soc, capacity_mah=cell.capacity_mah,
-                                    resistance_mohm=cell.resistance_mohm) for cell in pack.cells])
+    last_frame, steady = check_regulation(bridge, since, simulation, scale, initial_frame, chemistry,
+                                          settings["charge_current_ma"])
+    return RunningCharge(simulation, scale, last_frame, steady)
 
 
 def adc_count(value):
@@ -137,8 +156,9 @@ def measure_adc_scale(bridge, baseline):
     require(input_count > 0 and input_mv >= 7500, "No usable input ADC reference after boot")
     input_gain = input_mv / input_count
     cell_count, output_count = PROBE_COUNTS
-    probe_a = AdcFrame((cell_count,) * 6, adc_count(POWER_PROFILE_MV / input_gain), output_count, zero_count + 32)
-    probe_b = AdcFrame(probe_a.cells, probe_a.input_count, output_count, zero_count + 128)
+    probe_a = AdcFrame((cell_count,) * 6, adc_count(POWER_PROFILE_MV / input_gain), output_count,
+                       zero_count + 32, output_count)
+    probe_b = AdcFrame(probe_a.cells, probe_a.input_count, output_count, zero_count + 128, output_count)
     probe_a.apply(bridge)
     first = wait_for_frame(bridge, probe_a, settle_ms=700)
     probe_b.apply(bridge, probe_a)
@@ -281,9 +301,10 @@ def check_regulation(bridge, since, simulation, scale, frame, chemistry, current
                 and state.ccr1 and state.ccr2):
             steady.append((state.millis, measured))
             if elapsed(state.millis, steady[0][0]) >= STEADY_MS:
-                return dict(steady_ms=elapsed(state.millis, steady[0][0]),
+                return frame, dict(steady_ms=elapsed(state.millis, steady[0][0]),
                             steady_samples=len(steady), median_current_ma=median(value for _, value in steady),
-                            final_soc=[cell.soc for cell in simulation.battery.cells], regulation=row)
+                            final_soc=[cell.soc for cell in simulation.battery.cells],
+                            regulation_index=index, regulation=row)
         else:
             steady.clear()
         new_frame = scale.frame(readings)

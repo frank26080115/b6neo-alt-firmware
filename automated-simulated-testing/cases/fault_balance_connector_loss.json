@@ -1,0 +1,28 @@
+{
+  "id": "fault_balance_connector_loss",
+  "description": "All balance taps disappear during charge while the main pack voltage stays steady.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 3,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "steps": [
+    {
+      "name": "balance connector removed",
+      "set": {
+        "balance_connected": false
+      },
+      "fault_codes": [
+        16
+      ],
+      "within_ms": 1450,
+      "min_ms": 850
+    }
+  ]
+}

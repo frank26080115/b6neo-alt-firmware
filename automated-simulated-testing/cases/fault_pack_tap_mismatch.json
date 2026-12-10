@@ -1,0 +1,28 @@
+{
+  "id": "fault_pack_tap_mismatch",
+  "description": "Pack terminal reading falls 1.85 V while all three taps remain valid.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 3,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "steps": [
+    {
+      "name": "pack and tap readings disagree",
+      "set": {
+        "pack_delta_mv": -1850
+      },
+      "fault_codes": [
+        4
+      ],
+      "within_ms": 1450,
+      "min_ms": 880
+    }
+  ]
+}

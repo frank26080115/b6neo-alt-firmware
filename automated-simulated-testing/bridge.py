@@ -115,15 +115,17 @@ class Bridge:
             return None
         return self.wait(match, since=since, timeout=timeout, description=f"trace event {event} value {value}")
 
-    def wait_fault(self, since):
-        def match(index, line):
-            fields = line.split(",")
-            if fields[:1] != ["#"] or fields[2:3] != ["FAULT"]:
-                return None
-            if len(fields) != len(FAULT_COLUMNS) + 3:
-                raise ProtocolError(f"Unrecognized fault snapshot: {line}")
-            return index, int(fields[1]), dict(zip(FAULT_COLUMNS, map(int, fields[3:])))
-        return self.wait(match, since=since, description="fault snapshot")
+    @staticmethod
+    def fault_record(index, line):
+        fields = line.split(",")
+        if fields[:1] != ["#"] or fields[2:3] != ["FAULT"]:
+            return None
+        if len(fields) != len(FAULT_COLUMNS) + 3:
+            raise ProtocolError(f"Unrecognized fault snapshot: {line}")
+        return index, int(fields[1]), dict(zip(FAULT_COLUMNS, map(int, fields[3:])))
+
+    def wait_fault(self, since, timeout=3):
+        return self.wait(self.fault_record, since=since, timeout=timeout, description="fault snapshot")
 
     def reboot(self, ports):
         self.send("reboot")

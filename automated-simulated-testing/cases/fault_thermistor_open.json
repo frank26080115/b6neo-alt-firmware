@@ -1,0 +1,35 @@
+{
+  "id": "fault_thermistor_open",
+  "description": "Thermistor reads 4090 without tripping, then a reading of 4094 latches the sensor fault.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 3,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "steps": [
+    {
+      "name": "highest valid thermistor count",
+      "set": {
+        "thermistor_count": 4090
+      },
+      "healthy_ms": 300
+    },
+    {
+      "name": "open thermistor",
+      "set": {
+        "thermistor_count": 4094
+      },
+      "fault_codes": [
+        35
+      ],
+      "latched": true,
+      "within_ms": 5
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "fault_cell_short_6s",
+  "description": "Cell 3 of a 6S LiPo collapses to 50 mV during stable charging.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 6,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "steps": [
+    {
+      "name": "cell 3 short",
+      "set": {
+        "cell_mv": {
+          "3": 50
+        }
+      },
+      "fault_codes": [
+        4,
+        16
+      ],
+      "within_ms": 1450,
+      "min_ms": 700
+    }
+  ]
+}

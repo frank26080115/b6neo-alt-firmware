@@ -1,0 +1,45 @@
+{
+  "id": "fault_cell_spread_debounce",
+  "description": "A brief 700 mV cell sag recovers, then a sustained repetition trips cell voltage spread.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 3,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "steps": [
+    {
+      "name": "brief cell 2 sag",
+      "set": {
+        "cell_drop_mv": {
+          "2": 700
+        }
+      },
+      "healthy_ms": 250,
+      "max_ms": 650
+    },
+    {
+      "name": "healthy taps restored",
+      "set": {},
+      "healthy_ms": 1200
+    },
+    {
+      "name": "sustained cell 2 sag",
+      "set": {
+        "cell_drop_mv": {
+          "2": 700
+        }
+      },
+      "fault_codes": [
+        18
+      ],
+      "within_ms": 1400,
+      "min_ms": 880
+    }
+  ]
+}

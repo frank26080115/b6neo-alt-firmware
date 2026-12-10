@@ -1,0 +1,35 @@
+{
+  "id": "fault_pd_loss_input_sag",
+  "description": "Charge survives loss of PD at 20 V and then stops when the input falls to 14 V.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 3,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "steps": [
+    {
+      "name": "PD contract lost with voltage held",
+      "set": {
+        "pd": "none"
+      },
+      "healthy_ms": 1200
+    },
+    {
+      "name": "input sags with PD still lost",
+      "set": {
+        "pd": "none",
+        "input_mv": 14000
+      },
+      "fault_codes": [
+        1
+      ],
+      "within_ms": 450
+    }
+  ]
+}
