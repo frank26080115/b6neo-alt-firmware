@@ -8,9 +8,6 @@
 
 #include "charge_mgnt.h"
 #include "init.h"
-#include "middle/adc.h"
-#include "middle/board_outputs.h"
-#include "middle/pwm.h"
 #include "stm32f1xx_hal.h"
 
 #define PERSISTENT_FLASH_START_ADDRESS 0x0807E000u
@@ -32,8 +29,7 @@ static bool flash_frozen;
 
 static HAL_StatusTypeDef
 program_flash_halfwords(uint32_t flash_address, const uint16_t* source, uint32_t halfword_count);
-static bool              begin_flash_write(bool* pwm_was_enabled);
-static void              end_flash_write(bool pwm_was_enabled);
+static bool              begin_flash_write(void);
 static HAL_StatusTypeDef erase_flash_page(uint32_t page_address);
 static HAL_StatusTypeDef
 program_flash_page(uint32_t page_address, const uint16_t* commit_offsets, unsigned commit_count);
@@ -74,8 +70,7 @@ HAL_StatusTypeDef replace_internal_flash_page(uint32_t                  destinat
         return HAL_OK;
     }
 #endif
-    bool pwm_was_enabled;
-    if (!begin_flash_write(&pwm_was_enabled))
+    if (!begin_flash_write())
     {
         return HAL_BUSY;
     }
@@ -107,7 +102,7 @@ HAL_StatusTypeDef replace_internal_flash_page(uint32_t                  destinat
             status = HAL_ERROR;
         }
     }
-    end_flash_write(pwm_was_enabled);
+    flash_write_in_progress = false;
     return status;
 }
 
@@ -147,8 +142,7 @@ write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, u
         ++erased_halfwords;
     }
 
-    bool pwm_was_enabled;
-    if (!begin_flash_write(&pwm_was_enabled))
+    if (!begin_flash_write())
     {
         return HAL_BUSY;
     }
@@ -156,7 +150,7 @@ write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, u
     HAL_StatusTypeDef status = HAL_FLASH_Unlock();
     if (status != HAL_OK)
     {
-        end_flash_write(pwm_was_enabled);
+        flash_write_in_progress = false;
         return status;
     }
 
@@ -178,7 +172,7 @@ write_internal_flash_halfwords(const uint16_t* source, uint32_t flash_address, u
     }
 
     const HAL_StatusTypeDef lock_status = HAL_FLASH_Lock();
-    end_flash_write(pwm_was_enabled);
+    flash_write_in_progress             = false;
     return status == HAL_OK ? lock_status : status;
 }
 
@@ -264,9 +258,9 @@ void copy_flash_halfwords(uint16_t* destination, const uint16_t* source, int byt
     }
 }
 
-static bool begin_flash_write(bool* pwm_was_enabled)
+static bool begin_flash_write(void)
 {
-    /* Flash erase/program stalls flash-resident protection handlers. Keep every output off until flash is locked. */
+    /* Flash stalls protection handlers. Admit only an idle stage and leave the PWM timer state alone. */
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
     const bool can_write = !flash_write_in_progress && charger_outputs_are_idle();
@@ -274,28 +268,9 @@ static bool begin_flash_write(bool* pwm_was_enabled)
     {
         flash_write_in_progress = true;
         set_balance_discharge_mask(0);
-        *pwm_was_enabled = output_pwm_timer.Instance != NULL && (output_pwm_timer.Instance->BDTR & TIM_BDTR_MOE) != 0;
-        if (*pwm_was_enabled)
-        {
-            __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(&output_pwm_timer);
-        }
     }
     __set_PRIMASK(interrupt_mask);
     return can_write;
-}
-
-static void end_flash_write(bool pwm_was_enabled)
-{
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
-    if (pwm_was_enabled && !board_outputs_are_simulated() && !adc_acquisition_fault_latched() &&
-        !charger_fault_is_active() && charger_outputs_are_idle())
-    {
-        /* Restore the pre-write timer state at zero duty. PB5 stays off. */
-        __HAL_TIM_MOE_ENABLE(&output_pwm_timer);
-    }
-    flash_write_in_progress = false;
-    __set_PRIMASK(interrupt_mask);
 }
 
 // -----------------------------------------------------------------------------

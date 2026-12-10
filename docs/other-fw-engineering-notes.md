@@ -108,8 +108,9 @@ Source organization is described in the [code layout guide](code-layout-policy.m
 
 ### Settings and flashing
 
-- Settings and calibration saves wait until the charger outputs are idle.
-  The flash writer rejects writes that cross an erase-page boundary.
+- Pending settings are saved before starting charger output, output tests, or calibration.
+  Calibration results are saved after capture with the outputs idle. The flash
+  writer leaves the idle TIM1 configuration alone and rejects cross-page writes.
   [Settings](../src/nvm_config.c), [calibration](../src/calibration.c), [flash writer](../src/middle/flash_nvm.c)
 - Calibration saves now verify a separate page backup before rewriting the stock
   calibration page. Boot can restore the backup after the output self-tests pass.

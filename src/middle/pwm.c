@@ -44,8 +44,7 @@ void start_output_pwm_channels(void)
     if (!adc_acquisition_fault_latched() && !charger_fault_is_active() && !internal_flash_write_in_progress() &&
         !simulate_power_pwm_enable(true))
     {
-        /* Flash writes can leave MOE clear while the HAL channels are still marked busy. In that state the HAL
-         * start calls reject the request, even though CCR writes still succeed. Re-arm from stopped channels. */
+        /* If MOE is clear while HAL channels are still busy, re-arm from stopped channels. */
         const uint32_t enabled_channels = TIM_CCER_CC1E | TIM_CCER_CC1NE | TIM_CCER_CC2E | TIM_CCER_CC2NE;
         if ((output_pwm_timer.Instance->BDTR & TIM_BDTR_MOE) == 0 &&
             (output_pwm_timer.Instance->CCER & enabled_channels) != 0)

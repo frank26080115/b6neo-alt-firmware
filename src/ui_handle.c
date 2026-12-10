@@ -1393,13 +1393,19 @@ static void request_charge_setting_start(void)
 
 static void start_charge_setting_task(uint8_t confirmed_series_cells)
 {
+    if (factory_settings_reset_pending)
+    {
+        service_pending_settings();
+    }
     primary_settings_record_t* const      settings                  = &STOCK_PRIMARY_SETTINGS;
     battery_task_settings_prefix_t* const task                      = &settings->fields.task;
     const uint8_t                         saved_count               = task->working_series_cells;
     const uint8_t                         previous_configured_count = task->configured_series_cells;
+    const uint8_t                         previous_remembered_count = task->remembered_series_cells[task->chemistry];
     if (confirmed_series_cells != 0)
     {
-        task->working_series_cells = confirmed_series_cells;
+        task->working_series_cells                     = confirmed_series_cells;
+        task->remembered_series_cells[task->chemistry] = confirmed_series_cells;
     }
     STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
     STOCK_LITHIUM_STORAGE_TIMER_STARTED = 0;
@@ -1408,9 +1414,11 @@ static void start_charge_setting_task(uint8_t confirmed_series_cells)
                                 settings,
                                 confirmed_series_cells != 0))
     {
-        task->working_series_cells                = saved_count;
-        task->configured_series_cells             = previous_configured_count;
-        charge_setting_widgets.start_fault_dialog = build_charge_start_fault_dialog(charge_setting_screen_root);
+        task->working_series_cells                     = saved_count;
+        task->configured_series_cells                  = previous_configured_count;
+        task->remembered_series_cells[task->chemistry] = previous_remembered_count;
+        settings_save_pending                          = 1;
+        charge_setting_widgets.start_fault_dialog      = build_charge_start_fault_dialog(charge_setting_screen_root);
         lv_mbox_stop_auto_close(charge_setting_widgets.start_fault_dialog);
         charge_setting_widgets.key_target  = charge_setting_widgets.start_fault_dialog;
         charge_setting_widgets.roller_open = 1;
@@ -1418,14 +1426,9 @@ static void start_charge_setting_task(uint8_t confirmed_series_cells)
     }
     else
     {
-        if (confirmed_series_cells != 0)
-        {
-            task->remembered_series_cells[task->chemistry] = confirmed_series_cells;
-        }
         reset_battery_task_cycle_history();
         leave_charge_setting_screen();
     }
-    settings_save_pending = 1;
 }
 
 /* 0x0801B600 - Open the submenu for the activated row or pop the screen stack for Back. */

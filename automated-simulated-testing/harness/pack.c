@@ -59,6 +59,17 @@ static uint32_t balance_power_sum_uw, irq_mask;
 static uint16_t balance_connection_mismatch_ticks, input_supply_baseline_mv;
 static uint16_t active_pd_contract_voltage_mv, active_pd_contract_current_ma;
 static bool pb5, drop_taps_during_start;
+static bool settings_save_pending, factory_settings_reset_pending, fault_during_settings_save;
+static unsigned settings_saves;
+static bool charger_fault_is_active(void) { return charger_input_state.fault_code != CHARGER_FAULT_NONE; }
+static void service_pending_settings(void)
+{
+    assert(STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE && !pb5);
+    assert(settings_save_pending && irq_mask == 0);
+    settings_save_pending = false;
+    ++settings_saves;
+    if (fault_during_settings_save) charger_input_state.fault_code = CHARGER_FAULT_CONNECTION_BREAK;
+}
 static bool calibration_valid = true;
 static bool calibration_data_is_usable(void) { return calibration_valid; }
 static bool is_zero_volt_discharge_kill(const primary_settings_record_t *settings) { (void)settings; return false; }
@@ -216,6 +227,23 @@ static void test_invalid_calibration_blocks_start(void)
     puts("PASS invalid calibration prevents an otherwise valid pack from arming");
 }
 
+static void test_settings_saved_before_start(void)
+{
+    setup_pack();
+    const unsigned before = settings_saves;
+    uint8_t fault = 0;
+    assert(try_start_battery_task(&fault, &charger_runtime_state, &STOCK_PRIMARY_SETTINGS, false));
+    assert(settings_saves == before + 1 && STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_ACTIVE);
+
+    setup_pack();
+    fault_during_settings_save = true;
+    assert(!try_start_battery_task(&fault, &charger_runtime_state, &STOCK_PRIMARY_SETTINGS, false));
+    assert(settings_saves == before + 2 && !STOCK_PRIMARY_SETTINGS.fields.task.active_mode && !pb5);
+    charger_input_state.fault_code = CHARGER_FAULT_NONE;
+    fault_during_settings_save = false;
+    puts("PASS task settings save before arming and a fault during the save blocks startup");
+}
+
 int main(void)
 {
     test_running_collapse(0);
@@ -225,5 +253,6 @@ int main(void)
     bool cell6 = test_startup_collapse(5);
     test_confirmed_count_requires_matching_taps();
     test_invalid_calibration_blocks_start();
+    test_settings_saved_before_start();
     return !(cell1 && cell6);
 }

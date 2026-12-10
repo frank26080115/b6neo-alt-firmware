@@ -25,7 +25,7 @@ SOURCES = {
         f"{HAL}/stm32f1xx_hal_tim.c": ("TIM_CCxChannelCmd", "HAL_TIM_PWM_Start", "HAL_TIM_PWM_Stop"),
         f"{HAL}/stm32f1xx_hal_tim_ex.c": ("TIM_CCxNChannelCmd", "HAL_TIMEx_PWMN_Start", "HAL_TIMEx_PWMN_Stop"),
         "src/middle/pwm.c": ("start_output_pwm_channels", "stop_output_pwm_channels"),
-        "src/middle/flash_nvm.c": ("begin_flash_write", "end_flash_write"),
+        "src/middle/flash_nvm.c": ("begin_flash_write",),
     },
     "pack": {
         CONTROL: ("detect_balance_connector_cells", "update_cell_voltage_extrema_and_sum",

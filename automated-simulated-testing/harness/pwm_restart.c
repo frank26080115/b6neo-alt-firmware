@@ -44,7 +44,6 @@ static void __set_PRIMASK(uint32_t saved) { irq_mask = saved; }
 static bool adc_acquisition_fault_latched(void) { return false; }
 static bool charger_fault_is_active(void) { return charger_fault; }
 static bool internal_flash_write_in_progress(void) { return flash_write_in_progress; }
-static bool board_outputs_are_simulated(void) { return false; }
 static bool simulate_power_pwm_enable(bool enable) { (void)enable; return false; }
 static bool charger_outputs_are_idle(void) { return outputs_idle && !pb5; }
 static void set_balance_discharge_mask(uint8_t mask) { assert(mask == 0); }
@@ -59,7 +58,6 @@ static bool timer_can_drive(void)
 
 int main(void)
 {
-    bool was_enabled = false;
     outputs_idle = true;
     for (unsigned i = 0; i < 2; ++i) {
         output_pwm_timer.ChannelState[i] = HAL_TIM_CHANNEL_STATE_READY;
@@ -68,21 +66,22 @@ int main(void)
     start_output_pwm_channels();
     assert(timer_can_drive());
     pb5 = true;
-    assert(!begin_flash_write(&was_enabled));
+    assert(!begin_flash_write());
     assert(timer_can_drive());
     pb5 = false;
-    assert(begin_flash_write(&was_enabled) && was_enabled && !timer_can_drive());
+    assert(begin_flash_write() && timer_can_drive());
+    assert(!begin_flash_write());
+    stop_output_pwm_channels();
     start_output_pwm_channels();
     assert(!timer_can_drive()); /* Flash is still in progress. */
-    end_flash_write(was_enabled);
+    flash_write_in_progress = false;
+    start_output_pwm_channels();
     assert(timer_can_drive() && !pb5);
-    puts("PASS idle flash guard restores TIM1 MOE and refuses PWM start during flash");
+    puts("PASS idle flash guard leaves TIM1 unchanged and refuses PWM start during flash");
 
-    /* Reproduce the stuck state after a write that could not restore MOE.
-     * Both main and complementary HAL channels still report BUSY. */
-    assert(begin_flash_write(&was_enabled));
+    /* Exercise recovery from the old fault state with disabled MOE and busy HAL channels. */
+    __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(&output_pwm_timer);
     charger_fault = true;
-    end_flash_write(was_enabled);
     assert(!timer_can_drive() && (tim1.CCER & ENABLED_CHANNELS) == ENABLED_CHANNELS);
     assert(HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL) == HAL_ERROR);
     assert(HAL_TIMEx_PWMN_Start(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL) == HAL_ERROR);

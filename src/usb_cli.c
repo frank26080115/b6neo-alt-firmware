@@ -760,6 +760,7 @@ static bool service_pending_hardware_output_test(void)
     }
     hardware_test_request.pending = false;
     clear_queued_keypad_actions();
+    service_pending_settings();
     const uint32_t irq_mask = __get_PRIMASK();
     __disable_irq();
     const bool bleed_test = hardware_test_request.bleed_duration_s != 0;

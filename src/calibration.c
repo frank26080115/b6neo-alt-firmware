@@ -21,6 +21,7 @@
 #include "middle/board_outputs.h"
 #include "misc_io.h"
 #include "misc_utils.h"
+#include "nvm_config.h"
 #include "screens.h"
 #include "stm32f1xx_hal.h"
 
@@ -291,6 +292,7 @@ bool handle_voltage_calibration_keys(void)
     case B6NEO_KEY_PC15_HOLD:
         if (selected_row == play_row)
         {
+            service_pending_settings();
             editor->editing_value       = !editor->editing_value;
             calibration_workflow.status = CALIBRATION_STATUS_PENDING;
             calibration_workflow.step   = CALIBRATION_STEP_QUALIFY_INPUTS;
@@ -350,6 +352,7 @@ void handle_calibration_and_output_debug_input(void)
     case B6NEO_KEY_PC15_TAP:
         if (!output_debug.active)
         {
+            service_pending_settings();
             calibration_workflow.status = CALIBRATION_STATUS_PENDING;
             calibration_workflow.step   = CALIBRATION_STEP_QUALIFY_INPUTS;
             calibration_workflow.mode   = CALIBRATION_MODE_FACTORY;
@@ -381,6 +384,7 @@ void handle_calibration_and_output_debug_input(void)
         {
             set_output_pwm_period_profile(OUTPUT_PWM_PROFILE_50_KHZ);
             stop_charger_output_and_clear_mode();
+            service_pending_settings();
             output_debug.pwm_enabled   = false;
             output_debug.relay_enabled = false;
         }

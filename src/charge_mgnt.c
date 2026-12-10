@@ -1344,6 +1344,12 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         request_repeating_buzzer_alert();
         return false;
     }
+    /* Save the selected task before publishing active mode to the control loop. */
+    settings_save_pending = 1;
+    if (!factory_settings_reset_pending)
+    {
+        service_pending_settings();
+    }
     if (!is_dc_power_mode() && usb_pd_reports_input_ready())
     {
         active_pd_contract_voltage_mv = usb_pd_input_status.contract_voltage_mv;
@@ -1355,6 +1361,12 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         active_pd_contract_current_ma = 0;
     }
     __disable_irq();
+    if (charger_fault_is_active() || *fault_code != CHARGER_FAULT_NONE)
+    {
+        __set_PRIMASK(interrupt_mask);
+        request_repeating_buzzer_alert();
+        return false;
+    }
     /* The taps can change while the foreground validates the task. Recheck
      * the count with interrupts masked before publishing active mode. */
     if (battery_start_cell_count_mismatch(runtime, settings, require_taps_at_start))
@@ -2275,6 +2287,7 @@ void try_start_battery_meter_resistance_test(lv_obj_t* parent, bool report_missi
         return;
     }
 
+    service_pending_settings();
     check_reversed_output_polarity_before_start();
     const charger_fault_code_t fault = validate_standalone_resistance_test();
     if (fault != CHARGER_FAULT_NONE)
@@ -3854,6 +3867,24 @@ static void step_dc_power_output(charger_runtime_measurements_t* runtime, primar
 /* 0x08012870 - Validate output startup, copy the configured current request and arm DC Power mode. */
 bool request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode)
 {
+    if (charger_outputs_are_idle())
+    {
+        if (factory_settings_reset_pending)
+        {
+            service_pending_settings();
+        }
+        if (mode == DC_POWER_REGULATED &&
+            get_dc_power_start_fault(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS, mode) == CHARGER_FAULT_NONE)
+        {
+            STOCK_PRIMARY_SETTINGS.fields.saved_dc_current_target_ma =
+                STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma;
+            settings_save_pending = 1;
+        }
+        if (!factory_settings_reset_pending)
+        {
+            service_pending_settings();
+        }
+    }
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
     input_supply_baseline_mv = charger_input_state.input_voltage_mv;
@@ -3871,12 +3902,6 @@ bool request_dc_power_start(bool show_result_on_screen, dc_power_mode_t mode)
         {
             charger_output_request.current_ma           = smoke_stopper_current_limit_ma;
             charger_output_request.effective_voltage_mv = smoke_stopper_output_voltage_mv;
-        }
-        else
-        {
-            STOCK_PRIMARY_SETTINGS.fields.saved_dc_current_target_ma =
-                STOCK_PRIMARY_SETTINGS.fields.dc_output_current_ma;
-            settings_save_pending = 1;
         }
         charger_runtime_state.output_mode              = CHARGER_OUTPUT_DC_POWER;
         STOCK_PRIMARY_SETTINGS.fields.task.active_mode = BATTERY_TASK_ACTIVE;
@@ -3899,7 +3924,12 @@ static charger_fault_code_t get_dc_power_start_fault(charger_runtime_measurement
                                                      const primary_settings_record_t* settings,
                                                      dc_power_mode_t                  mode)
 {
-    charger_fault_code_t fault_code;
+    charger_fault_code_t       fault_code;
+    const charger_fault_code_t fatal_fault = charger_fatal_fault();
+    if (fatal_fault != CHARGER_FAULT_NONE)
+    {
+        return fatal_fault;
+    }
     if (!calibration_data_is_usable())
     {
         return CHARGER_FAULT_CALIBRATION_INVALID;
