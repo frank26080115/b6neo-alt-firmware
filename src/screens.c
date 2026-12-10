@@ -1802,7 +1802,7 @@ static void build_voltage_calibration_reference_readouts(lv_obj_t* panel, lv_obj
         lv_style_copy(&voltage_reference_styles[VOLTAGE_CALIBRATION_PACK_INDEX], reference_style);
         lv_obj_set_style(label, &voltage_reference_styles[VOLTAGE_CALIBRATION_PACK_INDEX]);
         lv_label_set_text_fmt(label,
-                              "Î£: %0.3fV",
+                              "\xCE\xA3: %0.3fV",
                               voltage_calibration_editor.reference_mv[VOLTAGE_CALIBRATION_PACK_INDEX] / 1000.0f);
         lv_obj_align(label, panel, LV_ALIGN_CENTER, 0, -10);
     }
@@ -1817,7 +1817,7 @@ static void build_battery_meter_cell_readouts(lv_obj_t* label_template)
     build_cell_voltage_grid(panel, label_template, battery_meter_widgets.cell_labels);
     battery_meter_widgets.total_label = lv_label_create(panel, battery_meter_widgets.cell_labels[0]);
     double pack_volts                 = (double)(charger_runtime_state.displayed_pack_voltage_mv / 1000.0f);
-    lv_label_set_text_fmt(battery_meter_widgets.total_label, "Î£: %0.2fV", pack_volts);
+    lv_label_set_text_fmt(battery_meter_widgets.total_label, "\xCE\xA3: %0.2fV", pack_volts);
     lv_obj_align(battery_meter_widgets.total_label, panel, LV_ALIGN_IN_BOTTOM_LEFT, 10, -5);
     battery_meter_widgets.test_status_label = lv_label_create(panel, battery_meter_widgets.cell_labels[0]);
 }
@@ -3085,7 +3085,7 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
             STOCK_PRIMARY_SETTINGS.fields.temperature_cutoff_c = 50;
         }
         lv_label_set_text_fmt(charge_setting_widgets.temperature_cutoff_label,
-                              "%dâ„ƒ ",
+                              "%d\xE2\x84\x83 ",
                               STOCK_PRIMARY_SETTINGS.fields.temperature_cutoff_c);
         lv_obj_align(charge_setting_widgets.temperature_cutoff_label,
                      charge_setting_rows[CHARGE_SETTING_ROW_TEMPERATURE_CUTOFF],
@@ -3394,7 +3394,7 @@ lv_obj_t* update_cutoffvoltagewarning_dialog(lv_obj_t* parent, int cutoff_settin
     /* A cutoff setting up to 100 represents a drop in mV. Larger settings are absolute. */
     if (cutoff_setting <= 100)
     {
-        lv_snprintf(cutoff_text, sizeof(cutoff_text), "-%dÎ”mV", cutoff_setting);
+        lv_snprintf(cutoff_text, sizeof(cutoff_text), "-%d\xCE\x94mV", cutoff_setting);
     }
     else
     {
@@ -3992,7 +3992,7 @@ static void update_cellmonitor_screen(lv_obj_t* panel, lv_obj_t* label_template)
     const battery_cell_readings_t* cells      = &charger_runtime_state.cells;
     double                         pack_volts = (double)(charger_runtime_state.displayed_pack_voltage_mv / 1000.0f);
     int                            spread_mv  = (int)cells->max_mv - cells->min_mv;
-    lv_label_set_text_fmt(cell_monitor_total_label, "Î£: %0.2fV  Î”:%dmV", pack_volts, spread_mv);
+    lv_label_set_text_fmt(cell_monitor_total_label, "\xCE\xA3: %0.2fV  \xCE\x94:%dmV", pack_volts, spread_mv);
     lv_obj_align(cell_monitor_total_label, cell_monitor_cell_labels[2], LV_ALIGN_OUT_BOTTOM_LEFT, 0, 3);
 }
 
@@ -4307,11 +4307,11 @@ static void refresh_dashboard_detail(uint32_t power_uw)
         const char*         unit = "C";
         if (lv_font_get_glyph_dsc(B6NEO_SMALL_FONT, &glyph, 0x00B0, 'C'))
         {
-            unit = "Â°C";
+            unit = "\xC2\xB0" "C";
         }
         else if (lv_font_get_glyph_dsc(B6NEO_SMALL_FONT, &glyph, 0x2103, 0))
         {
-            unit = "â„ƒ";
+            unit = "\xE2\x84\x83";
         }
         tenths = charger_control_state.board_temperature_tenths_c;
         lv_label_set_text_fmt(dashboard.detail_label, "T: %u.%u%s", tenths / 10u, tenths % 10u, unit);
@@ -4540,14 +4540,14 @@ static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
         }
         else
         {
-            lv_label_set_text_fmt(cell_monitor_total_label, "Î£: %dmÎ©", (int)runtime->pack_resistance_mohm);
+            lv_label_set_text_fmt(cell_monitor_total_label, "\xCE\xA3: %dm\xCE\xA9", (int)runtime->pack_resistance_mohm);
         }
     }
     else if (cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY)
     {
         int    spread_mv  = (int)runtime->cells.max_mv - runtime->cells.min_mv;
         double pack_volts = (double)(displayed_pack_mv / 1000.0f);
-        lv_label_set_text_fmt(cell_monitor_total_label, "Î£: %0.2fV  Î”:%dmV", pack_volts, spread_mv);
+        lv_label_set_text_fmt(cell_monitor_total_label, "\xCE\xA3: %0.2fV  \xCE\x94:%dmV", pack_volts, spread_mv);
     }
     else
     {
@@ -4572,7 +4572,7 @@ void refresh_voltage_calibration_reference_readouts(void)
     else if (charger_runtime_state.voltage_calibration_mode == VOLTAGE_CALIBRATION_PACK)
     {
         lv_label_set_text_fmt(voltage_reference_labels[VOLTAGE_CALIBRATION_PACK_INDEX],
-                              "Î£: %0.3fV",
+                              "\xCE\xA3: %0.3fV",
                               voltage_calibration_editor.reference_mv[VOLTAGE_CALIBRATION_PACK_INDEX] / 1000.0f);
     }
 }
@@ -4599,7 +4599,7 @@ static void refresh_cell_monitor_measurements_or_input_view(void)
         lv_label_set_text(cell_monitor_header.title_label,
                           UI_TEXT_OPTION(cell_monitor_titles, language, cell_monitor_page));
         lv_label_set_text(cell_monitor_header.units_label,
-                          cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY ? "V" : "mÎ©");
+                          cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY ? "V" : "m\xCE\xA9");
         lv_obj_align(cell_monitor_header.units_label, cell_monitor_header.panel, LV_ALIGN_IN_RIGHT_MID, -10, 0);
         lv_obj_set_hidden(cell_monitor_input_panel, true);
     }
@@ -4747,7 +4747,7 @@ static void refresh_battery_meter_screen(void)
 static void refresh_battery_meter_units(void)
 {
     lv_label_set_text(battery_meter_widgets.units_label,
-                      battery_meter_resistance_view == BATTERY_METER_VIEW_VOLTAGE ? "V" : "mÎ©");
+                      battery_meter_resistance_view == BATTERY_METER_VIEW_VOLTAGE ? "V" : "m\xCE\xA9");
     lv_obj_align(battery_meter_widgets.units_label, battery_meter_widgets.header, LV_ALIGN_IN_RIGHT_MID, -10, 0);
 }
 
@@ -5072,7 +5072,7 @@ static void refresh_battery_meter_readouts(void)
     }
     if (battery_meter_resistance_view == BATTERY_METER_VIEW_RESISTANCE)
     {
-        lv_label_set_text_fmt(battery_meter_widgets.total_label, "Î£: %dmÎ©", (int)runtime->pack_resistance_mohm);
+        lv_label_set_text_fmt(battery_meter_widgets.total_label, "\xCE\xA3: %dm\xCE\xA9", (int)runtime->pack_resistance_mohm);
     }
     else
     {
@@ -5081,7 +5081,7 @@ static void refresh_battery_meter_readouts(void)
         {
             pack_mv = 0;
         }
-        lv_label_set_text_fmt(battery_meter_widgets.total_label, "Î£: %0.2fV", (double)(pack_mv / 1000.0f));
+        lv_label_set_text_fmt(battery_meter_widgets.total_label, "\xCE\xA3: %0.2fV", (double)(pack_mv / 1000.0f));
     }
     uint8_t language = ui_selected_language();
     lv_label_set_text(battery_meter_widgets.test_status_label,
