@@ -31,6 +31,7 @@ Build with `make B6NEO_DEBUG=1` to enable these commands. [Debug build options](
 | Command | Action |
 | --- | --- |
 | `enable_sim_outputs` | Simulate actuator commands until reset. |
+| `hw_out_test <CCR1> <CCR2> <on\|off\|freq> <ms> [ARR]` | Run a raw output test for 1–2000 ms. Omit ARR or pass `0` to keep the current PWM period. Use `359` for 200 kHz, `1439` for 50 kHz, or `7199` for 10 kHz. The selected period remains until another profile is selected. |
 | `freeze_flash` | Acknowledge valid flash writes without erasing or programming flash until reset. |
 | `splash <image> <seconds>` | Preview a bundled splash, then return to the previous screen. Use `1` for ChargeBoy Color, `2` for ChargeMon, or `3` for Pip-Boy. Requires `B6NEO_SPLASH=1`. |
 | `charge_demo` | Freeze the dashboard at a simulated 6S LiPo balance charge with yellow `P: 200.0W` and cell 2 highlighted. Use `stop` to restore the previous ADC overrides. Physical outputs stay in simulation mode until reset. |

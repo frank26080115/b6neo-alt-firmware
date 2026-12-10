@@ -15,8 +15,8 @@ typedef struct
     uint16_t cell_mv[B6NEO_MAX_BALANCE_CELLS];
     uint16_t capacity_mah;
     uint32_t elapsed_s;
-    uint8_t charge_percent;
-    uint8_t bleed_mask;
+    uint8_t  charge_percent;
+    uint8_t  bleed_mask;
 } ui_charge_demo_t;
 
 void open_demo_menu(void);
@@ -26,7 +26,7 @@ bool handle_demo_preview_key(b6neo_keypad_action_t action);
 #if B6NEO_DEBUG
 bool start_debug_charge_demo(void);
 #endif
-bool stop_debug_charge_demo(void);
+bool                    stop_debug_charge_demo(void);
 const ui_charge_demo_t* get_debug_charge_demo(void);
 
 #if B6NEO_SPLASH

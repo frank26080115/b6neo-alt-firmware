@@ -22,6 +22,7 @@
 #include "b6neo_hardware.h"
 #include "b6neo_types.h"
 #include "charge_mgnt.h"
+#include "hw_self_test.h"
 #if B6NEO_SPLASH
 #include "data/splash.h"
 #endif
@@ -499,12 +500,12 @@ static const char* const screen_tags[B6NEO_SCREEN_COUNT] = {
     [B6NEO_SCREEN_SMOKE_STOPPER]       = "screen/smoke-stopper",
     [B6NEO_SCREEN_GAME]                = "screen/game",
 #if B6NEO_DEMO
-    [B6NEO_SCREEN_DEMO]                = "screen/demo",
+    [B6NEO_SCREEN_DEMO] = "screen/demo",
 #endif
-    [B6NEO_SCREEN_BATTERY_METER]       = "screen/battery-meter",
-    [B6NEO_SCREEN_SYSTEM_UPGRADE]      = "screen/system-upgrade",
-    [B6NEO_SCREEN_REGULATORY]          = "screen/regulatory",
-    [B6NEO_SCREEN_DC_INPUT_SOURCE]     = "screen/dc-input-source",
+    [B6NEO_SCREEN_BATTERY_METER]   = "screen/battery-meter",
+    [B6NEO_SCREEN_SYSTEM_UPGRADE]  = "screen/system-upgrade",
+    [B6NEO_SCREEN_REGULATORY]      = "screen/regulatory",
+    [B6NEO_SCREEN_DC_INPUT_SOURCE] = "screen/dc-input-source",
 };
 #endif
 
@@ -692,13 +693,13 @@ static charger_output_mode_t get_dashboard_output_direction(void);
 static void
 refresh_battery_charge_dashboard(uint32_t elapsed_seconds, uint16_t display_current_ma, uint16_t display_voltage_mv);
 #if B6NEO_DEMO
-static void        refresh_debug_charge_dashboard(const ui_charge_demo_t* demo);
+static void refresh_debug_charge_dashboard(const ui_charge_demo_t* demo);
 #endif
 static void        show_dashboard_voltage_and_current(uint16_t current_ma, uint16_t voltage_mv);
 static void        render_dashboard_cell_voltages(const uint16_t* cell_mv,
-                                                  unsigned cell_count,
-                                                  unsigned measured_cells,
-                                                  uint8_t discharge_mask);
+                                                  unsigned        cell_count,
+                                                  unsigned        measured_cells,
+                                                  uint8_t         discharge_mask);
 static void        refresh_dashboard_cell_voltages(void);
 static void        refresh_dashboard_detail(uint32_t power_uw);
 static void        refresh_dc_power_dashboard(void);
@@ -4194,12 +4195,17 @@ static void refresh_debug_charge_dashboard(const ui_charge_demo_t* demo)
     refresh_dashboard_battery_gauge(demo->charge_percent, CHARGER_OUTPUT_IDLE);
     show_dashboard_voltage_and_current(demo->current_ma, demo->pack_mv);
     render_dashboard_cell_voltages(demo->cell_mv, B6NEO_MAX_BALANCE_CELLS, B6NEO_MAX_BALANCE_CELLS, demo->bleed_mask);
-    lv_label_set_text_fmt(dashboard_title_label, "%s/%uS/%s", battery_type_names[BATTERY_CHEMISTRY_LIPO],
-                          (unsigned)B6NEO_MAX_BALANCE_CELLS,
-                          get_task_mode_label(ui_selected_language(), BATTERY_CHEMISTRY_LIPO, LITHIUM_TASK_BALANCE_CHARGE));
+    lv_label_set_text_fmt(
+        dashboard_title_label,
+        "%s/%uS/%s",
+        battery_type_names[BATTERY_CHEMISTRY_LIPO],
+        (unsigned)B6NEO_MAX_BALANCE_CELLS,
+        get_task_mode_label(ui_selected_language(), BATTERY_CHEMISTRY_LIPO, LITHIUM_TASK_BALANCE_CHARGE));
     lv_label_set_text_fmt(dashboard.capacity_label, "%u mAh", (unsigned)demo->capacity_mah);
-    lv_label_set_text_fmt(dashboard.elapsed_or_cycle_label, "%02lu:%02lu:%02lu",
-                          (unsigned long)(demo->elapsed_s / 3600u), (unsigned long)(demo->elapsed_s % 3600u / 60u),
+    lv_label_set_text_fmt(dashboard.elapsed_or_cycle_label,
+                          "%02lu:%02lu:%02lu",
+                          (unsigned long)(demo->elapsed_s / 3600u),
+                          (unsigned long)(demo->elapsed_s % 3600u / 60u),
                           (unsigned long)(demo->elapsed_s % 60u));
     const unsigned tenths = ((uint32_t)demo->pack_mv * demo->current_ma + 50000u) / 100000u;
     lv_obj_set_style(dashboard.detail_label, &dashboard_power_limited_detail_style);
@@ -4218,9 +4224,9 @@ static void refresh_dashboard_cell_voltages(void)
 }
 
 static void render_dashboard_cell_voltages(const uint16_t* cell_mv,
-                                           unsigned cell_count,
-                                           unsigned measured_cells,
-                                           uint8_t discharge_mask)
+                                           unsigned        cell_count,
+                                           unsigned        measured_cells,
+                                           uint8_t         discharge_mask)
 {
     char   text[B6NEO_MAX_BALANCE_CELLS * (sizeof("#FFFF00 65.535#\n") - 1) + sizeof("V")];
     size_t length = 0;

@@ -7,6 +7,7 @@
 #include "b6neo_hardware.h"
 #include "calibration.h"
 #include "charge_mgnt.h"
+#include "hw_self_test.h"
 #include "game.h"
 #include "init.h"
 #include "lvgl.h"

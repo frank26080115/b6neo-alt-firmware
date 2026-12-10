@@ -37,7 +37,7 @@ typedef enum
     B6NEO_SCREEN_SMOKE_STOPPER       = 16,
     B6NEO_SCREEN_GAME                = 17,
 #if B6NEO_DEMO
-    B6NEO_SCREEN_DEMO                = 18,
+    B6NEO_SCREEN_DEMO = 18,
 #endif
     B6NEO_SCREEN_COUNT,
 } b6neo_screen_id_t;

@@ -8,13 +8,13 @@
 
 #include <stddef.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "b6neo_common.h"
 #include "b6neo_config.h"
 #include "b6neo_consts.h"
 #include "b6neo_hardware.h"
 #include "calibration.h"
+#include "hw_self_test.h"
 #include "init.h"
 #include "main.h"
 #include "middle/adc.h"
@@ -29,16 +29,6 @@
 
 enum
 {
-    BOOT_OUTPUT_TEST_START_BELOW_MV         = 100,
-    BOOT_OUTPUT_TEST_TARGET_MV              = 300,
-    BOOT_OUTPUT_TEST_PASS_ABOVE_MV          = 200,
-    BOOT_OUTPUT_TEST_OVERVOLTAGE_MV         = 400,
-    BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA       = 500,
-    BOOT_OUTPUT_TEST_RAMP_MS                = 100,
-    BOOT_OUTPUT_TEST_HOLD_MS                = 300,
-    BOOT_OUTPUT_LEAK_CHECK_DELAY_MS         = 500,
-    BOOT_OUTPUT_LEAK_BELOW_INPUT_MV         = 2000,
-    BOOT_OUTPUT_LEAK_ABOVE_INPUT_MV         = 500,
     INPUT_POWER_RESERVE_MW                  = 2000,
     DC_INPUT_CURRENT_LIMIT_MA               = 12000,
     DC_POWER_BUDGET_CEILING_MW              = 200000,
@@ -70,18 +60,6 @@ enum
     BALANCE_MODE_OFF_4                      = 4,
     BALANCE_MODE_SCAN_CELL                  = 5,
 };
-
-typedef enum
-{
-    BOOT_OUTPUT_TEST_PENDING,
-    BOOT_OUTPUT_TEST_RUNNING,
-    BOOT_OUTPUT_TEST_DONE,
-    BOOT_OUTPUT_TEST_FAILED,
-    BOOT_OUTPUT_TEST_OVERVOLTAGE,
-    BOOT_OUTPUT_LEAK_CHECK_WAITING,
-    BOOT_OUTPUT_CHECKS_COMPLETE,
-    BOOT_OUTPUT_NEAR_INPUT,
-} boot_output_test_state_t;
 
 /* These values are shared by feedback control, the PWM driver and dashboard. */
 charger_output_request_t   charger_output_request;   /* Stock 0x2000001A-0x20000020. */
@@ -352,28 +330,25 @@ static uint8_t balance_scan_step;           /* Stock 0x200000D5. */
 static uint8_t balance_requested_cell_mask; /* Stock 0x200000D0. */
 static uint8_t balance_output_cell_mask;    /* Stock 0x200000A4. */
 
-static uint8_t                           balance_timer_tick_count;           /* Stock 0x200000A1. */
-static uint8_t                           skip_balance_cell_scan;             /* Stock 0x20000014. */
-static uint8_t                           input_overvoltage_scan_count;       /* Stock 0x20000081. */
-static uint8_t                           output_overvoltage_scan_count;      /* Stock 0x20000082. */
-static uint8_t                           nickel_voltage_collapse_scan_count; /* Stock 0x20000083. */
-static uint16_t                          nickel_pre_cycle_output_voltage_mv; /* Stock 0x20000084. */
-static charger_fault_snapshot_t          fault_snapshot;                     /* Stock 0x20000068/6A/6C. */
-static uint8_t                           overtemperature_sample_count;       /* Stock 0x20000182. */
-static volatile bool                     temperature_sensor_fault_latched;
-static volatile boot_output_test_state_t boot_output_test_state;
-static uint32_t                          boot_output_test_started_ms;
-static uint16_t                          boot_output_test_compare;
-static output_feedback_phase_t           charge_feedback_phase;   /* Stock 0x20000021. */
-static volatile uint32_t                 charger_power_budget_mw; /* Stock 0x20000028. */
-static volatile uint16_t                 active_pd_contract_current_ma;
-static volatile uint16_t                 active_pd_contract_voltage_mv;
-static uint32_t                          power_limited_discharge_current_ma; /* Stock 0x200000BC. */
-static uint32_t                          balance_discharge_duty_boost;       /* Stock 0x200000C4. */
-static int32_t                           balance_discharge_threshold_trim;   /* Stock 0x200000B8. */
-static uint16_t balance_discharge_current_offset_ma; /* Stock 0x200000CA, wraps as a halfword. */
-static uint16_t balance_compensated_current_ma;      /* Stock 0x200000C8. */
-static uint16_t balance_charge_current_utilization;  /* Stock 0x200000D2. */
+static uint8_t                  balance_timer_tick_count;           /* Stock 0x200000A1. */
+static uint8_t                  skip_balance_cell_scan;             /* Stock 0x20000014. */
+static uint8_t                  input_overvoltage_scan_count;       /* Stock 0x20000081. */
+static uint8_t                  output_overvoltage_scan_count;      /* Stock 0x20000082. */
+static uint8_t                  nickel_voltage_collapse_scan_count; /* Stock 0x20000083. */
+static uint16_t                 nickel_pre_cycle_output_voltage_mv; /* Stock 0x20000084. */
+static charger_fault_snapshot_t fault_snapshot;                     /* Stock 0x20000068/6A/6C. */
+static uint8_t                  overtemperature_sample_count;       /* Stock 0x20000182. */
+static volatile bool            temperature_sensor_fault_latched;
+static output_feedback_phase_t  charge_feedback_phase;   /* Stock 0x20000021. */
+static volatile uint32_t        charger_power_budget_mw; /* Stock 0x20000028. */
+static volatile uint16_t        active_pd_contract_current_ma;
+static volatile uint16_t        active_pd_contract_voltage_mv;
+static uint32_t                 power_limited_discharge_current_ma;  /* Stock 0x200000BC. */
+static uint32_t                 balance_discharge_duty_boost;        /* Stock 0x200000C4. */
+static int32_t                  balance_discharge_threshold_trim;    /* Stock 0x200000B8. */
+static uint16_t                 balance_discharge_current_offset_ma; /* Stock 0x200000CA, wraps as a halfword. */
+static uint16_t                 balance_compensated_current_ma;      /* Stock 0x200000C8. */
+static uint16_t                 balance_charge_current_utilization;  /* Stock 0x200000D2. */
 
 int32_t          usb_pd_contract_power_mw; /* Stock 0x2000017C. */
 volatile uint8_t input_transition_state;   /* Stock 0x20002B45. */
@@ -503,12 +478,6 @@ static charger_fault_code_t check_battery_task_faults(const charger_runtime_meas
                                                       const primary_settings_record_t*      settings,
                                                       bool                                  startup_check);
 static uint8_t              update_cell_voltage_extrema_and_sum(charger_runtime_measurements_t* runtime);
-static float                calibrated_adc_voltage_mv(adc1_result_slot_t result_slot, unsigned calibration_index);
-static void                 service_boot_output_short_test(uint16_t adc2_count);
-static void                 service_boot_output_leak_check(void);
-static void                 finish_boot_output_short_test(boot_output_test_state_t result);
-static void                 update_boot_output_short_test(float measured_ma);
-static float                decode_calibration_coefficient(unsigned coefficient_index);
 static uint16_t             apply_terminal_voltage_correction(uint16_t voltage_mv);
 static void                 service_pack_measurements_20ms(void);
 static void                 check_reversed_output_polarity_before_start(void);
@@ -578,14 +547,9 @@ void service_charger_systick(void)
         return;
     }
 
-    if (boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING)
+    if (service_boot_output_self_tests(adc_value))
     {
-        service_boot_output_short_test(adc_value);
         return;
-    }
-    if (boot_output_test_state == BOOT_OUTPUT_LEAK_CHECK_WAITING)
-    {
-        service_boot_output_leak_check();
     }
 
     if (charger_fault_is_active())
@@ -1269,193 +1233,14 @@ charger_fault_code_t charger_fatal_fault(void)
     {
         return CHARGER_FAULT_ADC2_TIMEOUT;
     }
-    if (boot_output_test_state == BOOT_OUTPUT_TEST_OVERVOLTAGE)
-    {
-        return CHARGER_FAULT_BOOT_OUTPUT_OVERVOLTAGE;
-    }
-    if (boot_output_test_state == BOOT_OUTPUT_NEAR_INPUT)
-    {
-        return CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT;
-    }
-    return boot_output_test_state == BOOT_OUTPUT_TEST_FAILED ? CHARGER_FAULT_BOOT_OUTPUT_SHORT_TEST
-                                                             : CHARGER_FAULT_NONE;
+    return boot_output_self_test_fault();
 }
 
-void run_boot_output_short_test(void)
+bool charger_boot_output_probe_allowed(void)
 {
-    if (boot_output_test_state != BOOT_OUTPUT_TEST_PENDING)
-    {
-        return;
-    }
-
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
-    if (!adc_scan_is_ready())
-    {
-        boot_output_test_state = BOOT_OUTPUT_TEST_FAILED;
-    }
-    else if (!charger_fault_is_active() && charger_outputs_are_idle() &&
-             charger_input_state.input_voltage_mv >= B6NEO_INPUT_PRESENT_THRESHOLD_MV &&
-             charger_input_state.input_voltage_mv <= B6NEO_DC_INPUT_MAXIMUM_MV &&
-             calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN) <
-                 BOOT_OUTPUT_TEST_START_BELOW_MV)
-    {
-        detect_balance_connector_cells(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS);
-        check_reversed_output_polarity_before_start();
-        if (charger_runtime_state.balance_connected == 0 && !charger_fault_is_active())
-        {
-            set_output_pwm_period_profile(OUTPUT_PWM_PROFILE_50_KHZ);
-            write_output_pwm_compares(OUTPUT_PWM_BUCK, 0, 0);
-            start_output_pwm_channels();
-            boot_output_test_compare    = 0;
-            boot_output_test_started_ms = HAL_GetTick();
-            boot_output_test_state      = BOOT_OUTPUT_TEST_RUNNING;
-            if (!enable_output_power_stage())
-            {
-                finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
-            }
-        }
-    }
-    if (boot_output_test_state == BOOT_OUTPUT_TEST_PENDING)
-    {
-        boot_output_test_state = BOOT_OUTPUT_TEST_DONE;
-    }
-    __set_PRIMASK(interrupt_mask);
-
-    /* SysTick ends the pulse even if the foreground is delayed. DMA can end it on any overcurrent sample. */
-    while (boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING)
-    {
-        if (charger_fault_is_active())
-        {
-            finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
-        }
-        HAL_Delay(1);
-    }
-}
-
-static void finish_boot_output_short_test(boot_output_test_state_t result)
-{
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
-    if (boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING)
-    {
-        disable_pb5_and_clear_output_pwm();
-        if (result != BOOT_OUTPUT_TEST_DONE)
-        {
-            stop_output_pwm_channels();
-        }
-        boot_output_test_state = result;
-    }
-    __set_PRIMASK(interrupt_mask);
-}
-
-static void service_boot_output_short_test(uint16_t adc2_count)
-{
-    const float fast_output_mv =
-        (float)((uint32_t)adc2_count << 4) * decode_calibration_coefficient(ADC_CAL_OUTPUT_VOLTAGE_GAIN);
-    if (fast_output_mv > BOOT_OUTPUT_TEST_OVERVOLTAGE_MV)
-    {
-        finish_boot_output_short_test(BOOT_OUTPUT_TEST_OVERVOLTAGE);
-    }
-    else if (charger_fault_is_active())
-    {
-        finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
-    }
-    else if (HAL_GetTick() - boot_output_test_started_ms >= BOOT_OUTPUT_TEST_RAMP_MS + BOOT_OUTPUT_TEST_HOLD_MS)
-    {
-        const float measured_mv = calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN);
-        if (measured_mv > BOOT_OUTPUT_TEST_OVERVOLTAGE_MV)
-        {
-            finish_boot_output_short_test(BOOT_OUTPUT_TEST_OVERVOLTAGE);
-        }
-        else
-        {
-            finish_boot_output_short_test(measured_mv > BOOT_OUTPUT_TEST_PASS_ABOVE_MV ? BOOT_OUTPUT_TEST_DONE
-                                                                                       : BOOT_OUTPUT_TEST_FAILED);
-        }
-    }
-}
-
-static void update_boot_output_short_test(float measured_ma)
-{
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
-    if (boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING)
-    {
-        const uint16_t input_mv    = charger_input_state.input_voltage_mv;
-        const float    measured_mv = calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN);
-        if (measured_mv > BOOT_OUTPUT_TEST_OVERVOLTAGE_MV)
-        {
-            finish_boot_output_short_test(BOOT_OUTPUT_TEST_OVERVOLTAGE);
-        }
-        else if (measured_ma > BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA ||
-                 measured_ma < -(float)BOOT_OUTPUT_TEST_CURRENT_LIMIT_MA ||
-                 input_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV || input_mv > B6NEO_DC_INPUT_MAXIMUM_MV ||
-                 charger_fault_is_active())
-        {
-            finish_boot_output_short_test(BOOT_OUTPUT_TEST_FAILED);
-        }
-        else
-        {
-            const uint32_t elapsed_ms = HAL_GetTick() - boot_output_test_started_ms;
-            const uint32_t ramp_ms    = elapsed_ms < BOOT_OUTPUT_TEST_RAMP_MS ? elapsed_ms : BOOT_OUTPUT_TEST_RAMP_MS;
-            const uint32_t target_mv  = BOOT_OUTPUT_TEST_TARGET_MV * ramp_ms / BOOT_OUTPUT_TEST_RAMP_MS;
-            /* Bound the compare to a low duty throughout the test, including if Vout never rises. */
-            const uint32_t duty_cap_mv = BOOT_OUTPUT_TEST_OVERVOLTAGE_MV * ramp_ms / BOOT_OUTPUT_TEST_RAMP_MS;
-            const uint16_t max_compare = (uint16_t)(duty_cap_mv * output_pwm_state.period_ticks / input_mv);
-            if (boot_output_test_compare > max_compare)
-            {
-                boot_output_test_compare = max_compare;
-            }
-            else if (measured_mv < target_mv && boot_output_test_compare < max_compare)
-            {
-                ++boot_output_test_compare;
-            }
-            else if (measured_mv > target_mv && boot_output_test_compare != 0)
-            {
-                --boot_output_test_compare;
-            }
-            write_output_pwm_compares(OUTPUT_PWM_BUCK, boot_output_test_compare, 0);
-        }
-    }
-    __set_PRIMASK(interrupt_mask);
-}
-
-void schedule_boot_output_leak_check(void)
-{
-    if (boot_output_test_state == BOOT_OUTPUT_TEST_DONE)
-    {
-        disable_pb5_and_clear_output_pwm();
-        boot_output_test_started_ms = HAL_GetTick();
-        boot_output_test_state      = BOOT_OUTPUT_LEAK_CHECK_WAITING;
-    }
-}
-
-bool charger_startup_checks_allow_output(void)
-{
-    return boot_output_test_state == BOOT_OUTPUT_CHECKS_COMPLETE || boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING;
-}
-
-static void service_boot_output_leak_check(void)
-{
-    if (HAL_GetTick() - boot_output_test_started_ms < BOOT_OUTPUT_LEAK_CHECK_DELAY_MS)
-    {
-        return;
-    }
-
-    const float input_mv  = calibrated_adc_voltage_mv(ADC1_RESULT_INPUT_VOLTAGE, ADC_CAL_INPUT_VOLTAGE_GAIN);
-    const float output_mv = calibrated_adc_voltage_mv(ADC1_RESULT_OUTPUT_VOLTAGE, ADC_CAL_OUTPUT_VOLTAGE_GAIN);
-    if (input_mv >= B6NEO_INPUT_PRESENT_THRESHOLD_MV && output_mv >= input_mv - BOOT_OUTPUT_LEAK_BELOW_INPUT_MV &&
-        output_mv <= input_mv + BOOT_OUTPUT_LEAK_ABOVE_INPUT_MV)
-    {
-        /* A connected pack could produce the same voltage. Keep the output isolated until a fresh boot. */
-        boot_output_test_state = BOOT_OUTPUT_NEAR_INPUT;
-        stop_output_pwm_channels();
-    }
-    else
-    {
-        boot_output_test_state = BOOT_OUTPUT_CHECKS_COMPLETE;
-    }
+    detect_balance_connector_cells(&charger_runtime_state, &STOCK_PRIMARY_SETTINGS);
+    check_reversed_output_polarity_before_start();
+    return charger_runtime_state.balance_connected == 0 && !charger_fault_is_active();
 }
 
 bool charger_outputs_are_idle(void)
@@ -1743,18 +1528,6 @@ void process_adc1_scan_and_update_measurements(void)
     start_next_adc1_sample();
 }
 
-static float calibrated_adc_voltage_mv(adc1_result_slot_t result_slot, unsigned calibration_index)
-{
-    return (float)adc1_get_scaled_result(result_slot) * decode_calibration_coefficient(calibration_index);
-}
-
-static float decode_calibration_coefficient(unsigned coefficient_index)
-{
-    float coefficient;
-    memcpy(&coefficient, &adc_calibration_table.coefficient_bits[coefficient_index], sizeof(coefficient));
-    return coefficient;
-}
-
 /* 0x08020D94 - Convert PA4 current sense to charge and discharge magnitudes, then prepare the Co readout. */
 void calibrate_output_current_and_dispatch_feedback(void)
 {
@@ -1765,9 +1538,8 @@ void calibrate_output_current_and_dispatch_feedback(void)
     const bool                      dc_power_mode     = is_dc_power_mode();
     const float                     output_current_ma = (adc_count - zero_count) * current_gain;
 
-    if (boot_output_test_state == BOOT_OUTPUT_TEST_RUNNING)
+    if (update_boot_output_short_test(output_current_ma))
     {
-        update_boot_output_short_test(output_current_ma);
         return;
     }
 

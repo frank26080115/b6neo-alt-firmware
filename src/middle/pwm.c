@@ -9,6 +9,7 @@
 
 #include "b6neo_hardware.h"
 #include "charge_mgnt.h"
+#include "hw_self_test.h"
 #include "middle/adc.h"
 #include "middle/board_outputs.h"
 #include "middle/flash_nvm.h"
@@ -16,7 +17,6 @@
 
 enum
 {
-    OUTPUT_PWM_TIMER_CLOCK_HZ         = 72000000,
     OUTPUT_PWM_COMPARE_HEADROOM_TICKS = 30,
 };
 
@@ -43,6 +43,15 @@ void start_output_pwm_channels(void)
     if (!adc_acquisition_fault_latched() && !charger_fault_is_active() && !internal_flash_write_in_progress() &&
         !simulate_power_pwm_enable(true))
     {
+        /* Flash writes can leave MOE clear while the HAL channels are still marked busy. In that state the HAL
+         * start calls reject the request, even though CCR writes still succeed. Re-arm from stopped channels. */
+        const uint32_t enabled_channels = TIM_CCER_CC1E | TIM_CCER_CC1NE | TIM_CCER_CC2E | TIM_CCER_CC2NE;
+        if ((output_pwm_timer.Instance->BDTR & TIM_BDTR_MOE) == 0 &&
+            (output_pwm_timer.Instance->CCER & enabled_channels) != 0)
+        {
+            stop_output_pwm_channels();
+            SET_BIT(output_pwm_timer.Instance->EGR, TIM_EGR_UG);
+        }
         HAL_TIMEx_PWMN_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
         HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BOOST_PWM_CHANNEL);
         HAL_TIM_PWM_Start(&output_pwm_timer, B6NEO_BUCK_PWM_CHANNEL);
@@ -136,15 +145,15 @@ void set_output_pwm_period_profile(output_pwm_profile_t profile)
 
     if (profile == OUTPUT_PWM_PROFILE_50_KHZ)
     {
-        auto_reload = OUTPUT_PWM_TIMER_CLOCK_HZ / 50000 - 1;
+        auto_reload = OUTPUT_PWM_ARR_50_KHZ;
     }
     else if (profile == OUTPUT_PWM_PROFILE_10_KHZ)
     {
-        auto_reload = OUTPUT_PWM_TIMER_CLOCK_HZ / 10000 - 1;
+        auto_reload = OUTPUT_PWM_ARR_10_KHZ;
     }
     else if (profile == OUTPUT_PWM_PROFILE_200_KHZ)
     {
-        auto_reload = OUTPUT_PWM_TIMER_CLOCK_HZ / 200000 - 1;
+        auto_reload = OUTPUT_PWM_ARR_200_KHZ;
     }
     else
     {
@@ -191,16 +200,38 @@ void write_output_pwm_compares(output_pwm_mode_t mode, uint32_t buck_command, ui
 }
 
 #if B6NEO_DEBUG
-void start_hardware_test_pwm(uint16_t ccr1, uint16_t ccr2)
+bool start_hardware_test_pwm(uint16_t ccr1, uint16_t ccr2, uint16_t arr)
 {
+    /* Validate before touching TIM1. Its outputs stay disabled during profile and compare changes. */
+    output_pwm_profile_t profile = OUTPUT_PWM_PROFILE_200_KHZ;
+    switch (arr)
+    {
+    case 0:
+    case OUTPUT_PWM_ARR_200_KHZ:
+        break;
+    case OUTPUT_PWM_ARR_50_KHZ:
+        profile = OUTPUT_PWM_PROFILE_50_KHZ;
+        break;
+    case OUTPUT_PWM_ARR_10_KHZ:
+        profile = OUTPUT_PWM_PROFILE_10_KHZ;
+        break;
+    default:
+        return false;
+    }
+
     stop_output_pwm_channels();
+    if (arr != 0)
+    {
+        set_output_pwm_period_profile(profile);
+    }
     write_raw_output_pwm_compares(ccr1, ccr2);
-    /* Latch the requested compares before enabling the timer outputs. */
+    /* Latch the period and compares before enabling the timer outputs. */
     if (!board_outputs_are_simulated())
     {
         SET_BIT(output_pwm_timer.Instance->EGR, TIM_EGR_UG);
     }
     start_output_pwm_channels();
+    return true;
 }
 #endif
 

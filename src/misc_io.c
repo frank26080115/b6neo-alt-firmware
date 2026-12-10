@@ -21,6 +21,7 @@ void set_charger_output_enable(output_enable_command_t command)
 #include <stddef.h>
 
 #include "charge_mgnt.h"
+#include "hw_self_test.h"
 #include "init.h"
 #include "middle/adc.h"
 #include "middle/board_outputs.h"
@@ -131,7 +132,8 @@ void set_charger_output_enable(output_enable_command_t command)
 }
 
 #if B6NEO_DEBUG
-bool start_hardware_output_test(uint16_t ccr1, uint16_t ccr2, output_enable_command_t command, uint16_t duration_ms)
+bool start_hardware_output_test(
+    uint16_t ccr1, uint16_t ccr2, output_enable_command_t command, uint16_t duration_ms, uint16_t arr)
 {
     if (duration_ms == 0 || duration_ms > HARDWARE_OUTPUT_TEST_MAX_MS ||
         (command != OUTPUT_ENABLE_OFF && command != OUTPUT_ENABLE_ON && command != OUTPUT_ENABLE_FREQUENCY))
@@ -146,16 +148,16 @@ bool start_hardware_output_test(uint16_t ccr1, uint16_t ccr2, output_enable_comm
                            !internal_flash_write_in_progress() &&
                            charger_input_state.input_voltage_mv >= B6NEO_INPUT_PRESENT_THRESHOLD_MV &&
                            charger_input_state.input_voltage_mv <= B6NEO_DC_INPUT_MAXIMUM_MV;
-    if (can_start)
+    const bool started   = can_start && start_hardware_test_pwm(ccr1, ccr2, arr);
+    if (started)
     {
-        start_hardware_test_pwm(ccr1, ccr2);
         hardware_output_test_started_ms  = HAL_GetTick();
         hardware_output_test_duration_ms = duration_ms;
         hardware_output_test_ticks       = duration_ms;
         set_charger_output_enable(command);
     }
     __set_PRIMASK(irq_mask);
-    return can_start;
+    return started;
 }
 
 bool stop_hardware_output_test(void)

@@ -18,7 +18,8 @@ void set_charger_output_enable(output_enable_command_t command);
 #if B6NEO_DEBUG
 #define HARDWARE_OUTPUT_TEST_MAX_MS         2000u
 #define HARDWARE_OUTPUT_TEST_MAX_CURRENT_MA 500.0f
-bool start_hardware_output_test(uint16_t ccr1, uint16_t ccr2, output_enable_command_t command, uint16_t duration_ms);
+bool start_hardware_output_test(
+    uint16_t ccr1, uint16_t ccr2, output_enable_command_t command, uint16_t duration_ms, uint16_t arr);
 bool stop_hardware_output_test(void);
 bool hardware_output_test_is_active(void);
 void service_hardware_output_test_tick(void);

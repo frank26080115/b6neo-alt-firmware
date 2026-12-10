@@ -885,6 +885,16 @@ static bool write_calibration_record(uint32_t flash_address, adc_calibration_rec
     return true;
 }
 
+float decode_calibration_coefficient(unsigned coefficient_index)
+{
+    return decode_coefficient(adc_calibration_table.coefficient_bits[coefficient_index]);
+}
+
+float calibrated_adc_voltage_mv(adc1_result_slot_t result_slot, unsigned calibration_index)
+{
+    return (float)adc1_get_scaled_result(result_slot) * decode_calibration_coefficient(calibration_index);
+}
+
 static float decode_coefficient(uint32_t bits)
 {
     float coefficient;

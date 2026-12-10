@@ -470,7 +470,7 @@ static void initialize_power_stage_pwm_timer(void)
     output_pwm_timer.Init     = (TIM_Base_InitTypeDef){
         .Prescaler         = 0,
         .CounterMode       = TIM_COUNTERMODE_UP,
-        .Period            = 359,
+        .Period            = OUTPUT_PWM_ARR_200_KHZ,
         .ClockDivision     = TIM_CLOCKDIVISION_DIV1,
         .RepetitionCounter = 0,
         .AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE,

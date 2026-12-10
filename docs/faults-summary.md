@@ -272,9 +272,11 @@ The firmware truncates each floor to whole millivolts. The debug `hw_out_test` c
 
 **Classification** Either. A short across the output is user-side. If the fault repeats with the output disconnected, suspect the charger hardware or its sensing and regulation.
 
-If sensed output starts below 0.1 V and startup conditions permit the test, firmware ramps toward 0.3 V over 100 ms and holds the setpoint for 300 ms. A final reading of 0.2 V or less, or a sampled current magnitude above 0.5 A during the pulse, fails the test. Unavailable ADC measurements or interrupted startup can also prevent it from passing. Output is locked out until reboot. The dialog tells the user to leave the battery disconnected and have the hardware inspected.
+If sensed output starts below 0.1 V and startup conditions permit the test, firmware ramps toward 0.3 V over 100 ms and holds the setpoint for 300 ms. With the default thresholds, a final reading of 0.2 V or less, or a sampled current magnitude above 0.5 A during the pulse, fails the test. Unavailable ADC measurements or interrupted startup can also prevent it from passing. Output is locked out until reboot. The dialog tells the user to leave the battery disconnected and have the hardware inspected.
 
-**Functions** [`run_boot_output_short_test()`](../src/charge_mgnt.c#L1266), [`update_boot_output_short_test()`](../src/charge_mgnt.c#L1361), [`service_boot_output_short_test()`](../src/charge_mgnt.c#L1334), [`show_fatal_fault_dialog()`](../src/screens.c#L5192).
+The pulse thresholds, duty cap, timing and leak-check window are configurable in [hw_self_test.h](../inc/hw_self_test.h).
+
+**Functions** [`run_boot_output_short_test()`](../src/hw_self_test.c#L33), [`update_boot_output_short_test()`](../src/hw_self_test.c#L126), [`service_boot_output_short_test()`](../src/hw_self_test.c#L192), [`show_fatal_fault_dialog()`](../src/screens.c#L5255).
 
 ## Boot output overvoltage during self-test (42)
 
@@ -282,7 +284,7 @@ If sensed output starts below 0.1 V and startup conditions permit the test, firm
 
 Either output ADC reading above 0.4 V during the 0.3 V boot pulse ends the test. The firmware shuts off the output and locks it out until reboot. The dialog reports a hardware fault and tells the user to leave the battery disconnected and have the hardware inspected.
 
-**Functions** [`service_boot_output_short_test()`](../src/charge_mgnt.c#L1334), [`update_boot_output_short_test()`](../src/charge_mgnt.c#L1361), [`show_fatal_fault_dialog()`](../src/screens.c#L5192).
+**Functions** [`service_boot_output_short_test()`](../src/hw_self_test.c#L192), [`update_boot_output_short_test()`](../src/hw_self_test.c#L126), [`show_fatal_fault_dialog()`](../src/screens.c#L5255).
 
 ## Boot output near input voltage (43)
 
@@ -290,6 +292,6 @@ Either output ADC reading above 0.4 V during the 0.3 V boot pulse ends the test.
 
 With output disabled, firmware compares measured input and output about 500 ms after the unattended-charging warning appears, even if the first pulse was skipped. With at least 8.0 V measured input, it latches a fault if output is anywhere from 2.0 V below input to 0.5 V above it, including both endpoints. For example, with 12.0 V input, a reading from 10.0 V through 12.5 V trips the check. Output remains disabled, and the dialog asks the user to disconnect the battery and reboot.
 
-**Functions** [`schedule_boot_output_leak_check()`](../src/charge_mgnt.c#L1406), [`service_boot_output_leak_check()`](../src/charge_mgnt.c#L1421), [`show_fatal_fault_dialog()`](../src/screens.c#L5192).
+**Functions** [`schedule_boot_output_leak_check()`](../src/hw_self_test.c#L83), [`service_boot_output_leak_check()`](../src/hw_self_test.c#L219), [`show_fatal_fault_dialog()`](../src/screens.c#L5255).
 
 The inherited message table includes unused slots, such as “Not” (9) and “Offline” (22). They have no corresponding emitted fault in the current code. [Language strings](../src/data/language_string_tables.c)

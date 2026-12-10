@@ -22,6 +22,13 @@ typedef struct
 
 extern output_pwm_state_t output_pwm_state;
 
+enum
+{
+    OUTPUT_PWM_ARR_200_KHZ = 359,
+    OUTPUT_PWM_ARR_50_KHZ  = 1439,
+    OUTPUT_PWM_ARR_10_KHZ  = 7199,
+};
+
 typedef enum
 {
     OUTPUT_PWM_PROFILE_50_KHZ  = 0,
@@ -39,7 +46,7 @@ typedef enum
 void set_output_pwm_period_profile(output_pwm_profile_t profile);
 void write_output_pwm_compares(output_pwm_mode_t mode, uint32_t buck_command, uint32_t boost_or_direct_command);
 #if B6NEO_DEBUG
-void start_hardware_test_pwm(uint16_t ccr1, uint16_t ccr2);
+bool start_hardware_test_pwm(uint16_t ccr1, uint16_t ccr2, uint16_t arr);
 #endif
 uint16_t set_smoke_stopper_static_pwm(void);
 uint8_t  seed_output_pwm_from_voltage_ratio(uint32_t             requested_output_mv,

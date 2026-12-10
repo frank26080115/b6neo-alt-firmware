@@ -4,6 +4,7 @@
 
 #if B6NEO_DEMO
 #include "charge_mgnt.h"
+#include "hw_self_test.h"
 #include "lv_utils.h"
 #include "screens.h"
 #include "stm32f1xx_hal.h"
@@ -21,17 +22,19 @@
 #include "data/splash.h"
 #endif
 
-enum { DEMO_SPLASH_SECONDS = 30 };
-
+enum
+{
+    DEMO_SPLASH_SECONDS = 30
+};
 
 static const ui_charge_demo_t charge_demo = {
-    .pack_mv         = 23520,
-    .current_ma      = 8503,
-    .cell_mv         = {3918, 3941, 3917, 3916, 3915, 3913},
-    .capacity_mah    = 1800,
-    .elapsed_s       = 12 * 60 + 43,
-    .charge_percent  = 60,
-    .bleed_mask      = 1u << 1,
+    .pack_mv        = 23520,
+    .current_ma     = 8503,
+    .cell_mv        = {3918, 3941, 3917, 3916, 3915, 3913},
+    .capacity_mah   = 1800,
+    .elapsed_s      = 12 * 60 + 43,
+    .charge_percent = 60,
+    .bleed_mask     = 1u << 1,
 };
 
 typedef enum
@@ -56,31 +59,35 @@ static const char* const demo_row_labels[DEMO_ROW_COUNT] = {
     [DEMO_ROW_PIP_BOY]   = "Pip-Boy",
 #endif
 #if B6NEO_GAME
-    [DEMO_ROW_GAME]      = "Game",
+    [DEMO_ROW_GAME] = "Game",
 #endif
-    [DEMO_ROW_CHARGE]    = "6S Charge Demo",
-    [DEMO_ROW_BACK]      = "Back",
+    [DEMO_ROW_CHARGE] = "6S Charge Demo",
+    [DEMO_ROW_BACK]   = "Back",
 };
 
-static bool charge_demo_active;
-static bool charge_demo_from_menu;
-static lv_obj_t* demo_menu;
-static lv_obj_t* demo_title;
-static lv_obj_t* demo_list;
-static lv_obj_t* demo_rows[DEMO_ROW_COUNT];
+static bool       charge_demo_active;
+static bool       charge_demo_from_menu;
+static lv_obj_t*  demo_menu;
+static lv_obj_t*  demo_title;
+static lv_obj_t*  demo_list;
+static lv_obj_t*  demo_rows[DEMO_ROW_COUNT];
 static demo_row_t selected_row;
 
 #if B6NEO_DEBUG
-enum { DEMO_INPUT_MV = 24000, ADC_MAX_COUNT = 4095 };
+enum
+{
+    DEMO_INPUT_MV = 24000,
+    ADC_MAX_COUNT = 4095
+};
 static int16_t saved_adc_readings[ADC_SIMULATED_RESULT_COUNT];
 #endif
 
 #if B6NEO_SPLASH
 
-static lv_obj_t* debug_splash_widget;
+static lv_obj_t*  debug_splash_widget;
 static lv_task_t* debug_splash_task;
-static uint32_t debug_splash_started_ms;
-static uint32_t debug_splash_duration_ms;
+static uint32_t   debug_splash_started_ms;
+static uint32_t   debug_splash_duration_ms;
 
 static void service_debug_splash(lv_task_t* task);
 static void close_debug_splash(void);
@@ -88,15 +95,15 @@ static void close_debug_splash(void);
 
 static bool start_charge_demo(bool from_menu);
 #if B6NEO_DEBUG
-static bool apply_charge_demo_adc(void);
+static bool  apply_charge_demo_adc(void);
 static float calibration_coefficient(unsigned index);
-static bool demo_adc_count(float reading, unsigned gain_index, float offset, int16_t* count);
+static bool  demo_adc_count(float reading, unsigned gain_index, float offset, int16_t* count);
 #endif
 
 void open_demo_menu(void)
 {
     active_screen_id = B6NEO_SCREEN_DEMO;
-    demo_menu = lv_obj_create(lv_scr_act(), NULL);
+    demo_menu        = lv_obj_create(lv_scr_act(), NULL);
     lv_obj_set_size(demo_menu, get_active_screen_width(), get_active_screen_height());
     lv_obj_set_pos(demo_menu, 0, 0);
 
@@ -133,7 +140,7 @@ void handle_demo_menu_key(b6neo_keypad_action_t action)
     if (action == B6NEO_KEY_PA10_TAP || action == B6NEO_KEY_PC14_TAP)
     {
         const unsigned step = action == B6NEO_KEY_PA10_TAP ? DEMO_ROW_COUNT - 1u : 1u;
-        selected_row = (demo_row_t)((selected_row + step) % DEMO_ROW_COUNT);
+        selected_row        = (demo_row_t)((selected_row + step) % DEMO_ROW_COUNT);
         lv_label_set_text(demo_title, "Demo");
         lv_list_set_btn_selected(demo_list, demo_rows[selected_row]);
         lv_list_focus(demo_rows[selected_row], LV_ANIM_OFF);
@@ -241,7 +248,7 @@ static bool start_charge_demo(bool from_menu)
     clear_queued_keypad_actions();
     /* Freeze the dashboard without starting the charger state machine. */
     charge_demo_from_menu = from_menu;
-    charge_demo_active = true;
+    charge_demo_active    = true;
     if (!from_menu)
     {
         show_idle_charger_dashboard();
@@ -256,8 +263,10 @@ static bool apply_charge_demo_adc(void)
     int16_t input, pack, current;
     if (!demo_adc_count(DEMO_INPUT_MV, ADC_CAL_INPUT_VOLTAGE_GAIN, 0, &input) ||
         !demo_adc_count(charge_demo.pack_mv, ADC_CAL_OUTPUT_VOLTAGE_GAIN, 0, &pack) ||
-        !demo_adc_count(charge_demo.current_ma, ADC_CAL_OUTPUT_CURRENT_GAIN,
-                        calibration_coefficient(ADC_CAL_OUTPUT_CURRENT_ZERO), &current))
+        !demo_adc_count(charge_demo.current_ma,
+                        ADC_CAL_OUTPUT_CURRENT_GAIN,
+                        calibration_coefficient(ADC_CAL_OUTPUT_CURRENT_ZERO),
+                        &current))
     {
         return false;
     }
@@ -280,9 +289,9 @@ static bool apply_charge_demo_adc(void)
     {
         adc_simulated_readings[ADC1_RESULT_CELL_1 + cell] = cells[cell];
     }
-    adc_simulated_readings[ADC1_RESULT_INPUT_VOLTAGE] = input;
-    adc_simulated_readings[ADC1_RESULT_OUTPUT_VOLTAGE] = pack;
-    adc_simulated_readings[ADC1_RESULT_OUTPUT_CURRENT] = current;
+    adc_simulated_readings[ADC1_RESULT_INPUT_VOLTAGE]         = input;
+    adc_simulated_readings[ADC1_RESULT_OUTPUT_VOLTAGE]        = pack;
+    adc_simulated_readings[ADC1_RESULT_OUTPUT_CURRENT]        = current;
     adc_simulated_readings[ADC_SIMULATED_ADC2_OUTPUT_VOLTAGE] = pack;
     __set_PRIMASK(irq_mask);
     return true;
@@ -356,7 +365,7 @@ bool show_debug_splash(unsigned image, uint16_t seconds)
     lv_img_set_src(debug_splash_widget, &splash_images[image]);
     lv_obj_align(debug_splash_widget, lv_layer_top(), LV_ALIGN_CENTER, 0, 0);
     debug_splash_duration_ms = (uint32_t)seconds * 1000u;
-    debug_splash_started_ms = HAL_GetTick();
+    debug_splash_started_ms  = HAL_GetTick();
     return true;
 }
 

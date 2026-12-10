@@ -574,8 +574,8 @@ static void dispatch_guarded_command(EmbeddedCli* cli, char* args, void* context
 static void request_hardware_output_test(EmbeddedCli* cli, char* args, void* context)
 {
     (void)context;
-    uint16_t ccr1, ccr2, duration_ms;
-    uint16_t arr = 0;
+    uint16_t       ccr1, ccr2, duration_ms;
+    uint16_t       arr   = 0;
     const unsigned count = embeddedCliGetTokenCount(args);
     if ((count == 4 || count == 5) && parse_hardware_test_number(embeddedCliGetToken(args, 1), &ccr1) &&
         parse_hardware_test_number(embeddedCliGetToken(args, 2), &ccr2) &&
