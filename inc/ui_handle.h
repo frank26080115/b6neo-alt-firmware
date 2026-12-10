@@ -95,23 +95,23 @@ typedef struct
 
 typedef struct
 {
-    lv_obj_t* list;
-    lv_obj_t* battery_type_label;
-    lv_obj_t* cell_count_label;
-    lv_obj_t* task_mode_label;
-    lv_obj_t* condition_label;
-    lv_obj_t* charge_current_label;
-    lv_obj_t* discharge_current_label;
-    lv_obj_t* cycle_count_label;
-    lv_obj_t* cycle_delay_label;
-    lv_obj_t* temperature_cutoff_label;
-    lv_obj_t* key_target;
-    lv_obj_t* start_fault_dialog;
+    lv_obj_t*           list;
+    lv_obj_t*           battery_type_label;
+    lv_obj_t*           cell_count_label;
+    lv_obj_t*           task_mode_label;
+    lv_obj_t*           condition_label;
+    lv_obj_t*           charge_current_label;
+    lv_obj_t*           discharge_current_label;
+    lv_obj_t*           cycle_count_label;
+    lv_obj_t*           cycle_delay_label;
+    lv_obj_t*           temperature_cutoff_label;
+    lv_obj_t*           key_target;
+    lv_obj_t*           start_fault_dialog;
     confirmation_mbox_t cell_count_confirmation;
-    uint8_t   editor_id;
-    uint8_t   roller_open;
-    lv_obj_t* cutoff_warning;
-    lv_obj_t* condition_unit_label;
+    uint8_t             editor_id;
+    uint8_t             roller_open;
+    lv_obj_t*           cutoff_warning;
+    lv_obj_t*           condition_unit_label;
 } charge_setting_widgets_t;
 
 typedef struct

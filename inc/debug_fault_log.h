@@ -20,8 +20,8 @@ void   set_charger_fault(volatile uint8_t* slot, uint8_t code);
 size_t debug_read_fault_line(char* output, size_t capacity);
 #else
 #define debug_trace_event(event, value) ((void)0)
-#define debug_capture_fault(code)     ((void)0)
-#define set_charger_fault(slot, code) (*(slot) = (code))
+#define debug_capture_fault(code)       ((void)0)
+#define set_charger_fault(slot, code)   (*(slot) = (code))
 #endif
 
 #endif
