@@ -5299,10 +5299,10 @@ static bool update_nickel_charge_current_and_detect_peak(charger_runtime_measure
                 {
                     runtime->nickel_peak_voltage_mv = *average_voltage_mv;
                 }
-                if ((unsigned)settings->fields
-                            .condition_mv_by_chemistry[BATTERY_CHEMISTRY_NIMH][BATTERY_CONDITION_CHARGE] +
-                        (unsigned)*average_voltage_mv <=
-                    (unsigned)runtime->nickel_peak_voltage_mv)
+                const unsigned peak_drop_mv =
+                    settings->fields
+                        .condition_mv_by_chemistry[settings->fields.task.chemistry][BATTERY_CONDITION_CHARGE];
+                if ((unsigned)*average_voltage_mv + peak_drop_mv <= (unsigned)runtime->nickel_peak_voltage_mv)
                 {
                     return 1;
                 }
