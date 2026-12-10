@@ -64,6 +64,7 @@ typedef enum
     NVM_DUMP_IDLE,
     NVM_DUMP_FACTORY_HEX,
     NVM_DUMP_FACTORY_TEXT,
+    NVM_DUMP_CALIBRATION_STATUS,
     NVM_DUMP_SETTINGS_HEX,
     NVM_DUMP_PRIMARY_TEXT,
     NVM_DUMP_PRESET_TEXT,
@@ -1010,6 +1011,22 @@ static void service_nvm_dump(void)
         append_nvm_dump_text("Factory calibration (flash)\r\n");
         append_nvm_dump_hex(&nvm_dump.factory, sizeof(nvm_dump.factory));
         break;
+    case NVM_DUMP_CALIBRATION_STATUS:
+    {
+        const calibration_flash_status_t status = read_calibration_flash_status();
+        append_nvm_dump_text("Calibration page 255: factory=%s active=%s\r\n"
+                             "Backup page 252: checksum=%s factory=%s active=%s matches_page_255=%s\r\n"
+                             "Backup matches live coefficients: factory=%s active=%s\r\n",
+                             status.factory_valid ? "valid" : "invalid",
+                             status.active_valid ? "valid" : "invalid",
+                             status.backup_checksum_valid ? "valid" : "invalid",
+                             status.backup_factory_valid ? "valid" : "invalid",
+                             status.backup_active_valid ? "valid" : "invalid",
+                             status.backup_matches_primary ? "yes" : "no",
+                             status.backup_factory_valid ? (status.backup_factory_matches_live ? "yes" : "no") : "n/a",
+                             status.backup_active_valid ? (status.backup_active_matches_live ? "yes" : "no") : "n/a");
+        break;
+    }
     case NVM_DUMP_FACTORY_TEXT:
         print_factory_calibration(nvm_dump.entry++);
         if (nvm_dump.entry <= ADC_CALIBRATION_COEFFICIENT_COUNT)

@@ -724,6 +724,33 @@ bool read_factory_calibration_record(adc_calibration_record_t* record)
     return calibration_record_is_valid(record, ADC_CALIBRATION_COEFFICIENT_COUNT);
 }
 
+calibration_flash_status_t read_calibration_flash_status(void)
+{
+    const uint8_t  primary = calibration_page_validity(STOCK_FACTORY_CALIBRATION_ADDRESS);
+    const uint8_t* backup  = (const uint8_t*)(uintptr_t)CALIBRATION_BACKUP_ADDRESS;
+    uint16_t       stored;
+    memcpy(&stored, backup + CALIBRATION_BACKUP_CHECK_OFFSET, sizeof(stored));
+    const bool    checksum_valid = stored == fletcher16(backup, CALIBRATION_BACKUP_CHECK_OFFSET);
+    const uint8_t records        = checksum_valid ? calibration_page_validity(CALIBRATION_BACKUP_ADDRESS) : 0;
+    return (calibration_flash_status_t){
+        .factory_valid         = (primary & CALIBRATION_FACTORY_VALID) != 0,
+        .active_valid          = (primary & CALIBRATION_ACTIVE_VALID) != 0,
+        .backup_checksum_valid = checksum_valid,
+        .backup_factory_valid  = (records & CALIBRATION_FACTORY_VALID) != 0,
+        .backup_active_valid   = (records & CALIBRATION_ACTIVE_VALID) != 0,
+        .backup_factory_matches_live =
+            (records & CALIBRATION_FACTORY_VALID) != 0 &&
+            memcmp(backup, adc_calibration_table.coefficient_bits, sizeof(adc_calibration_table.coefficient_bits)) == 0,
+        .backup_active_matches_live =
+            (records & CALIBRATION_ACTIVE_VALID) != 0 && memcmp(backup + CALIBRATION_ACTIVE_OFFSET,
+                                                                adc_calibration_table.coefficient_bits,
+                                                                sizeof(adc_calibration_table.coefficient_bits)) == 0,
+        .backup_matches_primary = checksum_valid && memcmp(backup,
+                                                           (const void*)(uintptr_t)STOCK_FACTORY_CALIBRATION_ADDRESS,
+                                                           CALIBRATION_BACKUP_CHECK_OFFSET) == 0,
+    };
+}
+
 /* 0x0801BE14 - Load and validate the factory record into the live table. */
 void load_factory_calibration_table(unsigned coefficient_count)
 {

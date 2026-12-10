@@ -131,17 +131,25 @@ extern adc_calibration_record_t        adc_calibration_table;
 extern voltage_calibration_editor_t    voltage_calibration_editor;
 extern output_debug_state_t            output_debug;
 
-void  service_calibration_5ms(void);
-void  service_pending_calibration_save(void);
-bool  service_boot_calibration_recovery(void);
-bool  calibration_data_is_usable(void);
-void  handle_calibration_and_output_debug_input(void);
-bool  handle_voltage_calibration_keys(void);
-void  load_factory_calibration_table(unsigned coefficient_count);
-bool  read_factory_calibration_record(adc_calibration_record_t* record);
-void  load_calibration_table(unsigned coefficient_count);
-void  restore_factory_calibration(void);
-float decode_calibration_coefficient(unsigned coefficient_index);
-float calibrated_adc_voltage_mv(adc1_result_slot_t result_slot, unsigned calibration_index);
+void service_calibration_5ms(void);
+void service_pending_calibration_save(void);
+bool service_boot_calibration_recovery(void);
+bool calibration_data_is_usable(void);
+void handle_calibration_and_output_debug_input(void);
+bool handle_voltage_calibration_keys(void);
+void load_factory_calibration_table(unsigned coefficient_count);
+bool read_factory_calibration_record(adc_calibration_record_t* record);
+typedef struct
+{
+    bool factory_valid, active_valid, backup_checksum_valid;
+    bool backup_factory_valid, backup_active_valid;
+    bool backup_factory_matches_live, backup_active_matches_live, backup_matches_primary;
+} calibration_flash_status_t;
+
+calibration_flash_status_t read_calibration_flash_status(void);
+void                       load_calibration_table(unsigned coefficient_count);
+void                       restore_factory_calibration(void);
+float                      decode_calibration_coefficient(unsigned coefficient_index);
+float                      calibrated_adc_voltage_mv(adc1_result_slot_t result_slot, unsigned calibration_index);
 
 #endif /* B6NEO_CALIBRATION_H */
