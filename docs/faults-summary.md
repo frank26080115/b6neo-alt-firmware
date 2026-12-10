@@ -44,6 +44,8 @@ The detected series count, selected count, or pack voltage is inconsistent with 
 
 For lithium packs, one example is a cell sum more than 1.5 V away from the main-lead voltage. With a detected balance count, this trips when the mismatch counter reaches 101. Each good check subtracts one from the counter.
 
+When Start detects a lithium cell count different from the saved count, Charge Setting asks which count to use. No cancels Start and keeps the saved count. Yes runs startup validation with the detected count. If the taps change before the task can arm, startup reports Cell Count Error.
+
 **Functions** [`check_battery_task_faults()`](../src/charge_mgnt.c#L3151).
 
 ## Battery type error (5)

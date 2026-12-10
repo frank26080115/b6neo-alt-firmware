@@ -1,0 +1,32 @@
+{
+  "id": "fault_6s_cell_1_collapse",
+  "description": "Reject a deep cell 1 collapse during steady 6S Balance Charge.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 6,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "balance_charge": true,
+  "steps": [
+    {
+      "name": "cell 1 short",
+      "set": {
+        "cell_mv": {
+          "1": 50
+        }
+      },
+      "fault_codes": [
+        4,
+        16
+      ],
+      "min_ms": 700,
+      "within_ms": 1450
+    }
+  ]
+}

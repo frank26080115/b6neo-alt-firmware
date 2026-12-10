@@ -143,6 +143,13 @@ static bool select_dc_profile(const char* text);
 const char* debug_selected_ui_item(b6neo_screen_id_t screen)
 {
     const debug_menu_t* const menu = menu_for_screen(screen);
+    if (screen == B6NEO_SCREEN_CHARGE_SETTING && charge_setting_widgets.cell_count_confirmation.message_box != NULL)
+    {
+        lv_obj_t* const buttons = lv_mbox_get_btnm(charge_setting_widgets.cell_count_confirmation.message_box);
+        return lv_btnm_get_pressed_btn(buttons) == 0
+                   ? "detected-cell-count-yes"
+                   : "detected-cell-count-no";
+    }
     if (charger_fatal_fault() != CHARGER_FAULT_NONE || menu_is_obscured(screen))
     {
         return "none";
@@ -401,6 +408,7 @@ static bool menu_is_obscured(b6neo_screen_id_t screen)
     {
     case B6NEO_SCREEN_CHARGE_SETTING:
         return charge_setting_widgets.cutoff_warning != NULL ||
+               charge_setting_widgets.cell_count_confirmation.message_box != NULL ||
                charge_setting_widgets.editor_id == CHARGE_SETTING_EDITOR_START_FAULT;
     case B6NEO_SCREEN_DC_POWER:
     case B6NEO_SCREEN_SMOKE_STOPPER:

@@ -116,6 +116,7 @@ extern const char* const startup_battery_warning[UI_LANGUAGE_COUNT];
 extern const char* const calibration_stopped_caption[UI_LANGUAGE_COUNT];
 extern const char* const calibration_success_caption[UI_LANGUAGE_COUNT];
 extern const char* const resistance_test_question[UI_LANGUAGE_COUNT];
+extern const char* const detected_cell_count_question[UI_LANGUAGE_COUNT];
 extern const char* const resistance_test_busy_message[UI_LANGUAGE_COUNT];
 extern const char* const adc_fault_message[UI_LANGUAGE_COUNT];
 extern const char* const adc2_timeout_message[UI_LANGUAGE_COUNT];

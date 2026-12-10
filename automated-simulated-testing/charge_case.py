@@ -100,6 +100,9 @@ def validate_charge_case(case):
         if condition % 10 or not minimum <= condition <= maximum:
             raise ValueError("Invalid per-cell charge cutoff")
     make_battery(case["pack"])
+    if type(case.get("balance_charge", False)) is not bool or (
+            case.get("balance_charge") and chemistry not in LITHIUM):
+        raise ValueError("Balance Charge requires a lithium chemistry")
 
 
 def run_charge_case(bridge, case):
@@ -115,30 +118,42 @@ def run_charge_case(bridge, case):
                                for cell in charge.simulation.battery.cells])
 
 
-def start_steady_charge(bridge, case):
+def start_steady_charge(bridge, case, before_charge=None):
+    simulation, scale, initial_frame = prepare_charge(bridge, case, before_charge)
+    chemistry = case["pack"]["chemistry"]
+    since = len(bridge.lines)
+    bridge.command("confirm", expected="OK queued")
+    last_frame, steady = check_regulation(bridge, since, simulation, scale, initial_frame, chemistry,
+                                          case["settings"]["charge_current_ma"], task_mode(case))
+    return RunningCharge(simulation, scale, last_frame, steady)
+
+
+def prepare_charge(bridge, case, before_charge=None):
     pack = make_battery(case["pack"])
     simulation = Simulation(pack)
-    settings = case["settings"]
-    chemistry = case["pack"]["chemistry"]
     baseline = bridge.wait_hardware(
         bridge.send("hwlog_start"), lambda row: int(row["millis"]) >= 10000,
         "boot checks to finish", timeout=14,
     )
-    check_output_idle(baseline)
+    # The USB cable may only provide 9 V before the virtual PD contract is
+    # installed. Permit just the idle cutoff warning during calibration setup.
+    check_output_idle(baseline, allowed_input_fault=23)
     bridge.command("enable_sim_outputs", expected="OK: outputs simulated")
     bridge.command("freeze_flash", expected="OK: flash writes simulated")
     bridge.command(f"sim_pd {simulation.supply.pd}")
     scale, previous_frame = measure_adc_scale(bridge, baseline)
+    if before_charge is not None:
+        previous_frame = before_charge(scale, previous_frame)
 
     initial_frame = scale.frame(simulation.measurements)
     initial_frame.apply(bridge, previous_frame)
     wait_for_frame(bridge, initial_frame, settle_ms=500)
-    configure_charge(bridge, chemistry, len(pack.cells), settings)
-    since = len(bridge.lines)
-    bridge.command("confirm", expected="OK queued")
-    last_frame, steady = check_regulation(bridge, since, simulation, scale, initial_frame, chemistry,
-                                          settings["charge_current_ma"])
-    return RunningCharge(simulation, scale, last_frame, steady)
+    configure_charge(bridge, case)
+    return simulation, scale, initial_frame
+
+
+def task_mode(case):
+    return int(case["pack"]["chemistry"] in LITHIUM and not case.get("balance_charge"))
 
 
 def adc_count(value):
@@ -191,7 +206,10 @@ def wait_for_frame(bridge, frame, settle_ms):
     return bridge.wait_hardware(len(bridge.lines), settled, "ADC frame readback and settled measurements", timeout=4)
 
 
-def configure_charge(bridge, chemistry, count, settings):
+def configure_charge(bridge, case):
+    chemistry = case["pack"]["chemistry"]
+    count = case["pack"]["series_cells"]
+    settings = case["settings"]
     main, system, parameters, charge = ("screen/main", "screen/system-setting",
                                         "screen/task-parameters", "screen/charge-setting")
     wait_for_screen(bridge, main)
@@ -216,7 +234,7 @@ def configure_charge(bridge, chemistry, count, settings):
     condition = settings["condition"]
     for item, value in (
         ("battery-type", CHEMISTRY_IDS[chemistry]),
-        ("task-mode", 1 if chemistry in LITHIUM else 0),
+        ("task-mode", task_mode(case)),
         ("battery-cell", count),
         ("condition", condition if chemistry in NICKEL else f"{condition / 1000:.2f}"),
         ("charge-current", f"{settings['charge_current_ma'] / 1000:.1f}"),
@@ -259,14 +277,15 @@ def outputs_idle(row):
             and all(row[key].split("/")[0] == "0" for key in ("buck_ccr_arr", "boost_ccr_arr")))
 
 
-def check_output_idle(row, check_current=True):
+def check_output_idle(row, check_current=True, *, allowed_input_fault=0):
     require(outputs_idle(row), f"Expected idle outputs: {row}")
-    require(not int(row["input_fault"]) and not int(row["output_fault"]), f"Expected no fault: {row}")
+    require(int(row["input_fault"]) in (0, allowed_input_fault) and not int(row["output_fault"]),
+            f"Unexpected fault with idle outputs: {row}")
     if check_current:
         require(abs(int(row["measured_ma"])) <= 100, f"Unexpected current with idle outputs: {row}")
 
 
-def check_regulation(bridge, since, simulation, scale, frame, chemistry, current_ma):
+def check_regulation(bridge, since, simulation, scale, frame, chemistry, current_ma, requested_mode):
     deadline = time.monotonic() + (95 if chemistry in NICKEL else 25)
     steady = []
     last = None
@@ -287,7 +306,7 @@ def check_regulation(bridge, since, simulation, scale, frame, chemistry, current
         if state.active:
             started = True
             require(int(row["chemistry"]) == CHEMISTRY_IDS[chemistry]
-                    and int(row["task_mode"]) == (1 if chemistry in LITHIUM else 0),
+                    and int(row["task_mode"]) == requested_mode,
                     f"Unexpected chemistry or task while active: {row}")
         last = row
         try:

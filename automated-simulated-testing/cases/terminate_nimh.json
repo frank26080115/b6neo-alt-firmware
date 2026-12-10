@@ -1,0 +1,15 @@
+{
+  "id": "terminate_nimh",
+  "description": "nimh reaches automatic charge completion after a valid taper or nickel peak drop.",
+  "kind": "charge_completion",
+  "pack": {
+    "chemistry": "nimh",
+    "series_cells": 4,
+    "capacity_mah": 600,
+    "initial_soc": 0.55
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": -5
+  }
+}

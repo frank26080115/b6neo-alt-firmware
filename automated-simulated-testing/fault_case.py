@@ -9,7 +9,7 @@ from charge_case import (PHYSICAL_PB5, CaseFailure, adc_count, outputs_idle, req
 from simulation import MAX_GAP_MS, elapsed
 
 STEP_INPUTS = {"cell_mv", "cell_drop_mv", "balance_connected", "pack_delta_mv",
-               "input_mv", "pd", "thermistor_count", "adc2_mv"}
+               "input_mv", "pd", "thermistor_count", "adc2_mv", "current_ma"}
 # Fault flags identify the logical PB5 and simulated PWM at capture.
 RUNNING_FLAGS = 0x0B
 TRACE_PB5, TRACE_PWM_ENABLED = 3, 4
@@ -42,7 +42,8 @@ def validate_fault_case(case):
         if "pd" in stimulus and stimulus["pd"] not in ("none", "27", "65", "100"):
             raise ValueError("Invalid simulated PD state")
         for key, limits in {"input_mv": (0, 35000), "adc2_mv": (0, 32000),
-                            "pack_delta_mv": (-8000, 8000), "thermistor_count": (0, 4095)}.items():
+                            "pack_delta_mv": (-8000, 8000), "thermistor_count": (0, 4095),
+                            "current_ma": (-2600, 2600)}.items():
             if key in stimulus and not valid_int(stimulus[key], *limits):
                 raise ValueError(f"Invalid {key}")
         if index == len(steps) - 1:
@@ -52,8 +53,11 @@ def validate_fault_case(case):
                     or not valid_int(step.get("min_ms", 0), 0, step["within_ms"])
                     or type(step.get("latched", False)) is not bool):
                 raise ValueError("Final step must expect one or more fault codes and a deadline")
-        elif (set(step) - {"name", "set", "healthy_ms", "max_ms"} or not valid_int(step["healthy_ms"], 50, 30000)
-              or not valid_int(step.get("max_ms", 30000), step["healthy_ms"], 30000)):
+        elif (set(step) - {"name", "set", "healthy_ms", "max_ms", "bleed_cell", "target_max_ma"}
+              or not valid_int(step["healthy_ms"], 50, 30000)
+              or not valid_int(step.get("max_ms", 30000), step["healthy_ms"], 30000)
+              or ("bleed_cell" in step and (not has_taps or not valid_int(step["bleed_cell"], 1, len(positions))))
+              or ("target_max_ma" in step and not valid_int(step["target_max_ma"], 1, 1000))):
             raise ValueError("Intermediate steps must specify a healthy observation time and optional maximum duration")
 
 
@@ -82,6 +86,8 @@ def make_step_frame(base, scale, stimulus):
                    if "input_mv" in stimulus else base.input_count,
                    adc2_count=adc_count(stimulus["adc2_mv"] / scale.output_gain)
                    if "adc2_mv" in stimulus else output_count,
+                   current_count=adc_count(stimulus["current_ma"] / scale.current_gain + scale.current_zero)
+                   if "current_ma" in stimulus else base.current_count,
                    thermistor_count=stimulus.get("thermistor_count", base.thermistor_count))
 
 
@@ -111,7 +117,8 @@ def run_fault_case(bridge, case):
                     f"{previous_step['name']} lasted {duration} ms, longer than its configured maximum")
         observation = dict(name=step["name"], applied_ms=tick, frame_id=frame_id, frame=asdict(frame))
         if "healthy_ms" in step:
-            observation.update(stayed_active(bridge, index + 1, tick, frame, step["healthy_ms"]))
+            observation.update(stayed_active(bridge, index + 1, tick, frame, step["healthy_ms"],
+                                             bleed_cell=step.get("bleed_cell"), target_max_ma=step.get("target_max_ma")))
             stage_start = observation["last_healthy_index"] + 1
             previous_step = dict(step, applied_ms=tick)
             evidence.append(observation)
@@ -121,7 +128,7 @@ def run_fault_case(bridge, case):
         # Keep the firmware trace armed through the expected debounce window
         # by committing the identical frame again before the earliest trip.
         if step.get("min_ms", 0) >= 700 and step["within_ms"] >= OUTPUT_OFF_TRACE_MS:
-            stayed_active(bridge, index + 1, tick, frame, 500)
+            stayed_active(bridge, index + 1, tick, frame, step["min_ms"] - 200)
             _, trace_start, _ = frame.apply(bridge, frame, force=True)
             observation["trace_rearmed_ms"] = trace_start
         fault_index, fault_tick, fault = wait_for_expected_fault(bridge, index + 1, tick, frame, step)
@@ -143,11 +150,13 @@ def run_fault_case(bridge, case):
     return dict(steady=charge.steady, steps=evidence)
 
 
-def stayed_active(bridge, since, start_ms, frame, duration_ms):
+def stayed_active(bridge, since, start_ms, frame, duration_ms, *, bleed_cell=None, target_max_ma=None):
     first, previous, samples = None, None, 0
+    seen_bleed = 0
+    minimum_target = None
 
     def match(index, line):
-        nonlocal first, previous, samples
+        nonlocal first, previous, samples, seen_bleed, minimum_target
         require(bridge.fault_record(index, line) is None, f"Fault during the healthy interval: {line}")
         row = bridge.hardware.get(index)
         if row is None:
@@ -167,7 +176,14 @@ def stayed_active(bridge, since, start_ms, frame, duration_ms):
             raise CaseFailure(f"Missing fresh telemetry during healthy interval: {row}")
         previous = tick
         samples += 1
+        seen_bleed |= int(row["balance_pins"])
+        target = int(row["target_ma"])
+        minimum_target = target if minimum_target is None else min(minimum_target, target)
         if samples >= 2 and elapsed(tick, start_ms) >= duration_ms:
+            if bleed_cell is not None:
+                require(seen_bleed == 1 << (bleed_cell - 1), f"Expected only cell {bleed_cell} to bleed, mask={seen_bleed}")
+            if target_max_ma is not None:
+                require(0 < minimum_target <= target_max_ma, f"Expected reduced current request, got {minimum_target} mA")
             return dict(healthy_samples=samples, first_healthy_ms=first, last_healthy_ms=tick, last_healthy_index=index)
 
     return bridge.wait(match, since=since, timeout=duration_ms / 1000 + 2, description="continuous charging")

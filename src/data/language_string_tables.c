@@ -1165,6 +1165,11 @@ const char* const resistance_test_question[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_DOGLISH] = "Test internal resistance?\nSniff check!",
 };
 
+const char* const detected_cell_count_question[UI_LANGUAGE_COUNT] = {
+    [UI_LANGUAGE_ENGLISH] = "Saved %uS\nDetected %uS\nUse detected count?",
+    [UI_LANGUAGE_DOGLISH] = "Saved %uS\nSniffed %uS\nUse this count?",
+};
+
 const char* const resistance_test_busy_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Output is active.\nStop it before\nstarting a test.",
     [UI_LANGUAGE_DOGLISH] = "Outpawt is active.\nStop it before\nstarting a test.",

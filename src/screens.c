@@ -2468,11 +2468,14 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
 
     lv_obj_t* message_box     = lv_mbox_create(parent, NULL);
     confirmation->message_box = message_box;
+    if (message_box == NULL)
+    {
+        return;
+    }
     lv_mbox_set_text(message_box, question_text);
     lv_mbox_add_btns(message_box, button_labels);
     lv_mbox_set_recolor(message_box, true);
     lv_obj_set_width(message_box, 150);
-    lv_obj_align(message_box, parent, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_event_cb(message_box, event_callback);
     lv_mbox_set_style(message_box, LV_MBOX_STYLE_BG, background);
     lv_mbox_set_style(message_box, LV_MBOX_STYLE_BTN_BG, button_background);
@@ -2481,10 +2484,14 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
     lv_obj_t* button_matrix = lv_mbox_get_btnm(message_box);
     lv_obj_set_size(button_matrix, 100, 25);
     lv_btnm_set_pressed(button_matrix, 1);
+    lv_obj_align(message_box, parent, LV_ALIGN_CENTER, 0, 0);
+#if B6NEO_MEMORY_TRACE
     const char* trace_tag = parent == system_upgrade_prompt.content ? "dialog/system-upgrade-confirm"
                             : parent == cell_monitor_screen_root    ? "dialog/batt-ir-confirm"
+                            : parent == charge_setting_screen_root  ? "dialog/cell-count-confirm"
                                                                     : "dialog/factory-reset-confirm";
     usb_cli_report_memory(trace_tag);
+#endif
 }
 
 /* 0x080115A0 - Create YES at prompt state +0x78 and NO at +0x7C. The initial button state highlights NO. */
@@ -2719,11 +2726,8 @@ void build_battery_cell_value_label(lv_obj_t* menu_panel)
     value_label                             = lv_label_create(menu_panel, 0);
     charge_setting_widgets.cell_count_label = value_label;
     lv_obj_set_style(charge_setting_widgets.cell_count_label, &charge_setting_cell_count_style);
-    if (charger_runtime_state.balance_connected == 0)
-    {
-        STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells =
-            STOCK_PRIMARY_SETTINGS.fields.task.remembered_series_cells[chemistry];
-    }
+    STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells =
+        STOCK_PRIMARY_SETTINGS.fields.task.remembered_series_cells[chemistry];
     if ((chemistry <= BATTERY_CHEMISTRY_LIHV) && (6 < STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells))
     {
         STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells = 4;
@@ -5329,9 +5333,7 @@ bool open_charge_setting_editor(int row_index)
         const bool    lead_acid = chemistry == BATTERY_CHEMISTRY_LEAD_ACID;
         const int32_t minimum   = lead_acid ? 3 : 1;
         const int32_t maximum   = chemistry <= BATTERY_CHEMISTRY_LIHV || lead_acid ? 6 : 15;
-        const uint8_t cells     = charger_runtime_state.balance_connected
-                                      ? settings->fields.task.working_series_cells
-                                      : settings->fields.task.remembered_series_cells[chemistry];
+        const uint8_t cells     = settings->fields.task.working_series_cells;
         /* The lead-acid menu offers 3S and 6S. */
         const int32_t value = lead_acid ? (cells >= 6 ? 6 : 3) : cells;
         editor = create_numeric_editor(parent, minimum, maximum, value, 0, "S", commit_battery_cell_selection, NULL);

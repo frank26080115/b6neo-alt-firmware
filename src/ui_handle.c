@@ -63,6 +63,7 @@ charge_setting_widgets_t charge_setting_widgets = {0};
 lv_obj_t*                charge_setting_rows[CHARGE_SETTING_ROW_COUNT];
 /* Only this handler uses the stock selection slots at 0x20002C30 and 0x20002C34. */
 static charge_setting_navigation_t charge_setting_navigation = {0};
+static uint8_t proposed_series_cells;
 
 preference_widgets_t preference_widgets = {0};
 lv_obj_t*            preference_rows[PREFERENCE_ROW_COUNT];
@@ -126,7 +127,10 @@ static void close_preference_roller(lv_obj_t* roller);
 static void close_dc_power_editor(lv_obj_t* editor);
 static void confirm_dc_input_profile(void);
 static void close_dc_input_editor(lv_obj_t* roller);
-static void handle_resistance_test_confirmation_input(b6neo_keypad_action_t action);
+static void request_charge_setting_start(void);
+static void start_charge_setting_task(uint8_t confirmed_series_cells);
+static void cell_count_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event);
+static void handle_yes_no_confirmation_input(lv_obj_t* message_box, b6neo_keypad_action_t action);
 static void resistance_test_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event);
 
 /* Stock v2.17 routines retained for porting review. */
@@ -581,6 +585,10 @@ void handle_dc_input_source_menu_input(void)
 void leave_charge_setting_screen(void)
 
 {
+    if (charge_setting_widgets.cell_count_confirmation.message_box != NULL)
+    {
+        lv_obj_del(charge_setting_widgets.cell_count_confirmation.message_box);
+    }
     charge_setting_widgets.roller_open = 0;
     pop_screen_and_request_transition();
     /* The stock OR condition always reselects one of these two destinations. */
@@ -757,7 +765,7 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
         {
             if (resistance_test_confirmation.message_box != NULL)
             {
-                handle_resistance_test_confirmation_input(key_action);
+                handle_yes_no_confirmation_input(resistance_test_confirmation.message_box, key_action);
                 return 1;
             }
             if (battery_meter_fault_dialog != NULL)
@@ -901,6 +909,12 @@ void handle_charge_setting_keypad(void)
 
     if (active_screen_id != B6NEO_SCREEN_CHARGE_SETTING || keypad_action == B6NEO_KEY_NONE)
     {
+        return;
+    }
+
+    if (focus->cell_count_confirmation.message_box != NULL)
+    {
+        handle_yes_no_confirmation_input(focus->cell_count_confirmation.message_box, keypad_action);
         return;
     }
 
@@ -1232,8 +1246,6 @@ void charge_setting_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
 
 {
     primary_settings_record_t* const settings  = &STOCK_PRIMARY_SETTINGS;
-    const battery_chemistry_t        chemistry = settings->fields.task.chemistry;
-    int                              task_started;
 
     if (event < CHARGE_SETTING_EVENT_ID_LIMIT)
     {
@@ -1338,34 +1350,7 @@ void charge_setting_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_START] == event_target)
         {
-            if (settings->fields.task.active_mode == BATTERY_TASK_INACTIVE)
-            {
-                STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
-                STOCK_LITHIUM_STORAGE_TIMER_STARTED = 0;
-                load_battery_task_voltage_target(settings, 0, 0, 0);
-                task_started =
-                    try_start_battery_task(&charger_control_state.fault_code, &charger_runtime_state, settings);
-                if ((task_started == 0) || (charger_control_state.fault_code != 0))
-                {
-                    charge_setting_widgets.start_fault_dialog =
-                        build_charge_start_fault_dialog(charge_setting_screen_root);
-                    lv_mbox_stop_auto_close(charge_setting_widgets.start_fault_dialog);
-                    charge_setting_widgets.key_target  = charge_setting_widgets.start_fault_dialog;
-                    charge_setting_widgets.roller_open = 1;
-                    charge_setting_widgets.editor_id   = CHARGE_SETTING_EDITOR_START_FAULT;
-                }
-                else
-                {
-                    reset_battery_task_cycle_history();
-                    leave_charge_setting_screen();
-                    if (charger_runtime_state.balance_connected == 1)
-                    {
-                        settings->fields.task.remembered_series_cells[chemistry] =
-                            charger_runtime_state.detected_series_cells;
-                    }
-                }
-                settings_save_pending = 1;
-            }
+            request_charge_setting_start();
         }
         else if (charge_setting_rows[CHARGE_SETTING_ROW_BACK] == event_target)
         {
@@ -1374,6 +1359,64 @@ void charge_setting_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
         }
     }
     return;
+}
+
+static void request_charge_setting_start(void)
+{
+    primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
+    const battery_task_settings_prefix_t* const task = &settings->fields.task;
+    if (task->active_mode != BATTERY_TASK_INACTIVE || charge_setting_widgets.cell_count_confirmation.message_box != NULL)
+    {
+        return;
+    }
+    load_battery_task_voltage_target(settings, 0, 0, 0);
+    const uint8_t detected_cells = battery_task_detected_series_cells();
+    if (detected_cells != 0 && detected_cells != task->working_series_cells)
+    {
+        char question[112];
+        lv_snprintf(question, sizeof(question), UI_TEXT(detected_cell_count_question, ui_selected_language()),
+                    (unsigned)task->working_series_cells, (unsigned)detected_cells);
+        proposed_series_cells = detected_cells;
+        build_yes_no_confirmation_mbox(charge_setting_screen_root, &charge_setting_widgets.cell_count_confirmation,
+                                       question, cell_count_confirmation_event_cb);
+        return;
+    }
+    start_charge_setting_task(0);
+}
+
+static void start_charge_setting_task(uint8_t confirmed_series_cells)
+{
+    primary_settings_record_t* const settings = &STOCK_PRIMARY_SETTINGS;
+    battery_task_settings_prefix_t* const task = &settings->fields.task;
+    const uint8_t saved_count = task->working_series_cells;
+    const uint8_t previous_configured_count = task->configured_series_cells;
+    if (confirmed_series_cells != 0)
+    {
+        task->working_series_cells = confirmed_series_cells;
+    }
+    STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
+    STOCK_LITHIUM_STORAGE_TIMER_STARTED = 0;
+    if (!try_start_battery_task(&charger_control_state.fault_code, &charger_runtime_state, settings,
+                                confirmed_series_cells != 0))
+    {
+        task->working_series_cells = saved_count;
+        task->configured_series_cells = previous_configured_count;
+        charge_setting_widgets.start_fault_dialog = build_charge_start_fault_dialog(charge_setting_screen_root);
+        lv_mbox_stop_auto_close(charge_setting_widgets.start_fault_dialog);
+        charge_setting_widgets.key_target = charge_setting_widgets.start_fault_dialog;
+        charge_setting_widgets.roller_open = 1;
+        charge_setting_widgets.editor_id = CHARGE_SETTING_EDITOR_START_FAULT;
+    }
+    else
+    {
+        if (confirmed_series_cells != 0)
+        {
+            task->remembered_series_cells[task->chemistry] = confirmed_series_cells;
+        }
+        reset_battery_task_cycle_history();
+        leave_charge_setting_screen();
+    }
+    settings_save_pending = 1;
 }
 
 /* 0x0801B600 - Open the submenu for the activated row or pop the screen stack for Back. */
@@ -2492,9 +2535,28 @@ void handle_system_info_input(void)
     return;
 }
 
-static void handle_resistance_test_confirmation_input(b6neo_keypad_action_t action)
+static void cell_count_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event)
 {
-    lv_obj_t* message_box = resistance_test_confirmation.message_box;
+    if (event == LV_EVENT_DELETE)
+    {
+        charge_setting_widgets.cell_count_confirmation.message_box = NULL;
+        proposed_series_cells = 0;
+    }
+    else if (event == LV_EVENT_PRESSED)
+    {
+        const bool confirmed = lv_btnm_get_pressed_btn(lv_mbox_get_btnm(message_box)) == 0;
+        const uint8_t detected_cells = proposed_series_cells;
+        lv_obj_del(message_box);
+        if (confirmed && detected_cells != 0 && active_screen_id == B6NEO_SCREEN_CHARGE_SETTING &&
+            STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE)
+        {
+            start_charge_setting_task(detected_cells);
+        }
+    }
+}
+
+static void handle_yes_no_confirmation_input(lv_obj_t* message_box, b6neo_keypad_action_t action)
+{
     if (action == B6NEO_KEY_PA10_TAP || action == B6NEO_KEY_PC14_TAP)
     {
         char key = action == B6NEO_KEY_PA10_TAP ? LV_KEY_LEFT : LV_KEY_RIGHT;

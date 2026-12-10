@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 
+from advanced_case import run_charge_completion, run_dc_then_charge, run_startup_rejection, validate_advanced_case
 from bridge import Bridge, ProtocolError, TRACE, reconnect
 from charge_case import CaseFailure, require, run_charge_case, validate_charge_case
 from fault_case import run_fault_case, validate_fault_case
@@ -15,6 +16,8 @@ from usb_logger import open_serial_with_retry
 
 CASES_DIR = Path(__file__).resolve().parent / "cases"
 ADC_APPLIED, ADC_STALL, PB5, PWM, ADC_LAST_FRESH = range(1, 6)
+REGRESSIONS = {"charge_completion": run_charge_completion, "startup_rejection": run_startup_rejection,
+               "dc_then_charge": run_dc_then_charge}
 
 
 def load_cases(directory):
@@ -36,10 +39,12 @@ def load_cases(directory):
         if not re.fullmatch(r"[a-z0-9_]+", case_id) or case_id in seen_ids:
             raise ValueError(f"{path.name}: invalid or duplicate case ID")
         seen_ids.add(case_id)
-        if case["kind"] in ("normal_charge", "charge_fault"):
+        if case["kind"] in ("normal_charge", "charge_fault") or case["kind"] in REGRESSIONS:
             try:
                 if case["kind"] == "charge_fault":
                     validate_fault_case(case)
+                elif case["kind"] in REGRESSIONS:
+                    validate_advanced_case(case)
                 else:
                     validate_charge_case(case)
             except (KeyError, TypeError, ValueError) as error:
@@ -195,6 +200,8 @@ def run_suite(serial, ports, port, selected, output, *, reset_first=False):
                         evidence = run_watchdog_case(bridge, case)
                     elif case["kind"] == "charge_fault":
                         evidence = run_fault_case(bridge, case)
+                    elif case["kind"] in REGRESSIONS:
+                        evidence = REGRESSIONS[case["kind"]](bridge, case)
                     else:
                         evidence = run_charge_case(bridge, case)
                     result = dict(status="PASS", evidence=evidence)
@@ -212,7 +219,8 @@ def run_suite(serial, ports, port, selected, output, *, reset_first=False):
                                           earlier_result=result)
 
                 results[case_id] = dict(result, case=case)
-                reset_required = case["kind"] != "normal_charge" or result["status"] != "PASS"
+                reset_required = (case["kind"] in ("charge_fault", "startup_rejection", "adc_watchdog")
+                                  or result["status"] != "PASS")
                 (output / "results.json").write_text(json.dumps({"uid": uid, "cases": results}, indent=2) + "\n",
                                                     encoding="utf-8")
                 if result["status"] != "PASS":
@@ -222,8 +230,10 @@ def run_suite(serial, ports, port, selected, output, *, reset_first=False):
                 elif case["kind"] == "charge_fault":
                     trip = evidence["steps"][-1]
                     detail = f"fault {trip['fault']['code']} after {trip['latency_ms']} ms, output stayed off"
-                else:
+                elif watchdog:
                     detail = f"{evidence['stale_age_ms']} ms stale data"
+                else:
+                    detail = case["description"]
                 print(f"{result['status']} {case_id}: {detail}")
                 if result["status"] == "ERROR":
                     return 2
@@ -240,6 +250,7 @@ def main():
     selection.add_argument("--all", action="store_true", help="run every case")
     selection.add_argument("--normal-charge", action="store_true", help="run the normal-charge cases only")
     selection.add_argument("--charge-faults", action="store_true", help="run the in-charge fault sequences only")
+    selection.add_argument("--charge-completion", action="store_true", help="run charge-termination cases only")
     parser.add_argument("--port", help="COM port or number (autodetected if omitted)")
     parser.add_argument("--reset-first", action="store_true", help="reboot before the first case to clear a prior fault")
     parser.add_argument("--output-dir", type=Path, help="new directory for the transcript and results")
@@ -256,6 +267,8 @@ def main():
             requested = [key for key, case in cases.items() if case["kind"] == "normal_charge"]
         if args.charge_faults:
             requested = [key for key, case in cases.items() if case["kind"] == "charge_fault"]
+        if args.charge_completion:
+            requested = [key for key, case in cases.items() if case["kind"] == "charge_completion"]
         for key in requested:
             matches = {name: case for name, case in cases.items() if name == key or case["id"] == key}
             if not matches:

@@ -459,6 +459,9 @@ static bool service_lead_acid_charge_regulation(charger_runtime_measurements_t* 
 static void                 service_balance_discharge_pwm(void);
 static void                 detect_balance_connector_cells(charger_runtime_measurements_t* runtime,
                                                            primary_settings_record_t*      settings);
+static bool battery_start_cell_count_mismatch(charger_runtime_measurements_t* runtime,
+                                              primary_settings_record_t* settings,
+                                              bool require_detected_cells);
 static charger_fault_code_t check_balance_connection_during_task(charger_runtime_measurements_t* runtime,
                                                                  primary_settings_record_t*      settings);
 static void                 update_power_and_protection_state(void);
@@ -1271,7 +1274,8 @@ bool charger_outputs_are_idle(void)
 /* 0x080255C0 - Prepare the task and run startup checks before enabling the charge/discharge state machine. */
 bool try_start_battery_task(volatile uint8_t*               fault_code,
                             charger_runtime_measurements_t* runtime,
-                            primary_settings_record_t*      settings)
+                            primary_settings_record_t*      settings,
+                            bool                            require_detected_cells)
 {
     battery_task_settings_prefix_t* task = &settings->fields.task;
 
@@ -1288,6 +1292,19 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
     check_reversed_output_polarity_before_start();
     if (*fault_code != CHARGER_FAULT_NONE)
     {
+        request_repeating_buzzer_alert();
+        return false;
+    }
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    const bool count_mismatch = battery_start_cell_count_mismatch(runtime, settings, require_detected_cells);
+    const bool require_taps_at_start = require_detected_cells || runtime->detected_series_cells != 0 ||
+                                       (task->chemistry <= BATTERY_CHEMISTRY_LIHV &&
+                                        task->task_mode == LITHIUM_TASK_BALANCE_CHARGE);
+    __set_PRIMASK(interrupt_mask);
+    if (count_mismatch)
+    {
+        set_charger_fault(fault_code, CHARGER_FAULT_CELL_COUNT);
         request_repeating_buzzer_alert();
         return false;
     }
@@ -1322,7 +1339,6 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         request_repeating_buzzer_alert();
         return false;
     }
-    request_three_tone_sequence();
     if (!is_dc_power_mode() && usb_pd_reports_input_ready())
     {
         active_pd_contract_voltage_mv = usb_pd_input_status.contract_voltage_mv;
@@ -1333,8 +1349,16 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         active_pd_contract_voltage_mv = 0;
         active_pd_contract_current_ma = 0;
     }
-    const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
+    /* The taps can change while the foreground validates the task. Recheck
+     * the count with interrupts masked before publishing active mode. */
+    if (battery_start_cell_count_mismatch(runtime, settings, require_taps_at_start))
+    {
+        __set_PRIMASK(interrupt_mask);
+        set_charger_fault(fault_code, CHARGER_FAULT_CELL_COUNT);
+        request_repeating_buzzer_alert();
+        return false;
+    }
     task->active_mode = BATTERY_TASK_ACTIVE;
     if (is_zero_volt_discharge_kill(settings))
     {
@@ -1342,7 +1366,29 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         runtime->balance_connected_at_start = 0;
     }
     __set_PRIMASK(interrupt_mask);
+    request_three_tone_sequence();
     return true;
+}
+
+uint8_t battery_task_detected_series_cells(void)
+{
+    return STOCK_PRIMARY_SETTINGS.fields.task.chemistry <= BATTERY_CHEMISTRY_LIHV &&
+                   !is_zero_volt_discharge_kill(&STOCK_PRIMARY_SETTINGS)
+               ? charger_runtime_state.detected_series_cells
+               : 0;
+}
+
+static bool battery_start_cell_count_mismatch(charger_runtime_measurements_t* runtime,
+                                              primary_settings_record_t* settings,
+                                              bool require_detected_cells)
+{
+    if (settings->fields.task.chemistry > BATTERY_CHEMISTRY_LIHV || is_zero_volt_discharge_kill(settings))
+    {
+        return false;
+    }
+    detect_balance_connector_cells(runtime, settings);
+    const uint8_t detected_cells = runtime->detected_series_cells;
+    return (require_detected_cells || detected_cells != 0) && detected_cells != settings->fields.task.working_series_cells;
 }
 
 /* 0x0802385C - Step the per-task power ceiling using the input-sense value at offset 0x0c and the global power budget.
@@ -1714,7 +1760,7 @@ static charger_fault_code_t check_balance_connection_during_task(charger_runtime
     detect_balance_connector_cells(runtime, settings);
     if (settings->fields.task.active_mode == BATTERY_TASK_ACTIVE && !is_zero_volt_discharge_kill(settings) &&
         (runtime->balance_connected_at_start != runtime->balance_connected ||
-         settings->fields.task.configured_series_cells != settings->fields.task.working_series_cells) &&
+         (runtime->balance_connected && settings->fields.task.configured_series_cells != runtime->detected_series_cells)) &&
         runtime->output_mode != CHARGER_OUTPUT_DC_POWER && runtime->output_mode != CHARGER_OUTPUT_RESISTANCE_TEST)
     {
         uint16_t previous_mismatch_count = balance_connection_mismatch_ticks++;
@@ -4070,11 +4116,6 @@ static void detect_balance_connector_cells(charger_runtime_measurements_t* runti
         detected_cells++;
     }
     runtime->detected_series_cells = detected_cells;
-    if (detected_cells != 0)
-    {
-        /* Retain the previous task cell count when the connector disappears. */
-        settings->fields.task.working_series_cells = detected_cells;
-    }
     runtime->balance_connected = detected_cells != 0;
 }
 

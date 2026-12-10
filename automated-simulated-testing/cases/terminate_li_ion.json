@@ -1,0 +1,16 @@
+{
+  "id": "terminate_li_ion",
+  "description": "li_ion reaches automatic charge completion after a valid taper or nickel peak drop.",
+  "kind": "charge_completion",
+  "pack": {
+    "chemistry": "li_ion",
+    "series_cells": 2,
+    "capacity_mah": 800,
+    "initial_soc": 0.55,
+    "balance_connected": false
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4100
+  }
+}

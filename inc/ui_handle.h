@@ -90,6 +90,11 @@ typedef enum
 
 typedef struct
 {
+    lv_obj_t* message_box;
+} confirmation_mbox_t;
+
+typedef struct
+{
     lv_obj_t* list;
     lv_obj_t* battery_type_label;
     lv_obj_t* cell_count_label;
@@ -102,6 +107,7 @@ typedef struct
     lv_obj_t* temperature_cutoff_label;
     lv_obj_t* key_target;
     lv_obj_t* start_fault_dialog;
+    confirmation_mbox_t cell_count_confirmation;
     uint8_t   editor_id;
     uint8_t   roller_open;
     lv_obj_t* cutoff_warning;
@@ -276,11 +282,6 @@ typedef struct
     lv_obj_t*  yes_button;
     lv_obj_t*  no_button;
 } yes_no_prompt_t;
-
-typedef struct
-{
-    lv_obj_t* message_box;
-} confirmation_mbox_t;
 
 typedef struct
 {

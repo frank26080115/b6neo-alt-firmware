@@ -1,0 +1,16 @@
+{
+  "id": "dc_stop_then_6s_charge",
+  "description": "Start and stop 8 V DC Power, then reach steady 6S boost charge without rebooting.",
+  "kind": "dc_then_charge",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 6,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "balance_charge": true
+}

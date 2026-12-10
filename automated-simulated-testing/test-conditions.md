@@ -11,12 +11,14 @@ python automated-simulated-testing/run_tests.py --list
 python automated-simulated-testing/run_tests.py --case adc1_watchdog --port COM12
 python automated-simulated-testing/run_tests.py --case charge_lipo_3s --port COM12
 python automated-simulated-testing/run_tests.py --normal-charge --port COM12
+python automated-simulated-testing/run_tests.py --charge-completion --port COM12
 python automated-simulated-testing/run_tests.py --case fault_cell_short_6s --port COM12
 python automated-simulated-testing/run_tests.py --charge-faults --port COM12
 python automated-simulated-testing/run_tests.py --all
 ```
 
 Run `python automated-simulated-testing/test_battery_model.py` to check the model and case catalogue without connecting to USB.
+Run `python automated-simulated-testing/regression_harness.py` with Clang and LLD to check production control code and the HAL's TIM1 start/stop paths without USB. Use `--case control`, `--case pack`, or `--case pwm_restart` to run one harness.
 
 The runner verifies idle, enables output simulation, and freezes flash. Normal-charge cases start from verified idle on the existing USB connection. The runner reboots before each watchdog case and before running another case after a fault or failure. It then waits for the same chip UID. Each watchdog case applies a shared ADC fixture, starts a short simulated output test, and checks the trip deadline and shutdown trace. Output simulation and flash freeze stay enabled until reset.
 
@@ -55,13 +57,26 @@ The runner starts with closed-loop feedback and waits for stable charging. It th
 
 A passing case checks the first firmware fault snapshot, the first idle readback, and continued shutdown for at least 400 ms after the sensors return to healthy values, without sending Stop during that observation. Set `latched` on the final step to require that the fault remains reported after restoration. The runner checks the logical PB5 shutdown trace within the firmware's one-second trace window. For debounced faults in these cases, it renews that window by reapplying the same stimulus before the fault is due. Fault latency is measured from the original MCU frame-application tick. The host sequences multi-frame disturbances at telemetry speed. Exact sub-frame pulse lengths need a timed restore on the MCU. [Fault IDs and thresholds](../docs/faults-summary.md)
 
+## Charge completion and mode-transition regressions
+
+| Case | Expected result |
+| --- | --- |
+| `terminate_lipo`, `terminate_li_ion`, `terminate_life`, `terminate_lihv`, `terminate_lead_acid` | Start in steady current regulation. Raise the simulated pack into the constant-voltage region and hold 430 mA long enough to see the current request fall. Inject 140 mA and require firmware-driven completion and idle output without a Stop command. |
+| `terminate_nimh`, `terminate_nicd` | Hold a flat voltage through two peak-average windows after qualification. Verify charging continues, then lower voltage and wait for automatic completion. The native harness supplies exact ±2 mV noise and compares two peak thresholds using the same drop. |
+| `fault_6s_cell_rise` | Raise cell 3 to 4.24 V while the other five taps remain normal. Require only cell 3's bleed bit and a reduced current request. Raise it to 4.36 V and require fault 15, with shutdown and no restart. |
+| `fault_6s_cell_1_collapse`, `fault_6s_cell_6_collapse` | Collapse either end cell to 50 mV while already balance charging and lower pack voltage by the same amount. Keep the remaining tap readings valid and require shutdown. |
+| `startup_6s_cell_1_collapse`, `startup_6s_cell_6_collapse` | Set up 6S Balance Charge and collapse one end cell before confirming Start. Cell 1 must cause a startup rejection. Cell 6 must prompt before replacing the saved 6S with detected 5S. Decline twice and verify that output stays idle and the suggestion returns. |
+| `dc_stop_then_6s_charge` | Regulate at 8 V in DC Power, stop, and reach a steady 6S boost charge on the same boot. The separate PWM harness covers the production register path. |
+
+The native control harness executes the production SysTick protection path with synthetic ADC2 samples. It checks 11 high readings, one at the threshold, then 12 high readings, plus the first-sample overvoltage boundary. It also accrues 21 W of derating against a 50.4 W budget, changes the simulated contract to a 20 W budget, and verifies the real fault handler inhibits regulation. The PWM harness runs the actual firmware and HAL start/stop functions against RAM-backed TIM1 registers. It verifies recovery of MOE, CEN and both main and complementary enables after a flash guard leaves MOE clear and channel states busy. Register tests do not measure the board's physical PWM signals or gate-drive timing.
+
+The native pack harness verifies that tap detection leaves the selected count intact. Starting without explicit confirmation rejects both collapses. Starting with a user-confirmed count requires matching taps, including a final check before the task arms. Both collapses still trip the connection check during an established 6S charge.
+
 ### Additional fault regressions to cover
 
 | Code under review | Test to add | Evidence needed |
 | --- | --- | --- |
-| `service_charger_systick()` fast voltage guard | Inject 11 high samples, one normal sample, then 12 high samples at 29.5 V. Separately exercise a single reading above 30.0 V and hold it high to check that repeated fault snapshots cannot flood the queue. | MCU-timed ADC2 restoration or a host firmware harness. Check the first report, output-off trace, and dropped-record count. |
-| `update_charger_power_budget()` and `available_output_power_mw()` | Build up thermal derating, then shrink the power budget below that derating in one source transition. | Observe available power and derating before and after the transition. Require zero available power and shutdown, with no unsigned wrap to a large current request. |
-| `detect_low_current_voltage_rise()` and `update_nickel_charge_current_and_detect_peak()` | Hold a flat NiMH or NiCd pack well above 755 mV through the qualification window. Independently inject real rise and peak-drop profiles and exercise each chemistry's own threshold. | Trace the feedback phase and peak averages, or drive the firmware functions in a timed harness. |
+| `service_charger_systick()` fast voltage guard | Hold the immediate-trip ADC2 stimulus high and check that repeated fault snapshots cannot flood the queue. | Capture the first report, output-off trace, and dropped-record count with MCU-timed ADC2 restoration. |
 | `check_dc_power_output_protection()` | Start at a valid low setpoint with residual voltage, then exercise brief versus sustained collapse, reverse current, and overvoltage. | Extend the runner to configure DC Power, with separate sensing at the converter node and load. Verify the specific first fault and output state. |
 | `check_reversed_output_polarity_before_start()` and `check_battery_task_faults()` | Attempt startup with reverse polarity, already-full cells, or a mismatched selected count. | Observe the start rejection and prove that logical PB5 and PWM never enable. These cases start from idle. |
 

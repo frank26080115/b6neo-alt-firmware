@@ -258,7 +258,9 @@ void                 clear_session_measurements_on_fault(void);
 void                 adjust_task_power_limit(charger_runtime_measurements_t* runtime);
 bool                 try_start_battery_task(volatile uint8_t*               fault_code,
                                             charger_runtime_measurements_t* runtime,
-                                            primary_settings_record_t*      settings);
+                                            primary_settings_record_t*      settings,
+                                            bool                            require_detected_cells);
+uint8_t              battery_task_detected_series_cells(void);
 struct _lv_obj_t;
 void try_start_battery_meter_resistance_test(struct _lv_obj_t* parent, bool report_missing_pack);
 void reset_battery_task_cycle_history(void);

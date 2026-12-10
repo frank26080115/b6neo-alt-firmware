@@ -1,0 +1,44 @@
+{
+  "id": "fault_6s_cell_rise",
+  "description": "Bleed only cell 3, reduce charge current, then trip sustained cell overvoltage.",
+  "kind": "charge_fault",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 6,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "balance_charge": true,
+  "steps": [
+    {
+      "name": "cell 3 rises near the cutoff",
+      "set": {
+        "current_ma": 430,
+        "cell_mv": {
+          "3": 4240
+        }
+      },
+      "healthy_ms": 2600,
+      "bleed_cell": 3,
+      "target_max_ma": 250
+    },
+    {
+      "name": "cell 3 keeps rising",
+      "set": {
+        "current_ma": 430,
+        "cell_mv": {
+          "3": 4360
+        }
+      },
+      "fault_codes": [
+        15
+      ],
+      "min_ms": 1350,
+      "within_ms": 2200
+    }
+  ]
+}

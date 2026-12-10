@@ -1,0 +1,17 @@
+{
+  "id": "startup_6s_cell_6_collapse",
+  "description": "Prompt before substituting 5S for saved 6S and remain idle when No is selected.",
+  "kind": "startup_rejection",
+  "pack": {
+    "chemistry": "lipo",
+    "series_cells": 6,
+    "capacity_mah": 650,
+    "initial_soc": 0.5
+  },
+  "settings": {
+    "charge_current_ma": 500,
+    "condition": 4200
+  },
+  "balance_charge": true,
+  "shorted_cell": 6
+}

@@ -28,6 +28,16 @@ class BatteryTests(unittest.TestCase):
                 self.assertGreater(battery.open_circuit_mv, 0)
         self.assertEqual(counts, {chemistry: 2 for chemistry in PROFILES})
 
+    def test_completion_and_endpoint_collapse_cases(self):
+        cases = load_cases(CASES_DIR)
+        self.assertEqual({case["pack"]["chemistry"] for case in cases.values() if case["kind"] == "charge_completion"},
+                         set(PROFILES))
+        for cell in (1, 6):
+            start = cases[f"startup_6s_cell_{cell}_collapse"]
+            running = cases[f"fault_6s_cell_{cell}_collapse"]
+            self.assertEqual(start["shorted_cell"], cell)
+            self.assertEqual(running["steps"][0]["set"]["cell_mv"], {str(cell): 50})
+
     def test_bleed_lowers_only_its_cell_charge_and_voltage(self):
         battery = make_battery(dict(chemistry="lipo", series_cells=3, capacity_mah=450, initial_soc=0.5))
         _, taps = battery.voltages_mv(0, 0b010)
