@@ -60,6 +60,7 @@ static uint16_t balance_connection_mismatch_ticks, input_supply_baseline_mv;
 static uint16_t active_pd_contract_voltage_mv, active_pd_contract_current_ma;
 static bool pb5, drop_taps_during_start;
 static bool settings_save_pending, factory_settings_reset_pending, fault_during_settings_save;
+static bool disconnect_main_lead_during_save;
 static unsigned settings_saves;
 static bool charger_fault_is_active(void) { return charger_input_state.fault_code != CHARGER_FAULT_NONE; }
 static void service_pending_settings(void)
@@ -69,6 +70,7 @@ static void service_pending_settings(void)
     settings_save_pending = false;
     ++settings_saves;
     if (fault_during_settings_save) charger_input_state.fault_code = CHARGER_FAULT_CONNECTION_BREAK;
+    if (disconnect_main_lead_during_save) charger_runtime_state.output_voltage_mv = 0;
 }
 static bool calibration_valid = true;
 static bool calibration_data_is_usable(void) { return calibration_valid; }
@@ -241,7 +243,15 @@ static void test_settings_saved_before_start(void)
     assert(settings_saves == before + 2 && !STOCK_PRIMARY_SETTINGS.fields.task.active_mode && !pb5);
     charger_input_state.fault_code = CHARGER_FAULT_NONE;
     fault_during_settings_save = false;
-    puts("PASS task settings save before arming and a fault during the save blocks startup");
+
+    setup_pack();
+    disconnect_main_lead_during_save = true;
+    fault = 0;
+    assert(!try_start_battery_task(&fault, &charger_runtime_state, &STOCK_PRIMARY_SETTINGS, false));
+    assert(settings_saves == before + 3 && fault != CHARGER_FAULT_NONE);
+    assert(charger_runtime_state.detected_series_cells == 6 && !STOCK_PRIMARY_SETTINGS.fields.task.active_mode && !pb5);
+    disconnect_main_lead_during_save = false;
+    puts("PASS startup catches both a latched fault and main-lead loss during the settings save");
 }
 
 int main(void)

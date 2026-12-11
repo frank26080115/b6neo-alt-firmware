@@ -4307,7 +4307,8 @@ static void refresh_dashboard_detail(uint32_t power_uw)
         const char*         unit = "C";
         if (lv_font_get_glyph_dsc(B6NEO_SMALL_FONT, &glyph, 0x00B0, 'C'))
         {
-            unit = "\xC2\xB0" "C";
+            unit = "\xC2\xB0"
+                   "C";
         }
         else if (lv_font_get_glyph_dsc(B6NEO_SMALL_FONT, &glyph, 0x2103, 0))
         {
@@ -4540,7 +4541,9 @@ static void refresh_cell_voltage_or_ir_values(uint16_t displayed_pack_mv)
         }
         else
         {
-            lv_label_set_text_fmt(cell_monitor_total_label, "\xCE\xA3: %dm\xCE\xA9", (int)runtime->pack_resistance_mohm);
+            lv_label_set_text_fmt(cell_monitor_total_label,
+                                  "\xCE\xA3: %dm\xCE\xA9",
+                                  (int)runtime->pack_resistance_mohm);
         }
     }
     else if (cell_monitor_page == CELL_MONITOR_VALUES_PRIMARY)
@@ -4776,7 +4779,14 @@ static void refresh_voltage_calibration_screen(void)
         voltage_calibration_status_style.text.color = LV_COLOR_RED;
         lv_obj_refresh_style(status_label);
         /* The stock readback failure has status 17 and displays <C17>. */
-        lv_label_set_text_fmt(status_label, "<C%02d>", status_snapshot.status);
+        if (status_snapshot.status == CALIBRATION_STATUS_FACTORY_REQUIRED)
+        {
+            lv_label_set_text(status_label, factory_calibration_required_message);
+        }
+        else
+        {
+            lv_label_set_text_fmt(status_label, "<C%02d>", status_snapshot.status);
+        }
         lv_label_set_anim_speed(status_label, CALIBRATION_STATUS_SCROLL_SPEED);
         voltage_calibration_editor.editing_value = false;
     }
@@ -5072,7 +5082,9 @@ static void refresh_battery_meter_readouts(void)
     }
     if (battery_meter_resistance_view == BATTERY_METER_VIEW_RESISTANCE)
     {
-        lv_label_set_text_fmt(battery_meter_widgets.total_label, "\xCE\xA3: %dm\xCE\xA9", (int)runtime->pack_resistance_mohm);
+        lv_label_set_text_fmt(battery_meter_widgets.total_label,
+                              "\xCE\xA3: %dm\xCE\xA9",
+                              (int)runtime->pack_resistance_mohm);
     }
     else
     {

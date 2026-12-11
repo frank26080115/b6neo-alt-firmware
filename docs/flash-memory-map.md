@@ -111,6 +111,9 @@ are invalid. A backup containing both valid records also repairs a page
 with only one valid record. A primary page with two valid records is left
 alone whenever the backup is usable, even if their records differ. Successful
 repair shows a locked notice and reboots after three seconds.
+USB attach waits for the boot recovery decision. If recovery is still
+waiting on its prerequisites one second after the startup screens close,
+USB attaches and automatic recovery waits for the next boot.
 
 `write_calibration_page` verifies the backup before erasing page 255.
 It preserves a more complete existing backup for boot recovery.
@@ -120,5 +123,8 @@ afterward. If neither primary record is valid, normal output stays locked.
 The calibration menu remains accessible from the idle dashboard by holding
 all three buttons. The powered factory routine still requires its normal
 fixture and safety checks.
+If both primary records are invalid, voltage-only calibration cannot create
+a valid record. Factory calibration must finish the baseline, all four
+voltage points, and current capture before the firmware writes a checksum.
 
 The stock USB updater's erase range has not been verified for page 252.

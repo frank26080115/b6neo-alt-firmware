@@ -110,9 +110,17 @@ typedef enum
     FACTORY_VOLTAGE_POINT_COUNT,
 } factory_voltage_point_id_t;
 
+enum
+{
+    FACTORY_CAPTURE_BASELINE = 1u << FACTORY_VOLTAGE_POINT_COUNT,
+    FACTORY_CAPTURE_CURRENT  = 1u << (FACTORY_VOLTAGE_POINT_COUNT + 1),
+    FACTORY_CAPTURE_COMPLETE = (FACTORY_CAPTURE_CURRENT << 1) - 1u,
+};
+
 typedef struct
 {
     uint8_t  sample_count;
+    uint8_t  factory_completed;
     uint8_t  range_failure_count[CALIBRATION_RANGE_COUNT];
     uint32_t started_ms;
     uint32_t adc_sums[ADC1_RESULT_OUTPUT_CURRENT + 1];
@@ -292,6 +300,11 @@ bool handle_voltage_calibration_keys(void)
     case B6NEO_KEY_PC15_HOLD:
         if (selected_row == play_row)
         {
+            if (!calibration_data_is_usable())
+            {
+                calibration_workflow.status = CALIBRATION_STATUS_FACTORY_REQUIRED;
+                break;
+            }
             service_pending_settings();
             editor->editing_value       = !editor->editing_value;
             calibration_workflow.status = CALIBRATION_STATUS_PENDING;
@@ -437,6 +450,7 @@ static void step_factory_calibration(void)
                     return;
                 }
             }
+            calibration_capture.factory_completed |= FACTORY_CAPTURE_BASELINE;
             calibration_workflow.status      = CALIBRATION_STATUS_BASELINE_CAPTURED;
             calibration_workflow.step        = CALIBRATION_STEP_WAIT_FOR_VOLTAGE_CAPTURE;
             calibration_capture.sample_count = 0;
@@ -560,8 +574,9 @@ static void capture_factory_voltage_point(factory_voltage_point_id_t point)
         return;
     }
 
-    uint16_t* measured_mv       = calibration_capture.measured_output_mv;
-    measured_mv[point]          = (uint16_t)(calibration_capture.output_voltage_sum_mv / sample_count);
+    uint16_t* measured_mv = calibration_capture.measured_output_mv;
+    measured_mv[point]    = (uint16_t)(calibration_capture.output_voltage_sum_mv / sample_count);
+    calibration_capture.factory_completed |= (uint8_t)(1u << point);
     calibration_workflow.status = CALIBRATION_STATUS_VOLTAGE_POINT_CAPTURED;
     if (point < FACTORY_VOLTAGE_POINT_27V)
     {
@@ -600,6 +615,7 @@ static void capture_factory_current(void)
     if (measured_current_ma > 1200 && measured_current_ma < 2800)
     {
         set_candidate_coefficient(ADC_CAL_OUTPUT_CURRENT_GAIN, FACTORY_CURRENT_REFERENCE_MA / mean_current_delta);
+        calibration_capture.factory_completed |= FACTORY_CAPTURE_CURRENT;
         calibration_workflow.status = CALIBRATION_STATUS_CURRENT_CAPTURED;
         calibration_workflow.step   = CALIBRATION_STEP_SAVE_COEFFICIENTS;
     }
@@ -636,8 +652,9 @@ static void prepare_calibration_capture(calibration_mode_t mode)
     if (ready)
     {
         /* Keep the previous validated coefficients live until the candidate has been saved and verified. */
-        calibration_candidate            = adc_calibration_table;
-        calibration_capture.sample_count = 0;
+        calibration_candidate                 = adc_calibration_table;
+        calibration_capture.factory_completed = 0;
+        calibration_capture.sample_count      = 0;
         memset(calibration_capture.adc_sums, 0, sizeof(calibration_capture.adc_sums));
         calibration_workflow.step = CALIBRATION_STEP_CAPTURE_BASELINE;
     }
@@ -790,24 +807,25 @@ bool calibration_data_is_usable(void)
 }
 
 /* Run after the leak test so the first backup can finish while the warning is still visible. */
-bool service_boot_calibration_recovery(void)
+boot_calibration_result_t service_boot_calibration_recovery(void)
 {
-    static bool checked;
-    if (checked || !charger_boot_self_tests_passed() || charger_fault_is_active() || !charger_outputs_are_idle() ||
+    if (charger_fatal_fault() != CHARGER_FAULT_NONE)
+    {
+        return BOOT_CALIBRATION_FINISHED;
+    }
+    if (!charger_boot_self_tests_passed() || charger_fault_is_active() || !charger_outputs_are_idle() ||
         calibration_workflow.mode != CALIBRATION_MODE_IDLE ||
         charger_input_state.input_voltage_mv < B6NEO_INPUT_PRESENT_THRESHOLD_MV ||
         charger_input_state.input_voltage_mv > B6NEO_DC_INPUT_MAXIMUM_MV)
     {
-        return false;
+        return BOOT_CALIBRATION_PENDING;
     }
 #if B6NEO_DEBUG
     if (internal_flash_is_frozen())
     {
-        checked = true;
-        return false;
+        return BOOT_CALIBRATION_FINISHED;
     }
 #endif
-    checked               = true;
     const uint8_t primary = primary_calibration_validity;
     const uint8_t backup  = calibration_backup_validity();
     if (backup != 0 && (primary == 0 || (backup == CALIBRATION_BOTH_VALID && primary != backup)))
@@ -822,13 +840,13 @@ bool service_boot_calibration_recovery(void)
                                                                      calibration_commit_offsets,
                                                                      2);
         /* Leave the normal output interlock in place until the reboot reloads the restored coefficients. */
-        return flash_write_status == HAL_OK;
+        return flash_write_status == HAL_OK ? BOOT_CALIBRATION_RESTORED : BOOT_CALIBRATION_FINISHED;
     }
     if (primary != 0 && backup == 0)
     {
         back_up_calibration_page();
     }
-    return false;
+    return BOOT_CALIBRATION_FINISHED;
 }
 
 void restore_factory_calibration(void)
@@ -854,14 +872,19 @@ void service_pending_calibration_save(void)
 
 static void save_calibration_coefficients(calibration_mode_t mode)
 {
-    const bool saved = write_calibration_page(&calibration_candidate, mode == CALIBRATION_MODE_FACTORY);
+    const bool factory = mode == CALIBRATION_MODE_FACTORY;
+    const bool complete =
+        factory ? calibration_capture.factory_completed == FACTORY_CAPTURE_COMPLETE : calibration_data_is_usable();
+    const bool saved = complete && write_calibration_page(&calibration_candidate, factory);
     if (saved)
     {
         apply_calibration_record(&calibration_candidate);
     }
     calibration_workflow.save_verification_failed = !saved;
-    calibration_workflow.status = saved ? CALIBRATION_STATUS_SUCCESS : CALIBRATION_STATUS_VERIFY_FAILED;
-    calibration_workflow.step   = CALIBRATION_STEP_FINISH;
+    calibration_workflow.status                   = !factory && !complete ? CALIBRATION_STATUS_FACTORY_REQUIRED
+                                                    : saved               ? CALIBRATION_STATUS_SUCCESS
+                                                                          : CALIBRATION_STATUS_VERIFY_FAILED;
+    calibration_workflow.step                     = CALIBRATION_STEP_FINISH;
 }
 
 static bool load_calibration_record(uint32_t flash_address, unsigned coefficient_count)

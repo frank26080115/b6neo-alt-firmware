@@ -116,6 +116,7 @@ typedef enum
     CALIBRATION_STATUS_SECOND_OR_FOURTH_POINT_TIMEOUT = 16,
     CALIBRATION_STATUS_VERIFY_FAILED                  = 17,
     CALIBRATION_STATUS_CURRENT_OUT_OF_RANGE           = 18,
+    CALIBRATION_STATUS_FACTORY_REQUIRED               = 19,
 } calibration_status_t;
 
 typedef struct
@@ -133,12 +134,19 @@ extern output_debug_state_t            output_debug;
 
 void service_calibration_5ms(void);
 void service_pending_calibration_save(void);
-bool service_boot_calibration_recovery(void);
-bool calibration_data_is_usable(void);
-void handle_calibration_and_output_debug_input(void);
-bool handle_voltage_calibration_keys(void);
-void load_factory_calibration_table(unsigned coefficient_count);
-bool read_factory_calibration_record(adc_calibration_record_t* record);
+typedef enum
+{
+    BOOT_CALIBRATION_PENDING,
+    BOOT_CALIBRATION_FINISHED,
+    BOOT_CALIBRATION_RESTORED,
+} boot_calibration_result_t;
+
+boot_calibration_result_t service_boot_calibration_recovery(void);
+bool                      calibration_data_is_usable(void);
+void                      handle_calibration_and_output_debug_input(void);
+bool                      handle_voltage_calibration_keys(void);
+void                      load_factory_calibration_table(unsigned coefficient_count);
+bool                      read_factory_calibration_record(adc_calibration_record_t* record);
 typedef struct
 {
     bool factory_valid, active_valid, backup_checksum_valid;

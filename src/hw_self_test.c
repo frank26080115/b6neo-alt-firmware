@@ -247,7 +247,8 @@ static void service_boot_output_leak_check(void)
     if (output_mv >= BOOT_OUTPUT_TEST_START_BELOW_MV && output_mv >= input_mv - BOOT_OUTPUT_LEAK_BELOW_INPUT_MV &&
         output_mv <= input_mv + BOOT_OUTPUT_LEAK_ABOVE_INPUT_MV)
     {
-        /* A connected pack could produce the same voltage. Keep the output isolated until a fresh boot. */
+        /* A connected pack can match the input window while USB-PD is negotiating. Accept this conservative
+         * lockout: the dialog asks the user to unplug the pack and reboot, so the pack cannot trigger it again. */
         debug_capture_fault(CHARGER_FAULT_BOOT_OUTPUT_NEAR_INPUT);
         boot_output_test_state = BOOT_OUTPUT_NEAR_INPUT;
         stop_output_pwm_channels();

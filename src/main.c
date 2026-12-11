@@ -28,6 +28,11 @@
 #include "usb_cli.h"
 #include "usb_pd.h"
 
+enum
+{
+    USB_BOOT_RECOVERY_WAIT_MS = 1000,
+};
+
 /* Stock RW fields. The foreground loop and charger services share these. */
 main_fault_overlay_state_t main_fault_overlay;           /* Stock 0x20002B28/29, 0x20002D88/98. */
 uint8_t                    charger_second_pending;       /* Stock 0x20000088. */
@@ -71,18 +76,22 @@ int main(void)
 
 static void firmware_main_loop(void)
 {
-    bool     calibration_restored   = false;
-    bool     restore_notice_visible = false;
-    uint32_t restore_notice_ms      = 0;
+    boot_calibration_result_t calibration_recovery       = BOOT_CALIBRATION_PENDING;
+    uint32_t                  usb_attach_wait_started_ms = 0;
+    bool                      restore_notice_visible     = false;
+    uint32_t                  restore_notice_ms          = 0;
     for (;;)
     {
-        if (calibration_restored || service_boot_calibration_recovery())
+        if (calibration_recovery == BOOT_CALIBRATION_PENDING)
         {
-            if (!calibration_restored)
+            calibration_recovery = service_boot_calibration_recovery();
+            if (calibration_recovery == BOOT_CALIBRATION_RESTORED)
             {
-                calibration_restored = true;
-                restore_notice_ms    = HAL_GetTick();
+                restore_notice_ms = HAL_GetTick();
             }
+        }
+        if (calibration_recovery == BOOT_CALIBRATION_RESTORED)
+        {
             HAL_IWDG_Refresh(&board_watchdog);
             lcd_service_backlight(&lcd_backlight_state);
             if (!restore_notice_visible && show_calibration_restored_dialog())
@@ -114,6 +123,20 @@ static void firmware_main_loop(void)
         }
         if (!startup_splash_is_active() && !startup_warning_active)
         {
+            if (calibration_recovery == BOOT_CALIBRATION_PENDING)
+            {
+                const uint32_t now_ms = HAL_GetTick();
+                if (usb_attach_wait_started_ms == 0)
+                {
+                    usb_attach_wait_started_ms = now_ms;
+                }
+                if (now_ms - usb_attach_wait_started_ms < USB_BOOT_RECOVERY_WAIT_MS)
+                {
+                    continue;
+                }
+                /* Leave a late recovery for the next boot once the host can see USB. */
+                calibration_recovery = BOOT_CALIBRATION_FINISHED;
+            }
             usb_cdc_start();
             usb_cli_service();
         }

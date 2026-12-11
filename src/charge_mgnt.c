@@ -1284,6 +1284,18 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         request_repeating_buzzer_alert();
         return false;
     }
+    task->configured_series_cells              = task->working_series_cells;
+    settings->fields.task_discharge_current_ma = settings->fields.discharge_current_by_chemistry_ma[task->chemistry];
+    if (!is_dc_power_mode())
+    {
+        settings->fields.task_charge_current_ma = settings->fields.charge_current_by_chemistry_ma[task->chemistry];
+    }
+    /* Save the selection before checking the live pack. Flash programming can stall ADC service. */
+    settings_save_pending = 1;
+    if (!factory_settings_reset_pending)
+    {
+        service_pending_settings();
+    }
     if (!adc_scan_is_ready())
     {
         set_charger_fault(fault_code, CHARGER_FAULT_ADC_ACQUISITION);
@@ -1295,7 +1307,7 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
         charger_runtime_state.nickel_cell_count_estimate = STOCK_PRIMARY_SETTINGS.fields.task.working_series_cells;
     }
     check_reversed_output_polarity_before_start();
-    if (*fault_code != CHARGER_FAULT_NONE)
+    if (*fault_code != CHARGER_FAULT_NONE || charger_fault_is_active())
     {
         request_repeating_buzzer_alert();
         return false;
@@ -1319,20 +1331,14 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
     runtime->discharge_capacity_mah        = 0;
     runtime->displayed_capacity_mah        = 0;
     *fault_code                            = CHARGER_FAULT_NONE;
-    task->configured_series_cells          = task->working_series_cells;
     runtime->task_status                   = CHARGER_TASK_STATUS_IDLE;
     runtime->temperature_power_derating_mw = 0;
     for (unsigned cell = 0; cell < B6NEO_MAX_BALANCE_CELLS; ++cell)
     {
         runtime->cell_resistance_mohm[cell] = 0;
     }
-    runtime->pack_resistance_mohm              = 0;
-    input_supply_baseline_mv                   = charger_input_state.input_voltage_mv;
-    settings->fields.task_discharge_current_ma = settings->fields.discharge_current_by_chemistry_ma[task->chemistry];
-    if (!is_dc_power_mode())
-    {
-        settings->fields.task_charge_current_ma = settings->fields.charge_current_by_chemistry_ma[task->chemistry];
-    }
+    runtime->pack_resistance_mohm = 0;
+    input_supply_baseline_mv      = charger_input_state.input_voltage_mv;
 
     /* The stock start path caps repeated checks before it enables the task. */
     for (uint8_t checks_left = 101; *fault_code == CHARGER_FAULT_NONE && checks_left != 0; --checks_left)
@@ -1343,12 +1349,6 @@ bool try_start_battery_task(volatile uint8_t*               fault_code,
     {
         request_repeating_buzzer_alert();
         return false;
-    }
-    /* Save the selected task before publishing active mode to the control loop. */
-    settings_save_pending = 1;
-    if (!factory_settings_reset_pending)
-    {
-        service_pending_settings();
     }
     if (!is_dc_power_mode() && usb_pd_reports_input_ready())
     {
