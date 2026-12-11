@@ -26,7 +26,6 @@ enum
 
 extern const char* const           charger_fault_messages[UI_LANGUAGE_COUNT][FAULT_MESSAGE_COUNT];
 extern const char                  calibration_invalid_message[];
-extern const char                  factory_calibration_required_message[];
 extern const char                  calibration_restored_message[];
 extern const char* const           hardware_version_caption[UI_LANGUAGE_COUNT];
 extern const char* const           firmware_version_caption[UI_LANGUAGE_COUNT];

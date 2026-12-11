@@ -116,7 +116,6 @@ typedef enum
     CALIBRATION_STATUS_SECOND_OR_FOURTH_POINT_TIMEOUT = 16,
     CALIBRATION_STATUS_VERIFY_FAILED                  = 17,
     CALIBRATION_STATUS_CURRENT_OUT_OF_RANGE           = 18,
-    CALIBRATION_STATUS_FACTORY_REQUIRED               = 19,
 } calibration_status_t;
 
 typedef struct
@@ -127,13 +126,6 @@ typedef struct
     bool                 save_verification_failed;
 } calibration_workflow_t;
 
-extern volatile calibration_workflow_t calibration_workflow;
-extern adc_calibration_record_t        adc_calibration_table;
-extern voltage_calibration_editor_t    voltage_calibration_editor;
-extern output_debug_state_t            output_debug;
-
-void service_calibration_5ms(void);
-void service_pending_calibration_save(void);
 typedef enum
 {
     BOOT_CALIBRATION_PENDING,
@@ -141,12 +133,6 @@ typedef enum
     BOOT_CALIBRATION_RESTORED,
 } boot_calibration_result_t;
 
-boot_calibration_result_t service_boot_calibration_recovery(void);
-bool                      calibration_data_is_usable(void);
-void                      handle_calibration_and_output_debug_input(void);
-bool                      handle_voltage_calibration_keys(void);
-void                      load_factory_calibration_table(unsigned coefficient_count);
-bool                      read_factory_calibration_record(adc_calibration_record_t* record);
 typedef struct
 {
     bool factory_valid, active_valid, backup_checksum_valid;
@@ -154,6 +140,19 @@ typedef struct
     bool backup_factory_matches_live, backup_active_matches_live, backup_matches_primary;
 } calibration_flash_status_t;
 
+extern volatile calibration_workflow_t calibration_workflow;
+extern adc_calibration_record_t        adc_calibration_table;
+extern voltage_calibration_editor_t    voltage_calibration_editor;
+extern output_debug_state_t            output_debug;
+
+void                       service_calibration_5ms(void);
+void                       service_pending_calibration_save(void);
+boot_calibration_result_t  service_boot_calibration_recovery(void);
+bool                       calibration_data_is_usable(void);
+void                       handle_calibration_and_output_debug_input(void);
+bool                       handle_voltage_calibration_keys(void);
+void                       load_factory_calibration_table(unsigned coefficient_count);
+bool                       read_factory_calibration_record(adc_calibration_record_t* record);
 calibration_flash_status_t read_calibration_flash_status(void);
 void                       load_calibration_table(unsigned coefficient_count);
 void                       restore_factory_calibration(void);

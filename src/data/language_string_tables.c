@@ -1190,9 +1190,8 @@ const char* const adc2_timeout_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_DOGLISH] = "ADC2 stopped.\nPower cycle.",
 };
 
-const char calibration_invalid_message[]          = "Calibration data invalid. Recalibration required.";
-const char factory_calibration_required_message[] = "Full factory calibration required";
-const char calibration_restored_message[]         = "Calibration restored. Rebooting...";
+const char calibration_invalid_message[]  = "Calibration data invalid. Recalibration required.";
+const char calibration_restored_message[] = "Calibration restored. Rebooting...";
 
 const char* const temperature_sensor_fault_message[UI_LANGUAGE_COUNT] = {
     [UI_LANGUAGE_ENGLISH] = "Temperature sensor fault.\nCheck sensor and power cycle.",

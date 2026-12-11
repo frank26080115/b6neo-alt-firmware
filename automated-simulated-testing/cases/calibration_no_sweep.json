@@ -1,0 +1,6 @@
+{
+  "id": "calibration_no_sweep",
+  "kind": "calibration",
+  "scenario": "no_sweep",
+  "description": "Complete frozen factory calibration without probing balance taps, and verify the saved factory record and page status stay unchanged."
+}

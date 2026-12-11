@@ -8,6 +8,7 @@
 #include "b6neo_hardware.h"
 #include "calibration.h"
 #include "charge_mgnt.h"
+#include "factory_calibration.h"
 #include "hw_self_test.h"
 #include "game.h"
 #include "init.h"
@@ -221,7 +222,11 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
         handle_factory_settings_input();
         break;
     case B6NEO_SCREEN_CALIBRATE:
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
         handle_calibration_and_output_debug_input();
+#else
+        handle_factory_calibration_key(action);
+#endif
         break;
     case B6NEO_SCREEN_VOLTAGE_CALIBRATION:
         handle_voltage_calibration_keys();

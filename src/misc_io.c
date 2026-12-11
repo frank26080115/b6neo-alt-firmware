@@ -394,8 +394,11 @@ b6neo_keypad_action_t poll_keypad_action_and_beep(void)
 
 bool queue_keypad_action(b6neo_keypad_action_t action)
 {
-    if (action < B6NEO_KEY_PC14_TAP || action > B6NEO_KEY_PC15_HOLD ||
-        charger_input_state.input_voltage_mv < KEYPAD_MIN_INPUT_MV || keypad_queue_count == KEYPAD_ACTION_QUEUE_SIZE)
+    /* The debug calibration command queues the same three-button chord as the keypad. */
+    const bool supported_action =
+        (action >= B6NEO_KEY_PC14_TAP && action <= B6NEO_KEY_PC15_HOLD) || action == B6NEO_KEY_ALL_THREE_HOLD;
+    if (!supported_action || charger_input_state.input_voltage_mv < KEYPAD_MIN_INPUT_MV ||
+        keypad_queue_count == KEYPAD_ACTION_QUEUE_SIZE)
     {
         return false;
     }

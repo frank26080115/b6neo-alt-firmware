@@ -6,6 +6,7 @@
 
 #include "charge_mgnt.h"
 #include "debug_fault_log.h"
+#include "factory_calibration.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -1609,6 +1610,9 @@ void calibrate_output_current_and_dispatch_feedback(void)
     const bool                      dc_power_mode     = is_dc_power_mode();
     const float                     output_current_ma = (adc_count - zero_count) * current_gain;
 
+#ifndef B6NEO_USE_OLD_FACTORY_CALIBRATION
+    guard_factory_calibration_current(output_current_ma);
+#endif
     if (update_boot_output_short_test(output_current_ma))
     {
         return;
@@ -2651,6 +2655,13 @@ static void update_discharge_current_pwm(charger_runtime_measurements_t* runtime
     write_output_pwm_compares(OUTPUT_PWM_DIRECT_COMPARE, 0, runtime->output_pwm_compare);
     return;
 }
+
+#ifndef B6NEO_USE_OLD_FACTORY_CALIBRATION
+void drive_factory_calibration_discharge(uint16_t measured_ma)
+{
+    update_discharge_current_pwm(&charger_runtime_state, 200, measured_ma);
+}
+#endif
 
 /* 0x0800E244 - Use measured current to adjust the PWM command and update TIM1 compares. Called via
  *

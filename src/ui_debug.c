@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "calibration.h"
+#include "factory_calibration.h"
 #include "charge_mgnt.h"
 #include "nvm_config.h"
 #include "ui_handle.h"
@@ -160,6 +161,10 @@ const char* debug_selected_ui_item(b6neo_screen_id_t screen)
     }
     switch (screen)
     {
+#ifndef B6NEO_USE_OLD_FACTORY_CALIBRATION
+    case B6NEO_SCREEN_CALIBRATE:
+        return factory_calibration_selection();
+#endif
     case B6NEO_SCREEN_FACTORY_SETTINGS:
         return prompt_selection(&factory_settings_prompt);
     case B6NEO_SCREEN_SYSTEM_UPGRADE:
@@ -179,6 +184,14 @@ const char* debug_set_selected_ui_value(const char* argument)
     {
         return "another screen or dialog has focus";
     }
+#ifndef B6NEO_USE_OLD_FACTORY_CALIBRATION
+    if (screen == B6NEO_SCREEN_CALIBRATE)
+    {
+        int32_t millivolts;
+        return parse_decimal(argument, 3, &millivolts) && factory_calibration_set_reference(millivolts) ? NULL
+                                                                                                        : invalid_value;
+    }
+#endif
     if (screen == B6NEO_SCREEN_VOLTAGE_CALIBRATION)
     {
         const char* selection = voltage_calibration_selection();

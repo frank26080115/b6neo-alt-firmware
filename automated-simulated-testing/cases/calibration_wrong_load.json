@@ -1,0 +1,6 @@
+{
+  "id": "calibration_wrong_load",
+  "kind": "calibration",
+  "scenario": "wrong_load",
+  "description": "Reject an approximately 6.8 ohm simulated load after the final capture."
+}

@@ -129,6 +129,9 @@ class Bridge:
 
     def reboot(self, ports):
         self.send("reboot")
+        self.wait_disconnect(ports)
+
+    def wait_disconnect(self, ports):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             try:

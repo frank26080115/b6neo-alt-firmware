@@ -33,6 +33,7 @@
 #include "middle/lv_extras.h"
 #include "middle/pwm.h"
 #include "calibration.h"
+#include "factory_calibration.h"
 #include "main.h"
 #include "nvm_config.h"
 #include "sys_upgrade.h"
@@ -576,6 +577,7 @@ enum
     CALIBRATION_STATUS_SCROLL_SPEED  = 50,
 };
 
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
 static struct
 {
     lv_obj_t*  title;
@@ -598,13 +600,18 @@ typedef struct
 } factory_calibration_display_snapshot_t;
 
 static factory_calibration_display_snapshot_t last_displayed_factory_calibration;
+#endif
 
 // -----------------------------------------------------------------------------
 // Function Prototypes
 // -----------------------------------------------------------------------------
 
-static void      build_calibrate_screen(lv_obj_t* screen);
-static void      build_calibrate_status_label(lv_obj_t* calibration_panel);
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
+static void build_calibrate_screen(lv_obj_t* screen);
+#endif
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
+static void build_calibrate_status_label(lv_obj_t* calibration_panel);
+#endif
 static void      build_charge_setting_menu(lv_obj_t* menu_panel);
 static void      build_charge_setting_screen(lv_obj_t* screen);
 static void      build_dc_power_menu(lv_obj_t* menu_panel, bool smoke_stopper);
@@ -613,7 +620,9 @@ static void      build_main_charger_screen(lv_obj_t* screen);
 static void      build_preference_menu(lv_obj_t* menu_panel);
 static void      refresh_cell_monitor_cycle_or_input_view(void);
 static void      refresh_voltage_calibration_screen(void);
-static void      update_output_debug_screen(void);
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
+static void update_output_debug_screen(void);
+#endif
 static void      create_screen_containers(void);
 static void      register_application_screens(void);
 static void      initialize_screen_manager(void);
@@ -654,23 +663,25 @@ static lv_obj_t* create_numeric_editor(lv_obj_t*     parent,
                                        lv_event_cb_t callback,
                                        lv_obj_t**    unit_out);
 static void      build_dc_input_source_menu(lv_obj_t* menu_panel);
-static void      update_calibdiag_screen(lv_obj_t* diagnostic_panel);
-static void      register_dc_power_screen(b6neo_screen_id_t screen_id);
-static void      initialize_battery_meter_screen(void);
-static void      clear_battery_meter_screen(void);
-static void      register_battery_meter_screen(b6neo_screen_id_t screen_id);
-static void      initialize_system_info_screen(void);
-static void      clear_system_info_screen(void);
-static void      register_system_info_screen(b6neo_screen_id_t screen_id);
-static void      initialize_factory_settings_screen(void);
-static void      clear_factory_settings_screen(void);
-static void      register_factory_settings_screen(b6neo_screen_id_t screen_id);
-static void      initialize_system_upgrade_screen(void);
-static void      clear_system_upgrade_screen(void);
-static void      register_system_upgrade_screen(b6neo_screen_id_t screen_id);
-static void      initialize_voltage_calibration_screen(void);
-static void      clear_voltage_calibration_screen(void);
-static void      register_voltage_calibration_screen(b6neo_screen_id_t screen_id);
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
+static void update_calibdiag_screen(lv_obj_t* diagnostic_panel);
+#endif
+static void register_dc_power_screen(b6neo_screen_id_t screen_id);
+static void initialize_battery_meter_screen(void);
+static void clear_battery_meter_screen(void);
+static void register_battery_meter_screen(b6neo_screen_id_t screen_id);
+static void initialize_system_info_screen(void);
+static void clear_system_info_screen(void);
+static void register_system_info_screen(b6neo_screen_id_t screen_id);
+static void initialize_factory_settings_screen(void);
+static void clear_factory_settings_screen(void);
+static void register_factory_settings_screen(b6neo_screen_id_t screen_id);
+static void initialize_system_upgrade_screen(void);
+static void clear_system_upgrade_screen(void);
+static void register_system_upgrade_screen(b6neo_screen_id_t screen_id);
+static void initialize_voltage_calibration_screen(void);
+static void clear_voltage_calibration_screen(void);
+static void register_voltage_calibration_screen(b6neo_screen_id_t screen_id);
 #if B6NEO_ENABLE_REGULATORY
 static void initialize_regulatory_screen(void);
 static void clear_regulatory_screen(void);
@@ -715,13 +726,17 @@ static lv_obj_t*   build_startup_warning_overlay(lv_obj_t* parent);
 static void        show_startup_warning_if_enabled(void);
 static void        build_system_settings_menu(lv_obj_t* content_parent);
 static void        build_yes_no_prompt_buttons(lv_obj_t* parent, yes_no_prompt_t* prompt);
-static void        refresh_calibration_measurements(void);
-static void        calibration_display_refresh_task(lv_task_t* task);
-static void        voltage_calibration_refresh_task(lv_task_t* task);
-static void        battery_meter_refresh_task(lv_task_t* task);
-static void        cell_monitor_refresh_task(lv_task_t* task);
-static void        main_charger_screen_refresh_task(lv_task_t* task);
-static void        update_charging_screen(lv_obj_t* charging_panel, bool dc_view);
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
+static void refresh_calibration_measurements(void);
+#endif
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
+static void calibration_display_refresh_task(lv_task_t* task);
+#endif
+static void voltage_calibration_refresh_task(lv_task_t* task);
+static void battery_meter_refresh_task(lv_task_t* task);
+static void cell_monitor_refresh_task(lv_task_t* task);
+static void main_charger_screen_refresh_task(lv_task_t* task);
+static void update_charging_screen(lv_obj_t* charging_panel, bool dc_view);
 
 void        build_voltage_calibration_screen(lv_obj_t* screen);
 static void refresh_cell_monitor_input_supply(void);
@@ -946,7 +961,11 @@ static void register_calibrate_screen(b6neo_screen_id_t screen_id)
     calibrate_screen_root = get_screen_container_by_id(screen_id);
     register_screen_callbacks(screen_id,
                               initialize_calibrate_screen,
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
                               NULL,
+#else
+                              update_factory_calibration_wizard,
+#endif
                               clear_calibrate_screen,
                               ignore_screen_event);
 }
@@ -1474,9 +1493,13 @@ static void initialize_calibrate_screen(void)
 
 {
     lv_obj_move_foreground(calibrate_screen_root);
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
     build_calibrate_screen(calibrate_screen_root);
     output_debug.active = false;
     set_output_pwm_period_profile(OUTPUT_PWM_PROFILE_50_KHZ);
+#else
+    open_factory_calibration_wizard(calibrate_screen_root);
+#endif
     return;
 }
 
@@ -2384,6 +2407,7 @@ static void build_main_charger_screen(lv_obj_t* screen)
     return;
 }
 
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
 static void build_calibrate_screen(lv_obj_t* screen)
 {
     const lv_color_t panel_color = LV_COLOR_FROM16(B6NEO_UI_BASE_RGB565);
@@ -2422,6 +2446,7 @@ static void build_calibrate_screen(lv_obj_t* screen)
     build_calibrate_status_label(panel);
     calibration_display.refresh_task = lv_task_create(calibration_display_refresh_task, 50, LV_TASK_PRIO_MID, NULL);
 }
+#endif
 
 /* 0x0801064C - Create the second confirmation using a recolored YES/NO button matrix. */
 void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
@@ -2898,6 +2923,7 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
  *
  *
  * refresh_calibration_measurements later updates this label as calibration progresses. */
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
 static void build_calibrate_status_label(lv_obj_t* calibration_panel)
 
 {
@@ -2912,6 +2938,7 @@ static void build_calibrate_status_label(lv_obj_t* calibration_panel)
     lv_obj_align(calibration_display.status, calibration_panel, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     return;
 }
+#endif
 
 /* 0x08019B50 - Build three labels for the voltage Calibration screen footer. Left is Back, center is the status, and
  * right is Play. The keypad handler exits when Back is selected or starts calibration on Play. */
@@ -3576,6 +3603,7 @@ static bool cell_monitor_input_loss_visible(void)
 }
 
 /* 0x08024D4C - Refresh the factory calibration measurements and status banner. */
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
 static void refresh_calibration_measurements(void)
 {
     const charger_runtime_measurements_t* runtime      = &charger_runtime_state;
@@ -3655,8 +3683,10 @@ static void refresh_calibration_measurements(void)
         lv_label_set_anim_speed(status_label, CALIBRATION_STATUS_SCROLL_SPEED);
     }
 }
+#endif
 
 /* 0x0802704C - LVGL task created with a 50 ms period. Select Calibrate status or the manual Debug readout. */
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
 static void calibration_display_refresh_task(lv_task_t* task)
 {
     (void)task;
@@ -3670,6 +3700,7 @@ static void calibration_display_refresh_task(lv_task_t* task)
     }
     return;
 }
+#endif
 
 /* 0x08027040 - LVGL callback registered with a period of 100 ms by build_voltage_calibration_screen. */
 static void voltage_calibration_refresh_task(lv_task_t* task)
@@ -4783,14 +4814,7 @@ static void refresh_voltage_calibration_screen(void)
         voltage_calibration_status_style.text.color = LV_COLOR_RED;
         lv_obj_refresh_style(status_label);
         /* The stock readback failure has status 17 and displays (C17). */
-        if (status_snapshot.status == CALIBRATION_STATUS_FACTORY_REQUIRED)
-        {
-            lv_label_set_text(status_label, factory_calibration_required_message);
-        }
-        else
-        {
-            lv_label_set_text_fmt(status_label, "(C%02d)", status_snapshot.status);
-        }
+        lv_label_set_text_fmt(status_label, "(C%02d)", status_snapshot.status);
         lv_label_set_anim_speed(status_label, CALIBRATION_STATUS_SCROLL_SPEED);
         voltage_calibration_editor.editing_value = false;
     }
@@ -4813,6 +4837,7 @@ static void refresh_voltage_calibration_screen(void)
 }
 
 /* 0x080134B8 - Refresh screen 9 in manual Debug mode. Highlight the selected output control in red. */
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
 static void update_output_debug_screen(void)
 {
     enum
@@ -4875,8 +4900,10 @@ static void update_output_debug_screen(void)
                      0);
     }
 }
+#endif
 
 /* 0x080196A0 - Create and seed the calibration diagnostics labels. */
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
 static void update_calibdiag_screen(lv_obj_t* diagnostic_panel)
 
 {
@@ -4936,6 +4963,7 @@ static void update_calibdiag_screen(lv_obj_t* diagnostic_panel)
     lv_label_set_align(rows[6], LV_LABEL_ALIGN_LEFT);
     lv_obj_align(rows[6], rows[5], LV_ALIGN_OUT_RIGHT_MID, 5, 0);
 }
+#endif
 
 void refresh_charge_setting_row_opacity(void)
 
@@ -5819,11 +5847,15 @@ void clear_main_charger_screen(void)
 static void clear_calibrate_screen(void)
 
 {
+#ifdef B6NEO_USE_OLD_FACTORY_CALIBRATION
     if (calibration_display.refresh_task != NULL)
     {
         lv_task_del(calibration_display.refresh_task);
         calibration_display.refresh_task = NULL;
     }
+#else
+    close_factory_calibration_wizard();
+#endif
     lv_obj_clean(calibrate_screen_root);
     return;
 }

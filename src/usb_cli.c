@@ -55,7 +55,7 @@ enum
 {
     HEARTBEAT_INTERVAL_MS = 3000,
     CLI_STORAGE_BYTES     = 736 + 2 * sizeof(CliCommandBinding) + CLI_UINT_SIZE +
-                            (B6NEO_DEBUG ? (9 + 2 * B6NEO_DEMO) * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
+                            (B6NEO_DEBUG ? (10 + 2 * B6NEO_DEMO) * sizeof(CliCommandBinding) + CLI_UINT_SIZE : 0),
     CLI_OUTPUT_BYTES      = 688,
 };
 
@@ -270,6 +270,10 @@ void usb_cli_init(void)
          .tokenizeArgs = true,
          .binding      = freeze_flash},
         {.name = "see", .help = "Print millis;screen;selected-item.", .binding = report_ui_selection},
+        {.name    = "calibrate",
+         .help    = "Open factory calibration from the dashboard.",
+         .binding = emulate_button,
+         .context = (void*)(uintptr_t)B6NEO_KEY_ALL_THREE_HOLD},
         {.name = "set_selected_value", .help = "Set the focused setting.", .binding = set_selected_value},
 #endif
         {.name    = "plus",

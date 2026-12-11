@@ -9,6 +9,7 @@ import sys
 
 from advanced_case import run_charge_completion, run_dc_then_charge, run_startup_rejection, validate_advanced_case
 from bridge import Bridge, ProtocolError, TRACE, reconnect
+from calibration_case import SCENARIOS, run_calibration_case
 from charge_case import CaseFailure, require, run_charge_case, validate_charge_case
 from fault_case import run_fault_case, validate_fault_case
 from simulation import elapsed
@@ -39,6 +40,11 @@ def load_cases(directory):
         if not re.fullmatch(r"[a-z0-9_]+", case_id) or case_id in seen_ids:
             raise ValueError(f"{path.name}: invalid or duplicate case ID")
         seen_ids.add(case_id)
+        if case["kind"] == "calibration":
+            if case["scenario"] not in SCENARIOS:
+                raise ValueError(f"{path.name}: invalid calibration scenario")
+            cases[case_id] = case
+            continue
         if case["kind"] in ("normal_charge", "charge_fault") or case["kind"] in REGRESSIONS:
             try:
                 if case["kind"] == "charge_fault":
@@ -187,17 +193,28 @@ def run_suite(serial, ports, port, selected, output, *, reset_first=False):
                 evidence = None
                 result = None
                 watchdog = case["kind"] == "adc_watchdog"
+                calibration = case["kind"] == "calibration"
                 try:
                     bridge.command("stop")
                     # Charge cases prove they are idle and fault-free before and after.
                     # Reset around watchdog cases or a failure to clear latched faults.
-                    if watchdog or reset_required:
+                    if watchdog or calibration or reset_required:
                         bridge.reboot(ports)
                         bridge.console.close()
                         bridge = reconnect(serial, ports, port, uid, transcript)
                         port = bridge.console.port
                     if watchdog:
                         evidence = run_watchdog_case(bridge, case)
+                    elif calibration:
+                        evidence = run_calibration_case(bridge, case, ports)
+                        if evidence.get("rebooted"):
+                            bridge.console.close()
+                            bridge = reconnect(serial, ports, port, uid, transcript)
+                            port = bridge.console.port
+                            tick, screen, _ = bridge.see()
+                            require(screen in ("screen/main", "screen/cell-monitor"),
+                                    f"Cancel rebooted to unexpected screen {screen!r}")
+                            evidence.update(reconnect_uptime_ms=tick, reconnect_screen=screen)
                     elif case["kind"] == "charge_fault":
                         evidence = run_fault_case(bridge, case)
                     elif case["kind"] in REGRESSIONS:
@@ -219,7 +236,7 @@ def run_suite(serial, ports, port, selected, output, *, reset_first=False):
                                           earlier_result=result)
 
                 results[case_id] = dict(result, case=case)
-                reset_required = (case["kind"] in ("charge_fault", "startup_rejection", "adc_watchdog")
+                reset_required = (case["kind"] in ("charge_fault", "startup_rejection", "adc_watchdog", "calibration")
                                   or result["status"] != "PASS")
                 (output / "results.json").write_text(json.dumps({"uid": uid, "cases": results}, indent=2) + "\n",
                                                     encoding="utf-8")
@@ -251,6 +268,7 @@ def main():
     selection.add_argument("--normal-charge", action="store_true", help="run the normal-charge cases only")
     selection.add_argument("--charge-faults", action="store_true", help="run the in-charge fault sequences only")
     selection.add_argument("--charge-completion", action="store_true", help="run charge-termination cases only")
+    selection.add_argument("--calibration", action="store_true", help="run the factory calibration wizard cases only")
     parser.add_argument("--port", help="COM port or number (autodetected if omitted)")
     parser.add_argument("--reset-first", action="store_true", help="reboot before the first case to clear a prior fault")
     parser.add_argument("--output-dir", type=Path, help="new directory for the transcript and results")
@@ -269,6 +287,8 @@ def main():
             requested = [key for key, case in cases.items() if case["kind"] == "charge_fault"]
         if args.charge_completion:
             requested = [key for key, case in cases.items() if case["kind"] == "charge_completion"]
+        if args.calibration:
+            requested = [key for key, case in cases.items() if case["kind"] == "calibration"]
         for key in requested:
             matches = {name: case for name, case in cases.items() if name == key or case["id"] == key}
             if not matches:

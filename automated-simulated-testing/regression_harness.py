@@ -32,6 +32,11 @@ SOURCES = {
                   "check_balance_connection_during_task", "check_battery_task_faults",
                   "battery_start_cell_count_mismatch", "try_start_battery_task", "service_balance_discharge_pwm"),
     },
+    "factory_calibration": {
+        "src/factory_calibration.c": ("sample_balance_sweep", "count_balance_contacts", "request_final_capture",
+                                      "service_factory_calibration_capture", "guard_factory_calibration_current"),
+        "src/calibration.c": ("save_factory_calibration_measurements",),
+    },
 }
 
 
