@@ -112,9 +112,10 @@ def run_startup_rejection(bridge, case):
     require(int(settled[f"cell{cell}_mv"]) < 100, f"Cell {cell} has not collapsed in readback")
     # Renew tracing just before Start so even a brief PB5 command fails the test.
     trace_index, tick, _ = short.apply(bridge, short, force=True)
+    declined = cell > 1
+    if declined:
+        decline_detected_count(bridge, trace_index + 1)
     bridge.command("confirm", expected="OK queued")
-    if cell > 1:
-        return decline_detected_count(bridge, trace_index + 1)
     rejection = None
     samples = 0
 
@@ -133,7 +134,7 @@ def run_startup_rejection(bridge, case):
             require(outputs_idle(row), f"Startup with cell {cell} shorted entered an active task: {row}")
             samples += 1
             if rejection and samples >= 5 and elapsed(int(row["millis"]), tick) >= 800:
-                return dict(fault=rejection, idle=row)
+                return dict(fault=rejection, idle=row, declined=declined)
 
     try:
         return bridge.wait(match, since=trace_index + 1, timeout=2, description="startup denial and idle outputs")
@@ -142,26 +143,21 @@ def run_startup_rejection(bridge, case):
 
 
 def decline_detected_count(bridge, since):
-    # Choosing No twice proves that the proposal did not replace the saved count.
-    for attempt in range(2):
-        wait_for_charge_selection(bridge, "detected-cell-count-no")
-        if attempt == 0:
-            bridge.command("plus", expected="OK queued")
-            wait_for_charge_selection(bridge, "detected-cell-count-yes")
-            bridge.command("minus", expected="OK queued")
-            wait_for_charge_selection(bridge, "detected-cell-count-no")
-        bridge.command("confirm", expected="OK queued")
-        wait_for_charge_selection(bridge, "start")
-        if attempt == 0:
-            bridge.command("confirm", expected="OK queued")
-    idle = bridge.wait_hardware(len(bridge.lines), lambda _: True, "idle after declining detected count")
+    # Detection opens the prompt before Start gets a button press.
+    wait_for_charge_selection(bridge, "detected-cell-count-no")
+    bridge.command("plus", expected="OK queued")
+    wait_for_charge_selection(bridge, "detected-cell-count-yes")
+    bridge.command("minus", expected="OK queued")
+    wait_for_charge_selection(bridge, "detected-cell-count-no")
+    bridge.command("confirm", expected="OK queued")
+    wait_for_charge_selection(bridge, "start")
+    bridge.wait_hardware(len(bridge.lines), lambda _: True, "idle after declining detected count")
     for index in range(since, len(bridge.lines)):
         trace = TRACE.fullmatch(bridge.lines[index])
         require(not trace or int(trace[2]) not in (3, 4) or int(trace[3]) == 0,
                 f"Declining the detected count enabled output: {bridge.lines[index]}")
         if index in bridge.hardware:
             check_output_idle(bridge.hardware[index])
-    return dict(idle=idle, declined=True)
 
 
 def wait_for_charge_selection(bridge, selection):
@@ -216,7 +212,11 @@ def run_dc_then_charge(bridge, case):
         bridge.command("stop")
         rest = wait_for_frame(bridge, running, settle_ms=250)
         check_output_idle(rest)
-        wait_for_screen(bridge, "screen/main")
+        wait_for_screen(bridge, dc)
+        for screen, destination in ((dc, system), (system, "screen/main")):
+            focus(bridge, screen, "back")
+            bridge.command("confirm", expected="OK queued")
+            wait_for_screen(bridge, destination)
         dc_result["stopped"] = rest
         return running
 

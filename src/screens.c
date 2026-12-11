@@ -2491,7 +2491,7 @@ void build_yes_no_confirmation_mbox(lv_obj_t*            parent,
 #if B6NEO_MEMORY_TRACE
     const char* trace_tag = parent == system_upgrade_prompt.content ? "dialog/system-upgrade-confirm"
                             : parent == cell_monitor_screen_root    ? "dialog/batt-ir-confirm"
-                            : parent == charge_setting_screen_root  ? "dialog/cell-count-confirm"
+                            : parent == lv_layer_top()              ? "dialog/cell-count-confirm"
                                                                     : "dialog/factory-reset-confirm";
     usb_cli_report_memory(trace_tag);
 #endif

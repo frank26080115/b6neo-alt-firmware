@@ -16,6 +16,7 @@
 
 #include "calibration.h"
 #include "charge_mgnt.h"
+#include "hw_self_test.h"
 #include "init.h"
 #include "lv_utils.h"
 #include "middle/lcd.h"
@@ -47,6 +48,7 @@ enum
 {
     CHARGE_SETTING_EVENT_ID_LIMIT          = 0x13,
     SYSTEM_SETTING_REPEAT_PRESS_ON_HOLD_ID = SYSTEM_SETTING_ROW_COUNT,
+    CELL_COUNT_CONFIRM_DELAY_MS            = 200,
 };
 
 typedef struct
@@ -63,7 +65,12 @@ charge_setting_widgets_t charge_setting_widgets = {0};
 lv_obj_t*                charge_setting_rows[CHARGE_SETTING_ROW_COUNT];
 /* Only this handler uses the stock selection slots at 0x20002C30 and 0x20002C34. */
 static charge_setting_navigation_t charge_setting_navigation = {0};
-static uint8_t                     proposed_series_cells;
+static confirmation_mbox_t         cell_count_confirmation;
+static uint32_t                    cell_count_changed_ms;
+static uint8_t                     observed_series_cells;
+static uint8_t                     observed_saved_series_cells;
+static battery_chemistry_t         observed_chemistry;
+static bool                        cell_count_answered;
 
 preference_widgets_t preference_widgets = {0};
 lv_obj_t*            preference_rows[PREFERENCE_ROW_COUNT];
@@ -126,7 +133,7 @@ static void close_dc_power_editor(lv_obj_t* editor);
 static void confirm_dc_input_profile(void);
 static void close_dc_input_editor(lv_obj_t* roller);
 static void request_charge_setting_start(void);
-static void start_charge_setting_task(uint8_t confirmed_series_cells);
+static void set_battery_series_cell_count(uint8_t series_cells);
 static void cell_count_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event);
 static void handle_yes_no_confirmation_input(lv_obj_t* message_box, b6neo_keypad_action_t action);
 static void resistance_test_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event);
@@ -572,10 +579,6 @@ void handle_dc_input_source_menu_input(void)
 void leave_charge_setting_screen(void)
 
 {
-    if (charge_setting_widgets.cell_count_confirmation.message_box != NULL)
-    {
-        lv_obj_del(charge_setting_widgets.cell_count_confirmation.message_box);
-    }
     charge_setting_widgets.roller_open = 0;
     pop_screen_and_request_transition();
     /* The stock OR condition always reselects one of these two destinations. */
@@ -893,12 +896,6 @@ void handle_charge_setting_keypad(void)
 
     if (active_screen_id != B6NEO_SCREEN_CHARGE_SETTING || keypad_action == B6NEO_KEY_NONE)
     {
-        return;
-    }
-
-    if (focus->cell_count_confirmation.message_box != NULL)
-    {
-        handle_yes_no_confirmation_input(focus->cell_count_confirmation.message_box, keypad_action);
         return;
     }
 
@@ -1348,61 +1345,26 @@ void charge_setting_menu_event_cb(lv_obj_t* event_target, lv_event_t event)
 
 static void request_charge_setting_start(void)
 {
-    primary_settings_record_t* const            settings = &STOCK_PRIMARY_SETTINGS;
-    const battery_task_settings_prefix_t* const task     = &settings->fields.task;
-    if (task->active_mode != BATTERY_TASK_INACTIVE ||
-        charge_setting_widgets.cell_count_confirmation.message_box != NULL)
+    if (STOCK_PRIMARY_SETTINGS.fields.task.active_mode != BATTERY_TASK_INACTIVE ||
+        cell_count_confirmation.message_box != NULL)
     {
         return;
     }
-    load_battery_task_voltage_target(settings, 0, 0, 0);
-    const uint8_t detected_cells = battery_task_detected_series_cells();
-    if (calibration_data_is_usable() && detected_cells != 0 && detected_cells != task->working_series_cells)
-    {
-        char question[112];
-        lv_snprintf(question,
-                    sizeof(question),
-                    UI_TEXT(detected_cell_count_question, ui_selected_language()),
-                    (unsigned)task->working_series_cells,
-                    (unsigned)detected_cells);
-        proposed_series_cells = detected_cells;
-        build_yes_no_confirmation_mbox(charge_setting_screen_root,
-                                       &charge_setting_widgets.cell_count_confirmation,
-                                       question,
-                                       cell_count_confirmation_event_cb);
-        return;
-    }
-    start_charge_setting_task(0);
-}
-
-static void start_charge_setting_task(uint8_t confirmed_series_cells)
-{
     if (factory_settings_reset_pending)
     {
         service_pending_settings();
     }
     primary_settings_record_t* const      settings                  = &STOCK_PRIMARY_SETTINGS;
     battery_task_settings_prefix_t* const task                      = &settings->fields.task;
-    const uint8_t                         saved_count               = task->working_series_cells;
     const uint8_t                         previous_configured_count = task->configured_series_cells;
-    const uint8_t                         previous_remembered_count = task->remembered_series_cells[task->chemistry];
-    if (confirmed_series_cells != 0)
-    {
-        task->working_series_cells                     = confirmed_series_cells;
-        task->remembered_series_cells[task->chemistry] = confirmed_series_cells;
-    }
+    load_battery_task_voltage_target(settings, 0, 0, 0);
     STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 0;
     STOCK_LITHIUM_STORAGE_TIMER_STARTED = 0;
-    if (!try_start_battery_task(&charger_control_state.fault_code,
-                                &charger_runtime_state,
-                                settings,
-                                confirmed_series_cells != 0))
+    if (!try_start_battery_task(&charger_control_state.fault_code, &charger_runtime_state, settings, false))
     {
-        task->working_series_cells                     = saved_count;
-        task->configured_series_cells                  = previous_configured_count;
-        task->remembered_series_cells[task->chemistry] = previous_remembered_count;
-        settings_save_pending                          = 1;
-        charge_setting_widgets.start_fault_dialog      = build_charge_start_fault_dialog(charge_setting_screen_root);
+        task->configured_series_cells             = previous_configured_count;
+        settings_save_pending                     = 1;
+        charge_setting_widgets.start_fault_dialog = build_charge_start_fault_dialog(charge_setting_screen_root);
         lv_mbox_stop_auto_close(charge_setting_widgets.start_fault_dialog);
         charge_setting_widgets.key_target  = charge_setting_widgets.start_fault_dialog;
         charge_setting_widgets.roller_open = 1;
@@ -2191,25 +2153,12 @@ void temperature_cutoff_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event)
 /* 0x08022914 - Save the chosen series count for this chemistry and refresh its label. */
 void commit_battery_cell_selection(lv_obj_t* spinbox, lv_event_t event)
 {
-    battery_task_settings_prefix_t* const task            = &STOCK_PRIMARY_SETTINGS.fields.task;
-    const battery_chemistry_t             chemistry       = task->chemistry;
-    uint32_t                              nominal_pack_mv = 0;
-
     if (event != LV_EVENT_PRESSED)
     {
         return;
     }
 
-    task->working_series_cells = (uint8_t)lv_spinbox_get_value(spinbox);
-    const uint16_t nominal_cell_mv =
-        chemistry == BATTERY_CHEMISTRY_LEAD_ACID ? 2000 : nominal_cell_voltage_mv[chemistry];
-    nominal_pack_mv                          = nominal_cell_mv * task->working_series_cells;
-    task->remembered_series_cells[chemistry] = task->working_series_cells;
-    lv_label_set_text_fmt(charge_setting_widgets.cell_count_label,
-                          "%dS(%d.%dV)",
-                          (int)task->working_series_cells,
-                          (int)(nominal_pack_mv / 1000),
-                          (int)(nominal_pack_mv % 1000 / 100));
+    set_battery_series_cell_count((uint8_t)lv_spinbox_get_value(spinbox));
 
     charge_setting_widgets.key_target = charge_setting_widgets.list;
     lv_obj_set_event_cb(spinbox, NULL);
@@ -2533,22 +2482,117 @@ void handle_system_info_input(void)
     return;
 }
 
+/* Watch the live balance-tap count independently of the Start button. */
+void service_cell_count_confirmation(void)
+{
+    const battery_task_settings_prefix_t* task     = &STOCK_PRIMARY_SETTINGS.fields.task;
+    const uint8_t                         detected = battery_task_detected_series_cells();
+    const uint32_t                        now_ms   = HAL_GetTick();
+    const bool                            changed  = detected != observed_series_cells ||
+                                                     task->working_series_cells != observed_saved_series_cells ||
+                                                     task->chemistry != observed_chemistry;
+    if (changed)
+    {
+        observed_series_cells       = detected;
+        observed_saved_series_cells = task->working_series_cells;
+        observed_chemistry          = task->chemistry;
+        cell_count_changed_ms       = now_ms;
+        cell_count_answered         = false;
+    }
+
+    const bool charger_screen = active_screen_id == B6NEO_SCREEN_MAIN_CHARGER ||
+                                active_screen_id == B6NEO_SCREEN_CELL_MONITOR ||
+                                active_screen_id == B6NEO_SCREEN_CHARGE_SETTING;
+    const bool editor_open    = active_screen_id == B6NEO_SCREEN_CHARGE_SETTING &&
+                                (charge_setting_widgets.roller_open || charge_setting_widgets.cutoff_warning != NULL);
+    const bool can_prompt = charger_screen && !editor_open && !startup_splash_is_active() && !startup_warning_active &&
+                            charger_boot_self_tests_passed() && !charger_fault_is_active() &&
+                            calibration_data_is_usable() && charger_outputs_are_idle() &&
+                            main_fault_overlay.widget == NULL && battery_meter_fault_dialog == NULL &&
+                            resistance_test_confirmation.message_box == NULL;
+    if (cell_count_confirmation.message_box != NULL && (changed || !can_prompt))
+    {
+        lv_obj_del(cell_count_confirmation.message_box);
+    }
+    if (!can_prompt || cell_count_confirmation.message_box != NULL || cell_count_answered || detected == 0 ||
+        detected == task->working_series_cells || now_ms - cell_count_changed_ms < CELL_COUNT_CONFIRM_DELAY_MS)
+    {
+        return;
+    }
+
+    char question[112];
+    lv_snprintf(question,
+                sizeof(question),
+                UI_TEXT(detected_cell_count_question, ui_selected_language()),
+                (unsigned)task->working_series_cells,
+                (unsigned)detected);
+    build_yes_no_confirmation_mbox(lv_layer_top(),
+                                   &cell_count_confirmation,
+                                   question,
+                                   cell_count_confirmation_event_cb);
+}
+
+lv_obj_t* get_cell_count_confirmation_dialog(void)
+{
+    return cell_count_confirmation.message_box;
+}
+
+bool handle_cell_count_confirmation_input(b6neo_keypad_action_t action)
+{
+    if (cell_count_confirmation.message_box == NULL)
+    {
+        return false;
+    }
+    handle_yes_no_confirmation_input(cell_count_confirmation.message_box, action);
+    return true;
+}
+
+static void set_battery_series_cell_count(uint8_t series_cells)
+{
+    battery_task_settings_prefix_t* const task      = &STOCK_PRIMARY_SETTINGS.fields.task;
+    const battery_chemistry_t             chemistry = task->chemistry;
+    task->working_series_cells                      = series_cells;
+    task->remembered_series_cells[chemistry]        = series_cells;
+    if (chemistry == observed_chemistry)
+    {
+        observed_saved_series_cells = series_cells;
+        cell_count_answered         = true;
+    }
+    if (active_screen_id == B6NEO_SCREEN_CHARGE_SETTING && charge_setting_widgets.cell_count_label != NULL)
+    {
+        const uint16_t nominal_cell_mv =
+            chemistry == BATTERY_CHEMISTRY_LEAD_ACID ? 2000 : nominal_cell_voltage_mv[chemistry];
+        const uint32_t nominal_pack_mv = nominal_cell_mv * series_cells;
+        lv_label_set_text_fmt(charge_setting_widgets.cell_count_label,
+                              "%dS(%d.%dV)",
+                              (int)series_cells,
+                              (int)(nominal_pack_mv / 1000),
+                              (int)(nominal_pack_mv % 1000 / 100));
+    }
+}
+
 static void cell_count_confirmation_event_cb(lv_obj_t* message_box, lv_event_t event)
 {
     if (event == LV_EVENT_DELETE)
     {
-        charge_setting_widgets.cell_count_confirmation.message_box = NULL;
-        proposed_series_cells                                      = 0;
+        cell_count_confirmation.message_box = NULL;
     }
     else if (event == LV_EVENT_PRESSED)
     {
-        const bool    confirmed      = lv_btnm_get_pressed_btn(lv_mbox_get_btnm(message_box)) == 0;
-        const uint8_t detected_cells = proposed_series_cells;
+        const bool                            confirmed = lv_btnm_get_pressed_btn(lv_mbox_get_btnm(message_box)) == 0;
+        const battery_task_settings_prefix_t* task      = &STOCK_PRIMARY_SETTINGS.fields.task;
+        const bool still_matches                        = task->chemistry == observed_chemistry &&
+                                                          task->working_series_cells == observed_saved_series_cells &&
+                                                          battery_task_detected_series_cells() == observed_series_cells;
         lv_obj_del(message_box);
-        if (confirmed && detected_cells != 0 && active_screen_id == B6NEO_SCREEN_CHARGE_SETTING &&
-            STOCK_PRIMARY_SETTINGS.fields.task.active_mode == BATTERY_TASK_INACTIVE)
+        if (still_matches && charger_outputs_are_idle() && !charger_fault_is_active())
         {
-            start_charge_setting_task(detected_cells);
+            cell_count_answered = true;
+            if (confirmed)
+            {
+                set_battery_series_cell_count(observed_series_cells);
+                settings_save_pending = 1;
+            }
         }
     }
 }

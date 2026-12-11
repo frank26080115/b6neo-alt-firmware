@@ -95,23 +95,22 @@ typedef struct
 
 typedef struct
 {
-    lv_obj_t*           list;
-    lv_obj_t*           battery_type_label;
-    lv_obj_t*           cell_count_label;
-    lv_obj_t*           task_mode_label;
-    lv_obj_t*           condition_label;
-    lv_obj_t*           charge_current_label;
-    lv_obj_t*           discharge_current_label;
-    lv_obj_t*           cycle_count_label;
-    lv_obj_t*           cycle_delay_label;
-    lv_obj_t*           temperature_cutoff_label;
-    lv_obj_t*           key_target;
-    lv_obj_t*           start_fault_dialog;
-    confirmation_mbox_t cell_count_confirmation;
-    uint8_t             editor_id;
-    uint8_t             roller_open;
-    lv_obj_t*           cutoff_warning;
-    lv_obj_t*           condition_unit_label;
+    lv_obj_t* list;
+    lv_obj_t* battery_type_label;
+    lv_obj_t* cell_count_label;
+    lv_obj_t* task_mode_label;
+    lv_obj_t* condition_label;
+    lv_obj_t* charge_current_label;
+    lv_obj_t* discharge_current_label;
+    lv_obj_t* cycle_count_label;
+    lv_obj_t* cycle_delay_label;
+    lv_obj_t* temperature_cutoff_label;
+    lv_obj_t* key_target;
+    lv_obj_t* start_fault_dialog;
+    uint8_t   editor_id;
+    uint8_t   roller_open;
+    lv_obj_t* cutoff_warning;
+    lv_obj_t* condition_unit_label;
 } charge_setting_widgets_t;
 
 typedef struct
@@ -236,16 +235,19 @@ void handle_factory_settings_input(void);
 #if B6NEO_ENABLE_REGULATORY
 void handle_regulatory_input(void);
 #endif
-uint32_t handle_battery_meter_input(void);
-void     task_parameters_menu_event_cb(lv_obj_t* widget, lv_event_t event);
-void     task_limit_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event);
-void     trickle_charge_roller_event_cb(lv_obj_t* roller, lv_event_t event);
-void     holding_voltage_roller_event_cb(lv_obj_t* roller, lv_event_t event);
-void     refresh_task_parameter_value_label(task_parameters_row_t row);
-void     handle_charge_setting_keypad(void);
-uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action);
-bool     stop_charging_from_console(void);
-uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action);
+uint32_t  handle_battery_meter_input(void);
+void      task_parameters_menu_event_cb(lv_obj_t* widget, lv_event_t event);
+void      task_limit_spinbox_event_cb(lv_obj_t* spinbox, lv_event_t event);
+void      trickle_charge_roller_event_cb(lv_obj_t* roller, lv_event_t event);
+void      holding_voltage_roller_event_cb(lv_obj_t* roller, lv_event_t event);
+void      refresh_task_parameter_value_label(task_parameters_row_t row);
+void      handle_charge_setting_keypad(void);
+uint32_t  handle_main_charger_screen_input(b6neo_keypad_action_t key_action);
+bool      stop_charging_from_console(void);
+void      service_cell_count_confirmation(void);
+lv_obj_t* get_cell_count_confirmation_dialog(void);
+bool      handle_cell_count_confirmation_input(b6neo_keypad_action_t action);
+uint32_t  handle_cell_monitor_input(b6neo_keypad_action_t key_action);
 
 void charge_start_fault_event_cb(lv_obj_t* widget, lv_event_t event);
 void charge_setting_menu_event_cb(lv_obj_t* widget, lv_event_t event);

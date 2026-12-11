@@ -1,6 +1,6 @@
 """Normal-charge cases driven by the UI and the PWM-to-battery feedback loop."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import isfinite
 from statistics import median
 import time
@@ -145,10 +145,15 @@ def prepare_charge(bridge, case, before_charge=None):
     if before_charge is not None:
         previous_frame = before_charge(scale, previous_frame)
 
-    initial_frame = scale.frame(simulation.measurements)
-    initial_frame.apply(bridge, previous_frame)
-    wait_for_frame(bridge, initial_frame, settle_ms=500)
+    # Set the case's saved count with the balance lead unplugged, then insert the modeled pack.
+    unplugged = replace(previous_frame, cells=(0,) * 6)
+    unplugged.apply(bridge, previous_frame)
+    wait_for_frame(bridge, unplugged, settle_ms=250)
     configure_charge(bridge, case)
+
+    initial_frame = scale.frame(simulation.measurements)
+    initial_frame.apply(bridge, unplugged)
+    wait_for_frame(bridge, initial_frame, settle_ms=500)
     return simulation, scale, initial_frame
 
 

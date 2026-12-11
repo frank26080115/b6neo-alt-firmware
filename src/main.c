@@ -116,6 +116,7 @@ static void firmware_main_loop(void)
         /* Run due LVGL callbacks in the foreground. Their clock is fed by SysTick. */
         lv_task_handler();
         service_screen_manager();
+        service_cell_count_confirmation();
         const charger_fault_code_t fatal_fault = charger_fatal_fault();
         if (fatal_fault != CHARGER_FAULT_NONE)
         {
@@ -174,6 +175,10 @@ bool lv_keypad_read_callback(lv_indev_drv_t* driver, lv_indev_data_t* key_data)
     }
 #endif
     const b6neo_keypad_action_t action = poll_keypad_action_and_beep();
+    if (handle_cell_count_confirmation_input(action))
+    {
+        return false;
+    }
 #if B6NEO_DEMO
     if (handle_demo_preview_key(action))
     {

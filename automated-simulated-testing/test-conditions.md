@@ -70,7 +70,7 @@ A passing case checks the first firmware fault snapshot, the first idle readback
 
 The native control harness executes the production SysTick protection path with synthetic ADC2 samples. It checks 11 high readings, one at the threshold, then 12 high readings, plus the first-sample overvoltage boundary. It also accrues 21 W of derating against a 50.4 W budget, changes the simulated contract to a 20 W budget, and verifies the real fault handler inhibits regulation. The PWM harness runs the firmware and HAL start/stop functions against RAM-backed TIM1 registers. It checks that the idle flash guard preserves the timer state and that startup can recover from the old state with MOE clear and channels still marked busy. Register tests do not measure the board's physical PWM signals or gate-drive timing.
 
-The native pack harness verifies that tap detection leaves the selected count intact. Starting without explicit confirmation rejects both collapses. Starting with a user-confirmed count requires matching taps, including a final check before the task arms. Both collapses still trip the connection check during an established 6S charge.
+The native pack harness verifies that tap detection leaves the selected count intact and that startup rejects both cell collapses. The USB startup case with cell 6 collapsed waits for the cell-count prompt before pressing Start, declines the change, and then verifies startup rejection. Accepting the prompt updates the saved setting and leaves output idle. Both collapses still trip the connection check during an established 6S charge.
 
 ### Additional fault regressions to cover
 
