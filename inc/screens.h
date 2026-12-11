@@ -142,7 +142,7 @@ const char*       localized_minute_unit(uint8_t language_index);
 void              initialize_and_register_screens(void);
 void              service_screen_manager(void);
 void              show_idle_charger_dashboard(void);
-void              show_smoke_stopper_menu(void);
+void              show_dc_output_menu(dc_power_mode_t mode);
 void              show_game_screen(void);
 bool              open_charge_setting_editor(int row_index);
 bool              open_task_parameter_editor(int row_index);

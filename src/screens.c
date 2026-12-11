@@ -764,16 +764,19 @@ void show_idle_charger_dashboard(void)
     }
 }
 
-void show_smoke_stopper_menu(void)
+void show_dc_output_menu(dc_power_mode_t mode)
 {
-    screen_manager.stack[1]                = B6NEO_SCREEN_MAIN_CHARGER;
-    screen_manager.stack[2]                = B6NEO_SCREEN_SYSTEM_SETTING;
-    screen_manager.stack[3]                = B6NEO_SCREEN_SMOKE_STOPPER;
-    screen_manager.stack_top               = 3;
-    screen_manager.requested_id            = B6NEO_SCREEN_SMOKE_STOPPER;
-    screen_manager.latest_requested_id     = B6NEO_SCREEN_SMOKE_STOPPER;
-    system_setting_widgets.last_opened_row = SYSTEM_SETTING_ROW_SMOKE_STOPPER;
-    active_screen_id                       = B6NEO_SCREEN_SMOKE_STOPPER;
+    const bool              smoke_stopper = mode == DC_POWER_SMOKE_STOPPER;
+    const b6neo_screen_id_t screen        = smoke_stopper ? B6NEO_SCREEN_SMOKE_STOPPER : B6NEO_SCREEN_DC_POWER;
+    screen_manager.stack[1]               = B6NEO_SCREEN_MAIN_CHARGER;
+    screen_manager.stack[2]               = B6NEO_SCREEN_SYSTEM_SETTING;
+    screen_manager.stack[3]               = screen;
+    screen_manager.stack_top              = 3;
+    screen_manager.requested_id           = screen;
+    screen_manager.latest_requested_id    = screen;
+    system_setting_widgets.last_opened_row =
+        smoke_stopper ? SYSTEM_SETTING_ROW_SMOKE_STOPPER : SYSTEM_SETTING_ROW_DC_POWER;
+    active_screen_id = screen;
 }
 
 #if B6NEO_GAME
@@ -843,7 +846,7 @@ void service_screen_manager(void)
     if (charger_control_state.fault_code == CHARGER_FAULT_SMOKE_STOPPER_TRIPPED &&
         screen_manager.requested_id != B6NEO_SCREEN_SMOKE_STOPPER)
     {
-        show_smoke_stopper_menu();
+        show_dc_output_menu(DC_POWER_SMOKE_STOPPER);
     }
     if (screen_manager.requested_id != screen_manager.serviced_id)
     {

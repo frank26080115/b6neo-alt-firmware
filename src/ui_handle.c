@@ -78,8 +78,6 @@ lv_obj_t*                system_setting_rows[SYSTEM_SETTING_ROW_COUNT];
 /* Buttons for the Adapter, Battery and PSA100 profiles. PSA100 is a SkyRC 20 V power supply. */
 lv_obj_t* dc_input_profile_buttons[3];
 
-static uint8_t dashboard_rebuild_requested = 0;
-
 settings_prompt_t factory_settings_prompt = {0};
 
 static uint16_t            factory_confirmation_choice = 0;
@@ -156,12 +154,6 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
         chemistry <= BATTERY_CHEMISTRY_LIHV || chemistry == BATTERY_CHEMISTRY_LEAD_ACID)
     {
         dashboard_show_cycle_count = 0;
-    }
-    if (dashboard_rebuild_requested != 0)
-    {
-        dashboard_rebuild_requested = 0;
-        clear_main_charger_screen();
-        initialize_main_charger_screen();
     }
     if ((active_screen_id == B6NEO_SCREEN_MAIN_CHARGER) && (key_action != B6NEO_KEY_NONE))
     {
@@ -264,16 +256,11 @@ uint32_t handle_main_charger_screen_input(b6neo_keypad_action_t key_action)
             if (stop_output_requested)
             {
                 const uint8_t stopped_mode = stop_charger_output_and_clear_mode();
-                if (stopped_mode == CHARGER_OUTPUT_DC_POWER && dc_power_session_mode == DC_POWER_SMOKE_STOPPER)
-                {
-                    show_smoke_stopper_menu();
-                    clear_session_measurements_on_fault();
-                    return 1;
-                }
                 if (stopped_mode == CHARGER_OUTPUT_DC_POWER)
                 {
-                    set_dashboard_battery_widgets_hidden(false);
-                    dashboard_rebuild_requested = 1;
+                    show_dc_output_menu(dc_power_session_mode);
+                    clear_session_measurements_on_fault();
+                    return 1;
                 }
             }
             clear_session_measurements_on_fault();
@@ -720,8 +707,7 @@ bool stop_charging_from_console(void)
             battery_meter_test_status = BATTERY_METER_TEST_ENDED;
         }
     }
-    const bool stopped_smoke_stopper = stop_charger_output_and_clear_mode() == CHARGER_OUTPUT_DC_POWER &&
-                                       dc_power_session_mode == DC_POWER_SMOKE_STOPPER;
+    const bool stopped_dc_output = stop_charger_output_and_clear_mode() == CHARGER_OUTPUT_DC_POWER;
     set_balance_discharge_mask(0);
     __set_PRIMASK(interrupt_mask);
 
@@ -731,10 +717,9 @@ bool stop_charging_from_console(void)
         silence_completion_buzzer_sequence();
         STOCK_DASHBOARD_CONFIRM_PRESS_COUNT = 1;
         clear_session_measurements_on_fault();
-        dashboard_rebuild_requested = 0;
-        if (stopped_smoke_stopper)
+        if (stopped_dc_output)
         {
-            show_smoke_stopper_menu();
+            show_dc_output_menu(dc_power_session_mode);
         }
         else
         {
@@ -881,10 +866,9 @@ uint32_t handle_cell_monitor_input(b6neo_keypad_action_t key_action)
             }
             if (stop_output_requested)
             {
-                if (stop_charger_output_and_clear_mode() == CHARGER_OUTPUT_DC_POWER &&
-                    dc_power_session_mode == DC_POWER_SMOKE_STOPPER)
+                if (stop_charger_output_and_clear_mode() == CHARGER_OUTPUT_DC_POWER)
                 {
-                    show_smoke_stopper_menu();
+                    show_dc_output_menu(dc_power_session_mode);
                 }
                 clear_session_measurements_on_fault();
             }
