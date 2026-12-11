@@ -1150,14 +1150,19 @@ const char* const startup_battery_warning[UI_LANGUAGE_COUNT] = {
         "Batteries pose a risk of fire & explosion if not properly handled. Follow instructions and precautions.",
 };
 
-const char* const calibration_stopped_caption[UI_LANGUAGE_COUNT] = {
-    [UI_LANGUAGE_ENGLISH] = "< Stop >",
-    [UI_LANGUAGE_DOGLISH] = "< Heel >",
+const char* const calibration_idle_caption[UI_LANGUAGE_COUNT] = {
+    [UI_LANGUAGE_ENGLISH] = "(idle)",
+    [UI_LANGUAGE_DOGLISH] = "(zzz)",
+};
+
+const char* const calibration_busy_caption[UI_LANGUAGE_COUNT] = {
+    [UI_LANGUAGE_ENGLISH] = "(busy)",
+    [UI_LANGUAGE_DOGLISH] = "(grrr)",
 };
 
 const char* const calibration_success_caption[UI_LANGUAGE_COUNT] = {
-    [UI_LANGUAGE_ENGLISH] = "< SUCCESS >",
-    [UI_LANGUAGE_DOGLISH] = "< Good Boi! >",
+    [UI_LANGUAGE_ENGLISH] = "(SUCCESS)",
+    [UI_LANGUAGE_DOGLISH] = "(Good Boi!)",
 };
 
 const char* const resistance_test_question[UI_LANGUAGE_COUNT] = {

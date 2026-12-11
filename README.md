@@ -20,9 +20,6 @@ Alternative firmware for the original SkyRC B6neo. (not the B6neo+ or B6neo-2)
 - USB command line interface
 - Data logging over USB
 - Mini game
-- New language: Doglish
-
-![](docs/pics/doglish.gif)
 
 And this is now open source so if you wanna add your own features, go nuts.
 
@@ -58,4 +55,5 @@ python tools/flash.py build/b6neo.bin
 - [Build, flash, and engineering notes](docs/other-fw-engineering-notes.md)
 - [USB console and testing commands](docs/usb-testing-commands.md)
 - [USB telemetry format](docs/usb-telemetry.md)
+- [Calibration procedures and coefficients](docs/calibration-procedure.md)
 - [Anarch game firmware](docs/sfg-b6neo.md)

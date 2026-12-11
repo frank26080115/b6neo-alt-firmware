@@ -47,3 +47,66 @@ User preferences decoded (secondary)
   Capacity limit: 12000 mAh (enabled: 1); safety timer: 240 min (enabled: 1)
   Trickle current: 0 mA; holding voltage enabled: 0
 OK nvm_dump complete
+
+Comparison against previous firmware built-ins
+==============================================
+Data source: the factory record bytes above and STOCK_ADC_COEFFICIENT_BITS in
+src/calibration.c. The dump reports both backup records match the live
+coefficients, and the backup matches page 255. This comparison treats the
+factory record as the reference for this unit, without a new meter check.
+
+Deviation = (saved / built-in - 1) x 100.
+Voltage gains use mV per scaled ADC count, current gain uses mA per scaled
+count, current zero uses scaled counts, and the two ratios are dimensionless.
+
+Coefficient                    Saved      Built-in    Deviation
+Cell 1 gain             0.0991150439   0.102899998       -3.68%
+Cell 2 gain             0.0995260701   0.102899998       -3.28%
+Cell 3 gain               0.09905193   0.103799999       -4.57%
+Cell 4 gain             0.0965872481   0.103799999       -6.95%
+Cell 5 gain              0.100509726   0.102300003       -1.75%
+Cell 6 gain             0.0967719629   0.100000001       -3.23%
+Input voltage gain       0.544069648   0.587800026       -7.44%
+Output voltage gain      0.549402654   0.558899999       -1.70%
+Unmapped slot 8          0.104099996   0.104099996       +0.00%
+Output current gain      0.539665401   0.487091988      +10.79%
+8-16 V ratio              1.03062499             1       +3.06%
+24-27 V ratio             1.05599999             1       +5.60%
+Output current zero            32961         32768       +0.59%
+Unmapped slot 13                   1             1       +0.00%
+
+The record's check value (32975.3047) is an integrity field. The built-in
+fallback does not load a stored check value, so there is no comparable
+percentage for that field.
+
+Are the built-ins conservative on this unit?
+-------------------------------------------
+- Cell voltage: the built-ins would read 1.78% to 7.47% high relative
+  to the factory calibration. That reaches an upper-voltage limit earlier,
+  but reaches a low-cell discharge cutoff later. Cell 4 has the largest
+  deviation.
+- Main output voltage: the built-in gain would read 1.73% high, so a
+  fixed measured overvoltage threshold would trip earlier, including ADC2.
+- Input voltage: the built-in gain would read 8.04% high. A 10.0 V
+  measurement cutoff would correspond to about 9.26 V on the factory
+  scale. That delays a low-input trip.
+- Current: the lower gain and lower zero act in opposite directions on
+  positive current. Before any additional filtering or discharge correction,
+  the defaults would report about +94 mA at true zero and
+  +1899 mA at +2.000 A. At -2.000 A they would report
+  about -1711 mA. The defaults could reach a high-current limit
+  late. These examples use the signed PA4 conversion before other corrections.
+- The two sweep ratios are stored for compatibility and have no live
+  regulation or protection effect in this firmware.
+
+Overall, the defaults favor earlier upper-voltage trips on this unit, but
+they are not uniformly conservative. Normal charger output stays locked
+when there is no usable calibration.
+
+Updated fallback current conversion
+-----------------------------------
+The built-in current zero now matches this record at 32961 scaled counts
+(0.00% deviation). The built-in gain is now 0.550458729 mA per scaled
+count, 2.00% above the saved gain. For the same ADC reading, the signed
+conversion reports 0 mA at the factory zero and about +/-2040 mA at a
+factory-scale +/-2000 mA, before filtering or discharge correction.

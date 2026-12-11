@@ -1687,7 +1687,7 @@ static void build_system_settings_menu(lv_obj_t* content_parent)
 
     for (unsigned row = SYSTEM_SETTING_ROW_DC_INPUT_SOURCE; row < SYSTEM_SETTING_ROW_COUNT; ++row)
     {
-        const char* icon         = row == SYSTEM_SETTING_ROW_BACK ? LV_SYMBOL_LEFT : NULL;
+        const char* icon         = row == SYSTEM_SETTING_ROW_BACK ? B6NEO_SYMBOL_BACK : NULL;
         system_setting_rows[row] = lv_list_add_btn(list, icon, UI_TEXT(system_setting_row_titles[row], language));
     }
     lv_list_set_btn_selected(list, system_setting_rows[SYSTEM_SETTING_ROW_DC_INPUT_SOURCE]);
@@ -1991,7 +1991,7 @@ static void build_preference_menu(lv_obj_t* menu_panel)
         lv_list_add_btn(preference_widgets.list, 0, UI_TEXT(startup_warning_row_titles, ui_selected_language()));
     preference_rows[PREFERENCE_ROW_STARTUP_WARNING] = menu_widget;
     menu_widget =
-        lv_list_add_btn(preference_widgets.list, LV_SYMBOL_LEFT, UI_TEXT(back_row_titles, ui_selected_language()));
+        lv_list_add_btn(preference_widgets.list, B6NEO_SYMBOL_BACK, UI_TEXT(back_row_titles, ui_selected_language()));
     preference_rows[PREFERENCE_ROW_BACK] = menu_widget;
     menu_widget                          = lv_label_create(menu_panel, 0);
     preference_widgets.language_label    = menu_widget;
@@ -2608,7 +2608,7 @@ static void build_dc_power_menu(lv_obj_t* menu_panel, bool smoke_stopper)
     dc_power_rows[DC_POWER_ROW_START] =
         lv_list_add_btn(dc_power_widgets.list, LV_SYMBOL_PLAY, UI_TEXT(start_row_titles, language));
     dc_power_rows[DC_POWER_ROW_BACK] =
-        lv_list_add_btn(dc_power_widgets.list, LV_SYMBOL_LEFT, UI_TEXT(back_row_titles, language));
+        lv_list_add_btn(dc_power_widgets.list, B6NEO_SYMBOL_BACK, UI_TEXT(back_row_titles, language));
     if (!smoke_stopper)
     {
         if (STOCK_SECONDARY_SETTINGS.fields.input_power_limit_w != dc_power_widgets.last_input_limit_w)
@@ -2890,7 +2890,7 @@ void build_task_mode_value_label(lv_obj_t* menu_panel)
     return;
 }
 
-/* 0x08019AB8 - Add the bottom-center UI_TEXT(calibration_stopped_caption, ui_selected_language()) status label to the Calibrate diagnostics screen.
+/* 0x08019AB8 - Add the bottom-center UI_TEXT(calibration_idle_caption, ui_selected_language()) status label to the Calibrate diagnostics screen.
  *
  *
  *
@@ -2908,7 +2908,7 @@ static void build_calibrate_status_label(lv_obj_t* calibration_panel)
     lv_label_set_long_mode(calibration_display.status, LV_LABEL_LONG_SROLL_CIRC);
     lv_obj_set_size(calibration_display.status, 140, 18);
     lv_label_set_align(calibration_display.status, LV_LABEL_ALIGN_CENTER);
-    lv_label_set_text(calibration_display.status, UI_TEXT(calibration_stopped_caption, ui_selected_language()));
+    lv_label_set_text(calibration_display.status, UI_TEXT(calibration_idle_caption, ui_selected_language()));
     lv_obj_align(calibration_display.status, calibration_panel, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
     return;
 }
@@ -2923,7 +2923,7 @@ static void build_voltage_calibration_footer(lv_obj_t* calibration_panel)
     lv_label_set_long_mode(voltage_calibration_status_label, LV_LABEL_LONG_SROLL_CIRC);
     lv_obj_set_size(voltage_calibration_status_label, 100, 20);
     lv_label_set_align(voltage_calibration_status_label, LV_LABEL_ALIGN_CENTER);
-    lv_label_set_text(voltage_calibration_status_label, UI_TEXT(calibration_stopped_caption, ui_selected_language()));
+    lv_label_set_text(voltage_calibration_status_label, UI_TEXT(calibration_idle_caption, ui_selected_language()));
     lv_obj_align(voltage_calibration_status_label, calibration_panel, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
 
     lv_style_copy(&voltage_calibration_play_style, &voltage_calibration_title_style);
@@ -2935,7 +2935,7 @@ static void build_voltage_calibration_footer(lv_obj_t* calibration_panel)
     lv_style_copy(&voltage_calibration_back_style, &voltage_calibration_title_style);
     voltage_calibration_back_label = lv_label_create(calibration_panel, NULL);
     lv_obj_set_style(voltage_calibration_back_label, &voltage_calibration_back_style);
-    lv_label_set_text(voltage_calibration_back_label, LV_SYMBOL_LEFT);
+    lv_label_set_text(voltage_calibration_back_label, B6NEO_SYMBOL_BACK);
     lv_obj_align(voltage_calibration_back_label, calibration_panel, LV_ALIGN_IN_BOTTOM_LEFT, 5, 0);
 }
 
@@ -3101,9 +3101,10 @@ static void build_charge_setting_menu(lv_obj_t* menu_panel)
     menu_widget =
         lv_list_add_btn(charge_setting_widgets.list, LV_SYMBOL_PLAY, UI_TEXT(start_row_titles, ui_selected_language()));
     charge_setting_rows[CHARGE_SETTING_ROW_START] = menu_widget;
-    menu_widget =
-        lv_list_add_btn(charge_setting_widgets.list, LV_SYMBOL_LEFT, UI_TEXT(back_row_titles, ui_selected_language()));
-    charge_setting_rows[CHARGE_SETTING_ROW_BACK] = menu_widget;
+    menu_widget                                   = lv_list_add_btn(charge_setting_widgets.list,
+                                                                    B6NEO_SYMBOL_BACK,
+                                                                    UI_TEXT(back_row_titles, ui_selected_language()));
+    charge_setting_rows[CHARGE_SETTING_ROW_BACK]  = menu_widget;
     lv_obj_set_event_cb(charge_setting_rows[CHARGE_SETTING_ROW_START], charge_setting_menu_event_cb);
     lv_obj_set_event_cb(charge_setting_rows[CHARGE_SETTING_ROW_BACK], charge_setting_menu_event_cb);
     for (row_index = CHARGE_SETTING_ROW_BATTERY_TYPE; row_index < CHARGE_SETTING_ROW_BACK; ++row_index)
@@ -3194,7 +3195,7 @@ static void build_dc_input_source_menu(lv_obj_t* menu_panel)
         dc_input_rows[DC_INPUT_ROW_VOLTAGE_CUTOFF] = menu_widget;
     }
     menu_widget                      = lv_list_add_btn(dc_input_widgets.list,
-                                                       LV_SYMBOL_LEFT,
+                                                       B6NEO_SYMBOL_BACK,
                                                        UI_TEXT(dc_input_back_row_titles, ui_selected_language()));
     dc_input_rows[DC_INPUT_ROW_BACK] = menu_widget;
     menu_widget                      = lv_label_create(menu_panel, 0);
@@ -3621,7 +3622,7 @@ static void refresh_calibration_measurements(void)
     {
         calibration_display.status_style.text.color = LV_COLOR_RED;
         lv_obj_refresh_style(status_label);
-        lv_label_set_text_fmt(status_label, "<ERROR Code: C%02d>", status);
+        lv_label_set_text_fmt(status_label, "(ERROR Code: C%02d)", status);
         lv_label_set_anim_speed(status_label, CALIBRATION_STATUS_SCROLL_SPEED);
         return;
     }
@@ -3633,13 +3634,13 @@ static void refresh_calibration_measurements(void)
     else if (mode == CALIBRATION_MODE_FACTORY)
     {
         color  = LV_COLOR_BLACK;
-        text   = "<<<<<<<Calibrating<<<<<<<<";
+        text   = "(Calibrating)";
         scroll = true;
     }
     else if (mode == CALIBRATION_MODE_IDLE)
     {
         color = LV_COLOR_WHITE;
-        text  = UI_TEXT(calibration_stopped_caption, ui_selected_language());
+        text  = UI_TEXT(calibration_idle_caption, ui_selected_language());
     }
     else
     {
@@ -3815,7 +3816,7 @@ void update_endofchg_screen(lv_obj_t* screen)
     task_parameters_rows[TASK_PARAMETERS_ROW_TRICKLE_CHARGE] = new_widget;
     new_widget = lv_list_add_btn(menu->list, 0, UI_TEXT(holding_voltage_row_title, language));
     task_parameters_rows[TASK_PARAMETERS_ROW_HOLDING_VOLTAGE] = new_widget;
-    new_widget = lv_list_add_btn(menu->list, LV_SYMBOL_LEFT, UI_TEXT(back_row_titles, language));
+    new_widget = lv_list_add_btn(menu->list, B6NEO_SYMBOL_BACK, UI_TEXT(back_row_titles, language));
     task_parameters_rows[TASK_PARAMETERS_ROW_BACK] = new_widget;
     new_widget                                     = lv_label_create(screen, 0);
     /* Safety Timer shows "OFF" or a duration in minutes. Settings +0x0a enables it. */
@@ -4781,14 +4782,14 @@ static void refresh_voltage_calibration_screen(void)
     {
         voltage_calibration_status_style.text.color = LV_COLOR_RED;
         lv_obj_refresh_style(status_label);
-        /* The stock readback failure has status 17 and displays <C17>. */
+        /* The stock readback failure has status 17 and displays (C17). */
         if (status_snapshot.status == CALIBRATION_STATUS_FACTORY_REQUIRED)
         {
             lv_label_set_text(status_label, factory_calibration_required_message);
         }
         else
         {
-            lv_label_set_text_fmt(status_label, "<C%02d>", status_snapshot.status);
+            lv_label_set_text_fmt(status_label, "(C%02d)", status_snapshot.status);
         }
         lv_label_set_anim_speed(status_label, CALIBRATION_STATUS_SCROLL_SPEED);
         voltage_calibration_editor.editing_value = false;
@@ -4800,11 +4801,14 @@ static void refresh_voltage_calibration_screen(void)
         lv_label_set_text(status_label, UI_TEXT(calibration_success_caption, ui_selected_language()));
         voltage_calibration_editor.editing_value = false;
     }
-    else if (status_snapshot.mode == CALIBRATION_MODE_IDLE)
+    else
     {
         voltage_calibration_status_style.text.color = LV_COLOR_WHITE;
         lv_obj_refresh_style(status_label);
-        lv_label_set_text(status_label, UI_TEXT(calibration_stopped_caption, ui_selected_language()));
+        lv_label_set_text(status_label,
+                          status_snapshot.mode == CALIBRATION_MODE_VOLTAGE
+                              ? UI_TEXT(calibration_busy_caption, ui_selected_language())
+                              : UI_TEXT(calibration_idle_caption, ui_selected_language()));
     }
 }
 

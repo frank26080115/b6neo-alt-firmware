@@ -6,6 +6,9 @@
 extern const lv_font_t b6neo_menu_font;
 #define B6NEO_MENU_FONT (&b6neo_menu_font)
 
+/* Curved Back arrow from the stock v2.17 footer. Render with B6NEO_MENU_FONT. */
+#define B6NEO_SYMBOL_BACK "\xEE\x9A\xBA" /* U+E6BA */
+
 /* Supplement the small Roboto face with stock UI symbols. */
 #if LV_FONT_ROBOTO_12
 extern const lv_font_t b6neo_small_font;

@@ -44,7 +44,10 @@ static const uint16_t   calibration_commit_offsets[] = {
     CALIBRATION_ACTIVE_OFFSET + offsetof(adc_calibration_record_t, check_bits),
 };
 
-/* Stock RW initializer at 0x200001A0, also stored in ROM at 0x08040818. */
+/* Derived from the stock RW initializer at 0x200001A0 (ROM 0x08040818).
+ * Previous current gain: 0x3EF9641F (0.487092 mA/scaled count).
+ * Previous current zero: 0x47000000 (32768 scaled counts).
+ * Use the measured factory zero (32961) and 102% of the measured factory gain. */
 #define STOCK_ADC_COEFFICIENT_BITS                                                                                     \
     {0x3DD2BD3Cu,                                                                                                      \
      0x3DD2BD3Cu,                                                                                                      \
@@ -55,10 +58,10 @@ static const uint16_t   calibration_commit_offsets[] = {
      0x3F167A10u,                                                                                                      \
      0x3F0F1412u,                                                                                                      \
      0x3DD53261u,                                                                                                      \
-     0x3EF9641Fu,                                                                                                      \
+     0x3F0CEADDu,                                                                                                      \
      0x3F800000u,                                                                                                      \
      0x3F800000u,                                                                                                      \
-     0x47000000u,                                                                                                      \
+     0x4700C100u,                                                                                                      \
      0x3F800000u}
 
 enum
