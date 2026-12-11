@@ -1,0 +1,49 @@
+> nvm_dump 
+Factory calibration (flash)
+D4 FC CA 3D 53 D4 CB 3D BD DB CA 3D 89 CF C5 3D 0B D8 CD 3D 61 30 C6 3D 26 48 0B 3F A7 A5 0C 3F 61 32 D5 3D 83 27 0A 3F 85 EB 83 3F 02 2B 87 3F 00 C1 00 47 00 00 80 3F 4E CF 00 47
+Factory calibration decoded: valid
+  Cell 1 gain (mV/scaled count): 0.099115044
+  Cell 2 gain (mV/scaled count): 0.099526070
+  Cell 3 gain (mV/scaled count): 0.099051930
+  Cell 4 gain (mV/scaled count): 0.096587248
+  Cell 5 gain (mV/scaled count): 0.10050973
+  Cell 6 gain (mV/scaled count): 0.096771963
+  Input gain (mV/scaled count): 0.54406965
+  Output gain (mV/scaled count): 0.54940265
+  Coefficient 8 (unmapped): 0.10410000
+  Output gain (mA/scaled count): 0.53966540
+  8-16 V correction ratio: 1.0306250
+  24-27 V correction ratio: 1.0560000
+  Output current zero (scaled counts): 32961.000
+  Coefficient 13 (unmapped): 1.0000000
+  Check value: 32975.305
+Calibration page 255: factory=valid active=valid
+Backup page 252: checksum=valid factory=valid active=valid matches_page_255=yes
+Backup matches live coefficients: factory=yes active=yes
+
+User settings (primary flash record)
+00 03 00 03 03 04 04 04 06 06 06 00 00 00 00 00 00 00 01 01 01 00 03 00 05 0A B8 0B 32 00 F4 01 B8 0B B8 0B B8 0B B8 0B B8 0B B8 0B D0 07 D0 07 D0 07 D0 07 D0 07 D0 07 D0 07 F4 01 D0 07 68 10 80 0C 5E 10 80 0C E8 03 DC 05 68 10 E4 0C 04 10 80 0C 42 0E 54 0B FE 10 48 0D 06 00 84 03 06 00 84 03 60 09 6C 07 05 03 05 03 07 03 0A 03 03 03 03 03 0A 01 00 00 00 00 DC 05 E8 03 00 00 0A 0F D8 0E E4 0C 3C 0F 0A 0F 0F 00
+User preferences (secondary flash record)
+06 00 00 00 C8 00 00 00 01 01 01 00 00 00 E0 2E F0 00 00 00 10 27 00 00 00 00 00 00 00 04 00 00 01 00 00 00
+User settings decoded (primary)
+  Chemistry: LiPo (0); task: Balance CHG (0)
+  Series cells: 3 selected, 3 configured
+  Charge/discharge current: 500/2000 mA; cell target: 4200 mV
+  Cycles: 1; delay: 10 min; nickel first direction: 0
+  Temperature cutoff: 50 C; skip balanced full check: 0
+  DC output: 1000 mV, 1500 mA; requested: 1000 mV, saved current target: 1500 mA
+  Lead-acid charge preset indexes (Normal/AGM/Cold): 10/15/15
+  LiPo preset: 3S, task 0; charge/discharge 500/2000 mA; charge cutoff 4200 mV, discharge cutoff 3300 mV; cutoff indexes 5/3, storage 3850 mV
+  Li-ion preset: 4S, task 0; charge/discharge 3000/2000 mA; charge cutoff 4100 mV, discharge cutoff 3200 mV; cutoff indexes 5/3, storage 3800 mV
+  LiFe preset: 4S, task 0; charge/discharge 3000/2000 mA; charge cutoff 3650 mV, discharge cutoff 2900 mV; cutoff indexes 7/3, storage 3300 mV
+  LiHV preset: 4S, task 0; charge/discharge 3000/2000 mA; charge cutoff 4350 mV, discharge cutoff 3400 mV; cutoff indexes 10/3, storage 3900 mV
+  NiMH preset: 6S, task 0; charge/discharge 3000/2000 mA; charge delta peak 6 mV, discharge cutoff 900 mV; cutoff indexes 3/3
+  NiCd preset: 6S, task 0; charge/discharge 3000/2000 mA; charge delta peak 6 mV, discharge cutoff 900 mV; cutoff indexes 3/3
+  PB preset: 6S, task 1; charge/discharge 3000/2000 mA; charge cutoff 2400 mV, discharge cutoff 1900 mV; cutoff indexes 10/1
+User preferences decoded (secondary)
+  Language: Doglish (6); LCD brightness level: 0; buzzer volume level: 1
+  Repeat completion beep: 0; startup warning: 1
+  Input profile: Adapter (0); input limit: 200 W; cutoff: 10000 mV
+  Capacity limit: 12000 mAh (enabled: 1); safety timer: 240 min (enabled: 1)
+  Trickle current: 0 mA; holding voltage enabled: 0
+OK nvm_dump complete
